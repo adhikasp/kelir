@@ -116,6 +116,59 @@ fn turn_events(active: &Active) -> Vec<crate::log::event::LogEvent> {
         .collect()
 }
 
+/// Deliver a message to the turn that is already running for its conversation, as a `say`
+/// (applied at the turn's next boundary, so the model sees it mid-turn and the call in flight is
+/// not cut) or, for `/stop`, as the `stop` verb. Returns `false` when there is no live session to
+/// take it (the turn just ended, or it has not started yet); the caller then queues it as before.
+async fn steer_running(shared: &Shared, message: &Message) -> bool {
+    let Ok(Some(entry)) = crate::features::names::read_lenient(&message.session_name()) else {
+        return false;
+    };
+    let session = entry.session;
+    let dir = crate::paths::session_dir(&session);
+    if !dir.join("events.jsonl").is_file() {
+        return false;
+    }
+    let request = if let Some(reason) = stop_command(&message.text) {
+        let args = match crate::core::verbs::cli_args(
+            "stop",
+            &[],
+            &crate::core::verbs::CliFlags {
+                reason: Some(reason),
+                ..Default::default()
+            },
+        ) {
+            Ok(args) => args,
+            Err(_) => return false,
+        };
+        crate::ipc::Request::new("stop", args, "channel")
+    } else {
+        let pointers = save_attachments(message, &dir);
+        let mut text = message.envelope();
+        if !pointers.is_empty() {
+            text.push_str(&format!("\n[attachments {}]\n", pointers.join(" ")));
+        }
+        crate::ipc::Request::new("say", serde_json::json!({"text": text}), "channel")
+    };
+    let answered = crate::ipc::request_with_token_file_within(
+        &dir,
+        &session,
+        &request,
+        Duration::from_secs(5),
+    )
+    .await;
+    if !matches!(answered, Ok(ref response) if response.ok) {
+        return false;
+    }
+    let mut spools = shared.spools.borrow_mut();
+    if let Some(spool) = spools.get_mut(&message.server) {
+        // Handed to the running turn: its reply answers this message too.
+        let _ = spool.claim(&message.id);
+        let _ = spool.done(&message.id);
+    }
+    true
+}
+
 /// Rate limiter: a fixed window per conversation and one globally. Bursts of a thousand
 /// messages stay bounded; excess messages are queued, not answered in parallel.
 #[derive(Debug)]
@@ -558,20 +611,36 @@ async fn drive(args: crate::main_cli::ChannelArgs) -> u8 {
                         continue;
                     }
                 };
-                let mut spools = shared.spools.borrow_mut();
-                let Some(spool) = spools.get_mut(&message.server) else { continue };
-                match spool.inbound(message.clone()) {
-                    Ok(true) => {}
-                    Ok(false) => continue,
-                    Err(error) => {
-                        eprintln!("kelir channel: spool append: {error}");
-                        continue;
+                let stored = {
+                    let mut spools = shared.spools.borrow_mut();
+                    match spools.get_mut(&message.server) {
+                        None => false,
+                        Some(spool) => match spool.inbound(message.clone()) {
+                            Ok(fresh) => fresh,
+                            Err(error) => {
+                                eprintln!("kelir channel: spool append: {error}");
+                                false
+                            }
+                        },
                     }
+                };
+                if !stored {
+                    continue;
                 }
-                drop(spools);
                 // Rate-limited messages stay in the spool and are retried by
                 // the replay below, never answered in parallel.
                 if limits.allow(&message.conversation) {
+                    // A turn is already running for this conversation: steer it with
+                    // the message instead of queueing a second turn behind it.
+                    let running = shared
+                        .dispatcher
+                        .borrow()
+                        .conversations
+                        .get(&message.conversation)
+                        .is_some_and(|entry| entry.running);
+                    if running && steer_running(&shared, &message).await {
+                        continue;
+                    }
                     shared.dispatcher.borrow_mut().push(message);
                 }
             }

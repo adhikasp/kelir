@@ -7,6 +7,12 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- **A channel message that arrives mid-turn steers that turn** instead of waiting for a second one:
+  the driver sends it to the running session as a `say` (applied at the next boundary, the call in
+  flight is not cut) and `/stop` as the `stop` verb at once. If no live session can take it (the turn
+  just ended) it is queued as before.
 ### Added
 
 - **Word keys in the prompt editor**: `Ctrl-W` and `Ctrl-Backspace` delete a whole word (a pasted
