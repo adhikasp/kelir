@@ -72,6 +72,18 @@ what the model saw is `call_settled.result`, which is a head/tail excerpt once t
 output passes `spill_limit` (10 KB). `spilled: true` and `out_path` in the same
 event say so. The model is told the path; a `bash` call can read the rest.
 
+## "A call hung on a password or host-key prompt"
+
+It cannot: a tool child runs in its own session (`setsid`, `src/sys/proc/ctty.rs`),
+so it has no controlling terminal and `</dev/tty` fails at once with `No such
+device or address` instead of stopping the call with `SIGTTIN` as a background
+group. That is the answer, not a bug: a call is not interactive. A tool that
+needs one (`ssh`'s first connect, `sudo`, `git` over https with a credential
+prompt) exits with that error, and the model gets a result it can act on — use a
+key, `-o BatchMode=yes`, a credential helper, or run the command from the TUI's
+own shell rather than from a call. The process group is unchanged, so `stop` and
+the tree kill still reach every descendant.
+
 ## "A gate did not do anything"
 
 Gates fail open, so a broken one is silent to the model. Look at the log:
