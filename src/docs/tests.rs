@@ -200,7 +200,11 @@ fn search_prints_topic_and_line_numbers_best_topic_first() {
 #[test]
 fn the_embedded_reference_fits_its_size_budget() {
     let total: usize = TOPICS.iter().map(|entry| entry.body.len()).sum();
-    assert!(total <= 144 * 1024, "the reference is {total} bytes");
+    // Still a ceiling, not a formality: the reference ships inside every binary,
+    // so growth needs a deliberate edit here. 148 KB since the mid-turn
+    // steering paragraph in `channels.md` put the 19 topics at 147,833 bytes
+    // (2026-11-29), 377 over the old 144 KB.
+    assert!(total <= 148 * 1024, "the reference is {total} bytes");
 }
 
 // ------------------------------------------------------------- the base prompt
