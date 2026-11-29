@@ -279,6 +279,76 @@ async fn a_second_message_in_one_conversation_is_answered() {
     let _ = child.wait().await;
 }
 
+/// A message that arrives while the conversation's turn is running steers that turn (a `say`
+/// applied at its next boundary) instead of waiting behind it for a second turn: the model sees
+/// it in the very next request, one turn answers both, and the spool holds nothing back.
+async fn a_message_during_a_turn_steers_it() {
+    let test = ChannelTest::new();
+    let mock = Mock::start(vec![
+        Reply::Sse(sse(&tool_turn(
+            "call_wait",
+            "bash",
+            &json!({"command": "sleep 3"}),
+        ))),
+        Reply::Sse(sse(&text_turn("answered both", 0))),
+    ])
+    .await;
+    let mut child = test.spawn_driver_max(&mock.base_url(), 1).await;
+    test.inject(json!({
+        "message_id": "m-1",
+        "conversation_id": "chat-steer",
+        "sender": "Ada",
+        "content": "start the slow thing"
+    }))
+    .await;
+    let began = Instant::now();
+    while mock.request_count() < 1 && began.elapsed() < Duration::from_secs(20) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    test.inject(json!({
+        "message_id": "m-2",
+        "conversation_id": "chat-steer",
+        "sender": "Ada",
+        "content": "actually also do the other thing"
+    }))
+    .await;
+    let replies = test
+        .wait_for(&test.replies, |lines| !lines.is_empty())
+        .await;
+    assert_eq!(replies.len(), 1, "one turn, one reply: {replies:?}");
+    assert_eq!(replies[0]["id"], "m-1");
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2, "no second turn was started");
+    assert!(
+        requests[1]
+            .raw_body
+            .contains("actually also do the other thing"),
+        "the steering message reaches the running turn's next request"
+    );
+    // It arrived as a `say` from the channel (a user event applied mid-turn), not as a second
+    // turn's task.
+    let sessions = kelir::paths::sessions_newest_first_in(&test.sandbox.state.join("sessions"));
+    let log = std::fs::read_to_string(
+        test.sandbox
+            .state
+            .join("sessions")
+            .join(&sessions[0])
+            .join("events.jsonl"),
+    )
+    .unwrap();
+    assert!(
+        log.lines()
+            .any(|line| line.contains("actually also do the other thing")
+                && line.contains("\"type\":\"user\"")
+                && line.contains("\"delivery\":\"next\"")
+                && line.contains("\"from\":\"channel\"")),
+        "the steering message is a channel `say` in the running session: {log}"
+    );
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+}
+
 async fn dedupe_replayed_id() {
     let test = ChannelTest::new();
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("once", 0)))]).await;
@@ -331,6 +401,7 @@ async fn channel_e2e_pyramid() {
     one_fallback_on_failure().await;
     dedupe_replayed_id().await;
     a_second_message_in_one_conversation_is_answered().await;
+    a_message_during_a_turn_steers_it().await;
     let leaked = shell_count().saturating_sub(shells_before);
     assert!(leaked <= 20, "the channel tests leaked {leaked} shells");
 }

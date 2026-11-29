@@ -8,6 +8,11 @@ limits, fallback replies and `/stop`.
 `channel = true`), debugging why a message was dropped or answered twice, or
 reading `spool/<server>.jsonl` after a crash (`src/channel.rs`, `src/mcp/`).
 
+A message that arrives while its conversation's turn is running is not queued behind it: the
+driver sends it to that session as a `say` (applied at the turn's next boundary, never cutting a
+call in flight), and `/stop` as the `stop` verb straight away. One turn then answers both. Only
+when no live session takes it (the turn just ended) does it wait and start the next turn.
+
 kelir ships the generic mechanism, not a concrete chat service. A bridge is an
 MCP server configured with `channel = true`; the maintainer supplies its command,
 credentials and infrastructure. No token or path to one is stored in this repo.
