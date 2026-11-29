@@ -45,6 +45,14 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ### Fixed
 
+- A tool call can no longer hang on a terminal prompt. A call ran in its own process group but kept
+  the pane's *controlling terminal*, so a tool that opens `/dev/tty` — `ssh` asking for a host key or
+  a password, `sudo`, `git`'s https credential prompt — was stopped by `SIGTTIN` as a background group
+  and the call never returned: no output, no timeout of its own, the turn stuck until `stop`. Calls are
+  now `setsid` (`src/sys/proc/ctty.rs`): the group is unchanged, so every tree kill still reaches the
+  same descendants, and the missing terminal makes the open fail at once with
+  `No such device or address`, which the model can read and act on (use a key, `BatchMode=yes`, a
+  credential helper).
 - Leaving the TUI gives the terminal back clean: the run used to paint its frames onto the
   caller's screen (raw mode only — the alternate buffer was never entered, though the teardown
   left it) and then printed the resume line underneath, so the finished conversation stayed in the

@@ -4,6 +4,8 @@
 //! down by itself, and its owner can signal intent by killing the shim's group / job.
 
 pub mod core;
+#[cfg(unix)]
+pub mod ctty;
 #[cfg(windows)]
 pub mod win;
 

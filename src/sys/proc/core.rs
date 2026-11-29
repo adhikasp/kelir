@@ -91,10 +91,7 @@ impl StdGroup {
 
     pub fn configure(&self, command: &mut std::process::Command) {
         #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt as _;
-            command.process_group(0);
-        }
+        super::ctty::detach(command);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt as _;
@@ -167,10 +164,7 @@ impl ProcessGroup {
     /// Apply the platform's grouping flags to a command before spawning.
     pub fn configure(&self, command: &mut Command) {
         #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt as _;
-            command.as_std_mut().process_group(0);
-        }
+        super::ctty::detach(command.as_std_mut());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt as _;

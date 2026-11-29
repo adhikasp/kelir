@@ -611,3 +611,19 @@ async fn the_session_process_is_not_dumpable_while_it_holds_job_keys() {
         scope.trim()
     );
 }
+
+/// A call must not be able to reach a terminal: a tty prompt has to fail, not stop the call.
+/// Without `setsid` the child keeps the pane's controlling terminal and `/dev/tty` opens, so
+/// an `ssh`/`sudo`/`git` prompt is stopped by SIGTTIN and the call hangs forever.
+#[cfg(unix)]
+#[test]
+fn a_configured_tool_child_has_no_controlling_terminal() {
+    let group = kelir::sys::proc::StdGroup::new().expect("group");
+    let mut command = std::process::Command::new("sh");
+    command
+        .args(["-c", "(: </dev/tty) 2>/dev/null && echo tty || echo none"])
+        .stdin(std::process::Stdio::null());
+    group.configure(&mut command);
+    let out = command.output().expect("run");
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "none");
+}

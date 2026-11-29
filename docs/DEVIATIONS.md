@@ -2,6 +2,26 @@
 
 Small, deliberate differences, with the reason. Everything else tracks the spec.
 
+## A tool child has no controlling terminal (2026-11-29)
+
+The spec says a call runs in its own process group. It does, and since
+2026-11-29 that grouping is `setsid` (`src/sys/proc/ctty.rs`), which keeps the
+group *and* drops the controlling terminal. The spec does not say this; it is a
+fix for a hang.
+
+Before, a call kept the pane's controlling terminal. A tool that opens
+`/dev/tty` — `ssh` asking for a host key or a password, `sudo`, `git`'s https
+credential prompt — was stopped by `SIGTTIN`, because it is a background group
+of a terminal some other group owns, and the call never returned: no output, no
+timeout of its own, the turn stuck until `stop`. With no controlling terminal
+the open fails immediately (`No such device or address`) and the tool exits with
+an error the model can read and act on.
+
+Nothing else moves: the child still leads its own group, so `killpg`, the
+timeout kill, `stop --tree` and the gate's group kill reach exactly the same
+descendants. What a call loses is interactivity, which it never had a way to
+use. The Windows side is unchanged (`CREATE_NO_WINDOW` already means no console).
+
 ## Session-socket hardening (STEER-7, 2026-11-19)
 
 The brief is `docs/tasks/STEER-7.md`; the trust boundary lives in `src/trust.rs`, the
@@ -481,8 +501,12 @@ can start in a test.
   assigned to its Job Object and only then resumed, so it cannot run user code
   before it is inside the job. `std` does not expose the thread handle, so the
   thread is found through a `CreateToolhelp32Snapshot` walk of the (still
-  suspended) process. Unix needs nothing extra: `process_group(0)` is applied
-  before `exec`.
+  suspended) process. Unix needs nothing extra: `setsid` in a `pre_exec` is
+  applied before `exec` (`src/sys/proc/ctty.rs`). It superseded
+  `process_group(0)` on 2026-11-29: the child still leads its own group, so
+  `killpg` and the tree kill are unchanged, but it also has no **controlling
+  terminal**, so a tool that opens `/dev/tty` fails at once instead of being
+  stopped by `SIGTTIN` and hanging the call (see the notes below, 2026-11-29).
 
 ## M1
 
