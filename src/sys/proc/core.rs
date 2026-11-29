@@ -91,22 +91,7 @@ impl StdGroup {
 
     pub fn configure(&self, command: &mut std::process::Command) {
         #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt as _;
-            // `setsid`, not `process_group(0)`: the child still leads its own group (so `killpg` works), and it
-            // also has no controlling terminal. Otherwise a tool that opens `/dev/tty` (ssh host-key or password
-            // prompt, sudo, git) is stopped by SIGTTIN as a background group and the call hangs forever; with
-            // no terminal the open fails and the tool exits with an error.
-            // SAFETY: `setsid` is async-signal-safe and the closure touches nothing else.
-            unsafe {
-                command.pre_exec(|| {
-                    if libc::setsid() == -1 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    Ok(())
-                });
-            }
-        }
+        super::ctty::detach(command);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt as _;
@@ -179,22 +164,7 @@ impl ProcessGroup {
     /// Apply the platform's grouping flags to a command before spawning.
     pub fn configure(&self, command: &mut Command) {
         #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt as _;
-            // `setsid`, not `process_group(0)`: the child still leads its own group (so `killpg` works), and it
-            // also has no controlling terminal. Otherwise a tool that opens `/dev/tty` (ssh host-key or password
-            // prompt, sudo, git) is stopped by SIGTTIN as a background group and the call hangs forever; with
-            // no terminal the open fails and the tool exits with an error.
-            // SAFETY: `setsid` is async-signal-safe and the closure touches nothing else.
-            unsafe {
-                command.as_std_mut().pre_exec(|| {
-                    if libc::setsid() == -1 {
-                        return Err(std::io::Error::last_os_error());
-                    }
-                    Ok(())
-                });
-            }
-        }
+        super::ctty::detach(command.as_std_mut());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt as _;
@@ -817,22 +787,4 @@ pub fn terminate_tree(pid: u32) -> usize {
 #[cfg(not(windows))]
 pub fn terminate_tree(_pid: u32) -> usize {
     0
-}
-
-#[cfg(all(test, unix))]
-mod no_ctty_tests {
-    use super::*;
-
-    /// A call must not be able to reach a terminal: a tty prompt has to fail, not stop the call.
-    #[test]
-    fn a_configured_child_has_no_controlling_terminal() {
-        let group = ProcessGroup::new();
-        let mut command = tokio::process::Command::new("sh");
-        command
-            .args(["-c", "(: </dev/tty) 2>/dev/null && echo tty || echo none"])
-            .stdin(std::process::Stdio::null());
-        group.configure(&mut command);
-        let out = command.as_std_mut().output().expect("run");
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "none");
-    }
 }
