@@ -130,6 +130,52 @@ mod tests {
         assert!(rendered("> - quoted bullet\n", 30)[0].starts_with("▎ • "));
     }
 
+    /// A long cell is wrapped, not cut: every character of every cell reaches
+    /// the screen at every width, no cell carries an ellipsis, and whenever a
+    /// column is wide enough for a word that word is not broken.
+    #[test]
+    fn a_long_cell_wraps_instead_of_being_cut() {
+        let long = "a rather long description that has to wrap across several rows";
+        let input =
+            format!("| Name | Description | Status |\n|---|---|---|\n| alpha | {long} | ok |\n");
+        let squeeze =
+            |text: &str| -> String { text.chars().filter(|c| !c.is_whitespace()).collect() };
+        // Every character of `needle`, in order, appears in `haystack`.
+        let in_order = |haystack: &str, needle: &str| -> bool {
+            let mut chars = haystack.chars();
+            squeeze(needle)
+                .chars()
+                .all(|want| chars.any(|got| got == want))
+        };
+        for width in [100usize, 80, 60, 40, 30, 20, 10, 9, 5, 2] {
+            let rows = rendered(&input, width);
+            // Nothing was cut: the letters, in order, are all still there.
+            let mut haystack = String::new();
+            for row in &rows {
+                haystack.push_str(row);
+                haystack.push('\n');
+            }
+            assert!(
+                in_order(&haystack, long),
+                "width {width}: a cell lost text: {rows:#?}"
+            );
+            assert!(
+                !rows.iter().any(|row| row.contains('…')),
+                "width {width}: a cell was clipped: {rows:#?}"
+            );
+            if width >= 60 {
+                // Wide enough for every word: the wrap is at spaces only.
+                let joined = rows.join(" ");
+                for word in long.split_whitespace() {
+                    assert!(
+                        joined.contains(word),
+                        "width {width}: {word:?} broke: {rows:#?}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn wrapping_loses_no_characters_at_any_width() {
         let text = "alpha **beta gamma** delta `code here` omega\n";

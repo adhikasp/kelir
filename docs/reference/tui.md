@@ -189,6 +189,13 @@ separators stay Unicode in both sets: they are decoration, not state, and
 `NO_COLOR`/`KELIR_ASCII` exist to keep the *state* readable rather than to make
 every byte ASCII.
 
+A table cell **wraps** inside its column instead of being cut: a long
+`description` fills the column over several rows and the record's other cells
+are blank beside it, so nothing the model wrote is lost and the borders of
+every column still line up. A glyph wider than the whole column (two columns
+of CJK in a one-column cell) is the only thing clipped, because no wrap can
+fit it. Below eight columns the row's text is wrapped as a paragraph.
+
 Markdown is rendered **block by block as it streams**, and within a block **row
 by row** wherever a row is already final: a fence commits each ended line and a
 top-level list each ended item, keeping three lines live (a fence *inside* an item

@@ -157,6 +157,60 @@ async fn the_tui_renders_a_markdown_answer_and_commits_it() {
     // repaint diff only rewrites what changed, so it need not appear here)
 }
 
+/// A long table cell is wrapped on the real screen, not cut: every word of the
+/// cell reaches the terminal, and no row carries the renderer's ellipsis. The
+/// base build cut the cell at the pane's column width, so this fails there.
+#[tokio::test]
+async fn the_tui_wraps_a_long_table_cell_instead_of_cutting_it() {
+    let answer = "| Tool | What it does |\n|---|---|\n| bash | runs a shell command and returns its output, with a short description on the head; long enough that a one-row cell would have to be cut off somewhere before the tail WORDATTHEEND |\n";
+    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn(answer, 0)))]).await;
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let config = temp.path().join("config.toml");
+    std::fs::write(
+        &config,
+        "provider = \"openrouter\"\nmodel = \"test/model\"\n",
+    )
+    .unwrap();
+    let state = temp.path().join("state");
+    let base_url = mock.base_url();
+    let run = tokio::task::spawn_blocking(move || {
+        drive_in_a_pty(
+            cwd,
+            config,
+            state,
+            base_url,
+            b"",
+            vec!["description".into(), "bash".into()],
+        )
+    })
+    .await
+    .expect("the pty driver");
+
+    assert_eq!(run.code, 0, "screen: {:?}", run.screen);
+    // A differential repaint only writes changed cells, so spaces drop out of
+    // the byte stream; compare letters.
+    let text: String = plain(&run.screen)
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect();
+    // End-of-cell words only: the base build cut this cell at the pane's
+    // column, so "returns"/"output" were already past the edge.
+    for word in ["description", "WORDATTHEEND"] {
+        assert!(
+            text.contains(word),
+            "{word:?} never reached the screen — the cell was cut: {:?}",
+            plain(&run.screen)
+        );
+    }
+    assert!(
+        !plain(&run.screen).contains('…'),
+        "a table cell was truncated: {:?}",
+        plain(&run.screen)
+    );
+}
+
 /// Idle writes nothing: after the turn ends, the TUI writes nothing for two
 /// seconds (no spinner, no elapsed tick). A constant-rate repaint would fail it.
 #[tokio::test]
