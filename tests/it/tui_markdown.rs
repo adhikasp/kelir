@@ -116,6 +116,39 @@ fn a_cjk_table_has_rows_of_equal_display_width() {
     }
 }
 
+/// A long cell is wrapped, not truncated: the whole cell is on screen (markdown
+/// or plain rows), the ellipsis never appears, and every row still fits.
+#[test]
+fn a_long_table_cell_wraps_and_is_never_truncated() {
+    let md = "| Tool | What it does |\n|---|---|\n| bash | runs a shell command and returns its output, with a description on the head |\n";
+    for width in [100usize, 80, 60, 40, 30] {
+        let rows = markdown::render(md, Layout::new(width));
+        let all = texts(&rows).join("\n");
+        for word in ["description", "output", "returns", "command"] {
+            assert!(
+                all.contains(word),
+                "width {width}: {word:?} was cut from the table: {rows:#?}"
+            );
+        }
+        assert!(
+            !all.contains('…'),
+            "width {width}: a cell was truncated: {rows:#?}"
+        );
+        for row in &rows {
+            assert!(
+                row.width() <= width,
+                "width {width}: {:?} is {} wide",
+                row.text(),
+                row.width()
+            );
+        }
+    }
+    // Boxed and plain draw the same text, so both paths are covered: wide
+    // enough for the border is boxed, 30 columns is below that threshold.
+    assert!(texts(&markdown::render(md, Layout::new(80)))[0].starts_with('┌'));
+    assert!(!texts(&markdown::render(md, Layout::new(29)))[0].starts_with('┌'));
+}
+
 /// No row is ever wider than the layout, at any width, for a nasty corpus.
 #[test]
 fn nothing_is_wider_than_the_layout_at_any_width() {
