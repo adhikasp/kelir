@@ -248,6 +248,7 @@ Headless channel bridge: serve conversations from channel MCP servers
 | `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
 | `--max-steps` | `<N>` | Cap one turn at N steps, then pause it (overrides `max_steps`). There is no cap by default; `0` also means no cap |
 | `--server` | `<NAME>` | Serve only these channel servers (default: every `channel = true` server) |
+| `--key` | `<KEY>` | Give this driver its own spool and status (`spool/<server>@<KEY>.jsonl`, `spool/status@<KEY>.json`). One chat running several drivers of the same server (every Telegram route is `telegram`) needs a distinct key each; without it they share `spool/<server>.jsonl` and replay each other's messages |
 | `--max-messages` | `<N>` | Stop after this many inbound messages have been answered (tests; default: forever) |
 | `--status-once` | nothing | Dump one JSON status line at startup, then serve (for `ctl status` tests) |
 

@@ -84,8 +84,18 @@ pub fn global_call_dir(id: &str) -> PathBuf {
 
 /// Where the running channel driver writes its live status snapshot: beside its
 /// documented `spool/`, in the one channel directory. `kelir ctl status` reads it.
-pub fn channel_status_path_in(state: &Path) -> PathBuf {
-    state.join("spool").join("status.json")
+/// `spool/status.json`, or `spool/status@<key>.json` for a keyed driver.
+pub fn channel_status_path_in(state: &Path, key: &str) -> PathBuf {
+    state.join("spool").join(status_stem(key))
+}
+
+/// The status file name for a driver key: unkeyed keeps the documented name.
+pub fn status_stem(key: &str) -> String {
+    if key.is_empty() {
+        "status.json".to_string()
+    } else {
+        format!("status@{key}.json")
+    }
 }
 
 /// `<state>/sessions/<id>`.

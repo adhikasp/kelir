@@ -315,13 +315,14 @@ struct Counters {
 
 /// Write the status snapshot. One small atomic file; `kelir ctl status` and
 /// tests read it. Never holds a secret (server names and counts only).
-fn write_status(state: &Path, status: &Status) {
+fn write_status(state: &Path, key: &str, status: &Status) {
     let dir = state.join("spool");
     if crate::paths::create_private_dir(&dir).is_err() {
         return;
     }
     let bytes = serde_json::to_vec(status).unwrap_or_default();
-    let _ = crate::sys::atomic::write_atomic(&crate::paths::channel_status_path_in(state), &bytes);
+    let _ =
+        crate::sys::atomic::write_atomic(&crate::paths::channel_status_path_in(state, key), &bytes);
 }
 
 /// Everything the concurrent turns share. One thread (a `LocalSet`), so plain
@@ -331,6 +332,9 @@ struct Shared {
     broker: Broker,
     cfg: Config,
     state: PathBuf,
+    /// This driver's spool key, separating its files from other drivers of the same
+    /// server (`--key`).
+    key: String,
     spools: std::cell::RefCell<BTreeMap<String, Spool>>,
     counters: std::cell::RefCell<Counters>,
     herdr: std::cell::RefCell<Option<crate::features::herdr::Herdr>>,
@@ -389,7 +393,7 @@ async fn process(message: Message, shared: Rc<Shared>) {
     if shared.dispatcher.borrow().active() == 0 {
         shared.report(crate::features::herdr::State::Idle);
     }
-    write_status(&shared.state, &shared.snapshot());
+    write_status(&shared.state, &shared.key, &shared.snapshot());
 }
 
 async fn process_turn(message: Message, shared: &Shared) {
@@ -407,35 +411,50 @@ async fn process_turn(message: Message, shared: &Shared) {
     }
     shared.report(crate::features::herdr::State::Working);
     let turn = start_turn(&shared.common, message.clone()).await;
+    let mut answered = false;
     let final_outcome = match &turn {
         Err(error) => Outcome::Failed(error.clone()),
         Ok(None) => Outcome::Done("stopped".into()),
-        Ok(Some(item)) => outcome(&turn_events(item)),
+        Ok(Some(item)) => {
+            let events = turn_events(item);
+            answered = replied_last(&events, &server, &tool);
+            outcome(&events)
+        }
     };
-    let text = match &final_outcome {
-        Outcome::Done(text) => text.clone(),
-        other => fallback_text(&shared.cfg, other),
-    };
-    let sent = reply(&shared.broker, &server, &tool, &message, &text).await;
-    match sent {
-        Ok(()) => shared.counters.borrow_mut().replies += 1,
-        Err(error) => {
-            shared.counters.borrow_mut().fallbacks += 1;
-            eprintln!("kelir channel: {error}");
+    if answered {
+        // The model's own reply is the answer; resending the turn's text would post it twice.
+        shared.counters.borrow_mut().replies += 1;
+    } else {
+        let text = match &final_outcome {
+            Outcome::Done(text) => text.clone(),
+            other => fallback_text(&shared.cfg, other),
+        };
+        match reply(&shared.broker, &server, &tool, &message, &text).await {
+            Ok(()) => shared.counters.borrow_mut().replies += 1,
+            Err(error) => {
+                shared.counters.borrow_mut().fallbacks += 1;
+                eprintln!("kelir channel: {error}");
+            }
         }
     }
     turn_done(&shared.broker, &server, &message.conversation).await;
     let mut spools = shared.spools.borrow_mut();
-    if let Some(spool) = spools.get_mut(&server) {
+    let compacted = if let Some(spool) = spools.get_mut(&server) {
         if let Err(error) = spool.done(&message.id) {
             eprintln!("kelir channel: spool done: {error}");
         }
-        if let Ok(true) = spool.compact(shared.cfg.spool_limit, &crate::log::event::now_ts())
-            && let Ok(fresh) = Spool::open(&shared.state, &server)
-        {
-            // The compaction rewrite is durable; reopen so the handle follows
-            // the new file.
-            *spool = fresh;
+        spool
+            .compact(shared.cfg.spool_limit, &crate::log::event::now_ts())
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    if compacted {
+        // The compaction rewrite is durable; reopen so the handle follows the new
+        // file. The old handle goes first: it also holds the spool's lock.
+        let _ = spools.remove(&server);
+        if let Ok(fresh) = Spool::open_with_key(&shared.state, &server, &shared.key) {
+            spools.insert(server.clone(), fresh);
         }
     }
 }
@@ -518,7 +537,7 @@ async fn drive(args: crate::main_cli::ChannelArgs) -> u8 {
     }
     let mut spools = BTreeMap::new();
     for server in &servers {
-        match Spool::open(&state, server) {
+        match Spool::open_with_key(&state, server, &args.key) {
             Ok(spool) => {
                 spools.insert(server.clone(), spool);
             }
@@ -554,6 +573,7 @@ async fn drive(args: crate::main_cli::ChannelArgs) -> u8 {
         dispatcher: std::cell::RefCell::new(Dispatcher::new(cfg.channel.max_active)),
         cfg: cfg.channel.clone(),
         state: state.clone(),
+        key: args.key.clone(),
         spools: std::cell::RefCell::new(spools),
         counters: std::cell::RefCell::new(Counters::default()),
         herdr: std::cell::RefCell::new(herdr),
@@ -571,7 +591,7 @@ async fn drive(args: crate::main_cli::ChannelArgs) -> u8 {
         runtime: "channel".into(),
         ..Status::default()
     };
-    write_status(&state, &status);
+    write_status(&state, &args.key, &status);
     if args.status_once {
         println!("{}", serde_json::to_string(&status).unwrap_or_default());
     }

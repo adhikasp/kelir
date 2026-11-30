@@ -279,6 +279,15 @@ pub struct ChannelArgs {
     /// Serve only these channel servers (default: every `channel = true` server).
     #[arg(long, value_name = "NAME")]
     pub server: Vec<String>,
+    /// Give this driver its own spool, named `<server>@<key>`.
+    ///
+    /// One chat runs several drivers of the same server (every Telegram route is
+    /// named `telegram`) against one state dir, so an unkeyed driver shares
+    /// `spool/<server>.jsonl` with the others: it replays their pending messages
+    /// into the wrong conversation and the second one to start is refused. Pass a
+    /// stable per-driver word (the route slug).
+    #[arg(long, value_name = "KEY", default_value = "")]
+    pub key: String,
     /// Stop after this many inbound messages have been answered (tests; default: forever).
     #[arg(long, value_name = "N")]
     pub max_messages: Option<u32>,

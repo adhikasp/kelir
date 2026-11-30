@@ -196,6 +196,7 @@ mod tests {
         spool.done("m1").unwrap(); // idempotent
         assert!(spool.replay().is_empty());
         assert!(spool.is_done("m1"));
+        drop(spool);
         let mut again = Spool::open(&dir, "demo").unwrap();
         assert!(again.replay().is_empty(), "done is durable");
         assert!(!again.inbound(message("m1")).unwrap());
@@ -220,8 +221,10 @@ mod tests {
     #[test]
     fn a_torn_tail_is_repaired_and_earlier_messages_survive() {
         let dir = temp("torn");
-        let mut spool = Spool::open(&dir, "demo").unwrap();
-        spool.inbound(message("m1")).unwrap();
+        {
+            let mut spool = Spool::open(&dir, "demo").unwrap();
+            spool.inbound(message("m1")).unwrap();
+        }
         let path = dir.join("spool").join("demo.jsonl");
         let mut bytes = std::fs::read(&path).unwrap();
         bytes.extend_from_slice(b"{\"seq\":2,\"op\":\"inbo");
@@ -229,6 +232,61 @@ mod tests {
         let spool = Spool::open(&dir, "demo").unwrap();
         assert_eq!(spool.replay().len(), 1);
         assert!(path.with_extension("jsonl.torn").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn one_spool_file_is_served_by_one_driver() {
+        // The spool is per server, and a chat runs one driver per conversation: two
+        // drivers on the same file replay each other's pending messages. The lock
+        // makes the second one wait instead (2026-11-30: a reply for topic 318900
+        // went out on 318904).
+        let dir = temp("lock");
+        let first = Spool::open(&dir, "demo").unwrap();
+        let second = Spool::open(&dir, "demo");
+        assert!(second.is_err(), "a second driver must not share the spool");
+        assert!(
+            second.err().unwrap_or_default().contains("already serves"),
+            "the refusal says which server is taken"
+        );
+        drop(first);
+        assert!(Spool::open(&dir, "demo").is_ok(), "the lock is released");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_keyed_spool_is_its_own_file_and_its_own_lock() {
+        // One chat runs several drivers of the same server (every Telegram route is
+        // named `telegram`) against one state dir, so a key, not the server name,
+        // separates them. Without it they share a file: `telegram.jsonl` held 14
+        // conversations from different routes, interleaved with a `.torn` file from
+        // the broken seq chain (2026-11-30).
+        let dir = temp("keyed");
+        let mut route_a = Spool::open_with_key(&dir, "telegram", "dm-490161027").unwrap();
+        let route_b = Spool::open_with_key(&dir, "telegram", "dm-490161027-318900").unwrap();
+        route_a.inbound(message("490161027:318900:1")).unwrap();
+        assert!(
+            route_b.replay().is_empty(),
+            "a second route must not replay another route's pending message"
+        );
+        // The unkeyed driver is the historical `telegram.jsonl`, still separate.
+        let plain = Spool::open(&dir, "telegram").unwrap();
+        assert!(plain.replay().is_empty());
+        drop((route_a, plain));
+        let replayed = Spool::open_with_key(&dir, "telegram", "dm-490161027").unwrap();
+        assert_eq!(replayed.replay().len(), 1, "the pending message survives");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_invalid_key_is_refused_before_it_becomes_a_path() {
+        let dir = temp("badkey");
+        for key in ["../escape", "a/b", "a b", &"x".repeat(65)] {
+            match Spool::open_with_key(&dir, "telegram", key) {
+                Ok(_) => panic!("{key} was accepted as a spool key"),
+                Err(err) => assert!(err.contains("invalid channel spool key"), "{key}: {err}"),
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -244,12 +302,14 @@ mod tests {
         let before = spool.bytes();
         assert!(spool.compact(256, "now").unwrap());
         assert!(spool.bytes() < before);
+        drop(spool);
         let again = Spool::open(&dir, "demo").unwrap();
         let ids: Vec<&str> = again.replay().iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["live"], "unfinished messages survive compaction");
         // A further append keeps monotonic seq after the rewrite.
         let mut again = again;
         again.inbound(message("next")).unwrap();
+        drop(again);
         let again = Spool::open(&dir, "demo").unwrap();
         assert_eq!(again.replay().len(), 2);
         let _ = std::fs::remove_dir_all(&dir);

@@ -55,6 +55,39 @@ pub fn outcome(events: &[crate::log::event::LogEvent]) -> Outcome {
     Outcome::Failed("turn did not finish".into())
 }
 
+/// Whether the turn's **last** call was a successful call of the server's reply tool.
+///
+/// A channel session can reach the bridge's reply tool through `kelir mcp`
+/// (`kelir mcp telegram reply …`), which is what the reply instructions and the
+/// progress nudge point at. When that call is the last thing the turn did, the
+/// model has already said it in the chat: the driver's own reply would post the
+/// same answer a second time, seconds later. One message is one answer, so the
+/// driver keeps its text on the log and sends nothing.
+///
+/// The *last* call is the test on purpose: a reply sent mid-turn is a progress
+/// line, and the turn that goes on to do more work still owes the chat its final
+/// answer. Only a settled `ok` counts — a refused reply (the bridge's cross-route
+/// guard answers `isError`) never reached the chat, so that answer must still go
+/// out through the driver.
+pub fn replied_last(events: &[crate::log::event::LogEvent], server: &str, tool: &str) -> bool {
+    let Some(start) = events.iter().rev().find_map(|event| match &event.body {
+        crate::log::event::EventBody::CallStarted(start) => Some(start),
+        _ => None,
+    }) else {
+        return false;
+    };
+    if start.kind != "mcp" || start.info.name != format!("{server}/{tool}") {
+        return false;
+    }
+    events.iter().any(|event| {
+        matches!(
+            &event.body,
+            crate::log::event::EventBody::CallSettled(settle)
+                if settle.id == start.id && settle.outcome == "ok"
+        )
+    })
+}
+
 /// Rewrite `/stop` in a channel message to the `stop` verb, for the envelope
 /// `text`. The log keeps the message the user actually sent.
 pub fn stop_command(text: &str) -> Option<String> {

@@ -279,6 +279,55 @@ async fn a_second_message_in_one_conversation_is_answered() {
     let _ = child.wait().await;
 }
 
+/// A turn whose last call is the bridge's own reply tool has already answered the chat. The
+/// driver must not post the same text again (2026-11-30: a weather answer went out as 6609 from the
+/// model and 6610 from kelir, eight seconds apart). The model sends its reply through `kelir mcp`,
+/// the way the reply instructions and the progress nudge tell it to; exactly one reply lands, and it
+/// is the model's text, not a fallback.
+async fn a_turn_that_already_replied_is_not_answered_twice() {
+    let test = ChannelTest::new();
+    let answer = "rain all morning, umbrella weather";
+    let reply = json!({"conversation_id": "chat-once", "text": answer});
+    let mock = Mock::start(vec![
+        Reply::Sse(sse(&tool_turn(
+            "call_reply",
+            "bash",
+            &json!({"command": format!(
+                "\"$KELIR_BIN\" mcp fake reply --json '{}'",
+                reply.to_string().replace('\'', "'\\''")
+            )}),
+        ))),
+        Reply::Sse(sse(&text_turn("Sent the forecast (msg 6609).", 0))),
+    ])
+    .await;
+    let mut child = test.spawn_driver(&mock.base_url()).await;
+    test.inject(json!({
+        "message_id": "m-1",
+        "conversation_id": "chat-once",
+        "sender": "Ada",
+        "content": "what is the forecast"
+    }))
+    .await;
+    let replies = test
+        .wait_for(&test.events, |lines| {
+            lines.iter().any(|line| line["kind"] == "turn_done")
+        })
+        .await;
+    let _ = replies;
+    let lines = test.lines(&test.replies);
+    assert_eq!(lines.len(), 1, "one message, one reply: {lines:?}");
+    assert_eq!(
+        lines[0]["text"], answer,
+        "the model's own text is the reply"
+    );
+    assert_eq!(
+        lines[0]["duplicate"], false,
+        "one send, not a repeat: {lines:?}"
+    );
+    let _ = child.kill().await;
+    let _ = child.wait().await;
+}
+
 /// A message that arrives while the conversation's turn is running steers that turn (a `say`
 /// applied at its next boundary) instead of waiting behind it for a second turn: the model sees
 /// it in the very next request, one turn answers both, and the spool holds nothing back.
@@ -402,6 +451,7 @@ async fn channel_e2e_pyramid() {
     dedupe_replayed_id().await;
     a_second_message_in_one_conversation_is_answered().await;
     a_message_during_a_turn_steers_it().await;
+    a_turn_that_already_replied_is_not_answered_twice().await;
     let leaked = shell_count().saturating_sub(shells_before);
     assert!(leaked <= 20, "the channel tests leaked {leaked} shells");
 }

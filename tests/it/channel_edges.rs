@@ -90,6 +90,7 @@ fn r2_a_compacted_done_id_must_still_be_deduped() {
     spool.inbound(msg("m1", "c1")).unwrap();
     spool.done("m1").unwrap();
     assert!(spool.compact(1, "now").unwrap());
+    drop(spool); // the spool file is locked while open
     let mut reopened = Spool::open(&dir, "fake").unwrap();
     assert!(
         !reopened.inbound(msg("m1", "c1")).unwrap(),
