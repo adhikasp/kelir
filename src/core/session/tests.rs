@@ -205,6 +205,7 @@ fn dir_for_trust() -> std::path::PathBuf {
 
 #[test]
 fn system_prompt_has_a_date_and_no_time() {
+    let dir = Path::new("state").join("sessions").join("ses_test");
     let system = crate::features::sources::source::render_system(
         &crate::features::sources::source::Inputs {
             herdr: None,
@@ -214,6 +215,7 @@ fn system_prompt_has_a_date_and_no_time() {
             cwd: Path::new("work"),
             date: "2026-11-19",
             session_id: Some("ses_test"),
+            session_dir: Some(&dir),
         },
     );
     let text = system.text;
@@ -223,6 +225,13 @@ fn system_prompt_has_a_date_and_no_time() {
     // `date: YYYY-MM-DD`: the only colon is the label's.
     assert_eq!(date_line.chars().filter(|c| *c == ':').count(), 1);
     assert_eq!(date_line.len(), "date: 2026-11-18".len());
+    // The block names the session, how to resume it, and the scratch dir that is
+    // the model's own: a session with no throwaway place puts them in the tree.
+    assert!(text.contains("id: ses_test"), "{text}");
+    assert!(
+        text.contains("scratch: state/sessions/ses_test/scratch"),
+        "{text}"
+    );
 }
 
 #[test]

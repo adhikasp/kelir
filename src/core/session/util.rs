@@ -98,6 +98,7 @@ pub fn render_system(
         cwd,
         date: &date,
         session_id: Some(id),
+        session_dir: Some(&crate::paths::session_dir(id)),
     })
 }
 

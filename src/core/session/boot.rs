@@ -484,6 +484,7 @@ pub(crate) async fn prepare(opts: &Options) -> Result<Prepared, Failure> {
             dir.display()
         ))
     })?;
+    ensure_scratch(&dir)?;
     // The one Herdr line: asked once, here, with a deadline; a pane that cannot answer is a note, never a
     // failed start.
     let probe = if opts.child.is_some() {
@@ -550,6 +551,20 @@ pub(crate) async fn prepare(opts: &Options) -> Result<Prepared, Failure> {
 
 /// The opt-in governor for one provider config: `max_concurrent_requests` slots, advisory
 /// file locks under the state root. `None` (the default) is no limit at all.
+/// The scratch directory the system prompt names, created before the session starts
+/// and again on a resume: a session made before it existed, or one whose scratch a
+/// human deleted, still finds it there. A failure is reported by the caller's own
+/// context, so both paths say what could not be made.
+fn ensure_scratch(dir: &Path) -> Result<(), Failure> {
+    let scratch = crate::paths::scratch_dir(dir);
+    crate::paths::create_private_dir(&scratch).map_err(|error| {
+        Failure::Run(format!(
+            "cannot create the session's scratch directory {}: {error}",
+            scratch.display()
+        ))
+    })
+}
+
 fn governor_for(
     provider: &crate::config::ProviderConfig,
 ) -> Option<crate::provider::governor::Governor> {
@@ -599,6 +614,10 @@ pub(crate) async fn reopen(
             crate::util::path_string(&events_path)
         )));
     }
+    // A resumed session's prompt names its scratch dir, so it exists here too: a
+    // session started before the directory was made, or one whose scratch a human
+    // cleaned out, gets it back rather than a path that is not there.
+    ensure_scratch(&dir)?;
     let read = read_events(&events_path).map_err(|error| {
         Failure::Run(format!(
             "cannot read {}: {error}",

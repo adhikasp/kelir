@@ -144,6 +144,7 @@ mod tests {
         let rendered = render_system(&Inputs {
             herdr: None,
             session_id: None,
+            session_dir: None,
             base: "BASE",
             base_path: None,
             places: &places,
@@ -186,6 +187,7 @@ mod tests {
         let inputs = Inputs {
             herdr: None,
             session_id: None,
+            session_dir: None,
             base: "BASE {{skills_dirs}}",
             base_path: None,
             places: &places,
@@ -229,6 +231,7 @@ mod tests {
         let inputs = Inputs {
             herdr: None,
             session_id: None,
+            session_dir: None,
             base: "MACHINE PROMPT",
             base_path: Some(&machine),
             places: &places,
@@ -258,6 +261,7 @@ mod tests {
         let rendered = render_system(&Inputs {
             herdr: None,
             session_id: None,
+            session_dir: None,
             base: "BASE",
             base_path: None,
             places: &places,
@@ -294,6 +298,7 @@ mod tests {
         let rendered = render_system(&Inputs {
             herdr: None,
             session_id: None,
+            session_dir: None,
             base: "BASE",
             base_path: None,
             places: &places,
@@ -372,9 +377,11 @@ mod tests {
         assert!(text.contains("10 bytes on disk"), "{text:?}");
 
         let places = Places::default();
+        let session_dir = Path::new("state").join("sessions").join("ses_abc123");
         let rendered = render_system(&Inputs {
             herdr: None,
             session_id: Some("ses_abc123"),
+            session_dir: Some(&session_dir),
             base: "BASE",
             base_path: None,
             places: &places,
@@ -390,6 +397,16 @@ mod tests {
             rendered
                 .text
                 .contains("resume: kelir tui --resume ses_abc123")
+        );
+        // The session block also names where throwaway work goes, so the model
+        // has a place of its own instead of the working tree.
+        assert!(
+            rendered.text.contains(&format!(
+                "scratch: {} (throwaway scripts and notes; never the tree)",
+                crate::util::path_string(&crate::paths::scratch_dir(&session_dir))
+            )),
+            "{}",
+            rendered.text
         );
         assert!(!rendered.hash.is_empty());
 

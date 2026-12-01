@@ -7,6 +7,15 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+### Added
+
+- **A session's own scratch directory, named in the prompt.** Every session gets
+  `<state>/sessions/<id>/scratch/` (made at start and again on a resume), and the frozen system's
+  `# Session` block ends with `scratch: <path> (throwaway scripts and notes; never the tree)`, so a
+  model that needs a throwaway script or a note has a place of its own instead of the working tree
+  it was asked to change. The block already carried the session id and the resume command; the
+  base prompt is unchanged (still 1 KB), so a prompt that replaces it still gets the directive.
+
 ### Changed
 
 - **A channel message that arrives mid-turn steers that turn** instead of waiting for a second one:

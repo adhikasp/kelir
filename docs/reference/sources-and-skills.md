@@ -144,6 +144,30 @@ not a JSON object leaves the line out and writes one `error` event with location
 line is a `sources[]` entry of kind `herdr` with no file, so nothing watches it.
 Labels are one line, at most 80 characters, with control characters flattened.
 
+## The session block
+
+The frozen system carries a `# Session` block after `# Environment` whenever the
+caller has an id and a session directory: a new session, a resume, a named run, a
+channel turn.
+
+```text
+# Session
+id: ses_01k8x2v6rz
+resume: kelir tui --resume ses_01k8x2v6rz
+scratch: /home/me/.local/state/kelir/sessions/ses_01k8x2v6rz/scratch (throwaway scripts and notes; never the tree)
+```
+
+`id` is the session's own id (the provider's cache key, and what `kelir ctl`,
+`kelir observe` and `--resume` take). `resume` is the command that reopens it
+(`kelir tui --resume <id>`). `scratch` is the session's own directory
+(`docs/reference/files.md`), created before the session starts and again on a
+resume, and the block says what it is for: a model that needs a throwaway
+script or a note writes it there, not in the working tree it was asked to
+change. It rides in this block rather than in the base prompt because the base
+prompt is capped at 1 KB, and because a session that replaces the base prompt
+with its own still needs to know where its scratch is. The Herdr line, when
+there is one, follows the block.
+
 ## Memory
 
 `memory_dir` names a directory of `.md`/`.txt` notes (at most 64 files, 16 KB each,

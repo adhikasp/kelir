@@ -372,3 +372,25 @@ async fn an_explicit_prompt_file_is_recorded_with_its_path() {
         "the source says it is the embedded default"
     );
 }
+
+#[tokio::test]
+async fn the_session_prompt_names_its_scratch_directory_and_kelir_makes_it() {
+    let tree = Tree::new();
+    // A project prompt replaces the base one outright; the session block is not
+    // part of the base prompt, so it survives the replacement.
+    write(&tree.repo().join(".kelir/prompt.md"), "PROJECT BASE");
+    let (run, first) = run_in(&tree, &tree.repo(), "").await;
+    let system = system_of(&first);
+    assert!(system.starts_with("PROJECT BASE"), "{system}");
+    let id = run.one_event("session_started")["id"].as_str().unwrap();
+    let scratch = run.session_dir.join("scratch");
+    let line = format!(
+        "scratch: {} (throwaway scripts and notes; never the tree)",
+        kelir::util::path_string(&scratch)
+    );
+    assert!(system.contains(&line), "no {line:?} in:\n{system}");
+    // The directory the prompt names exists, and it is the session's own: a model
+    // told where its throwaway work goes must find it there.
+    assert!(scratch.is_dir(), "{} is not a directory", scratch.display());
+    assert!(run.session_dir.ends_with(id));
+}

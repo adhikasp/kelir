@@ -17,6 +17,9 @@ pub struct Inputs<'a> {
     pub date: &'a str,
     /// The session id, when the caller has one.
     pub session_id: Option<&'a str>,
+    /// The session's own directory (`<state>/sessions/<id>`), when the caller has one:
+    /// its `scratch/` is where throwaway work goes.
+    pub session_dir: Option<&'a std::path::Path>,
     /// The one Herdr line (`herdr_ctx`), when the session runs in a pane.
     pub herdr: Option<&'a str>,
 }
@@ -95,6 +98,12 @@ pub fn render_system(inputs: &Inputs) -> Rendered {
         text.push_str(&format!(
             "\n# Session\nid: {id}\nresume: kelir tui --resume {id}\n"
         ));
+        if let Some(dir) = inputs.session_dir {
+            text.push_str(&format!(
+                "scratch: {} (throwaway scripts and notes; never the tree)\n",
+                crate::util::path_string(&crate::paths::scratch_dir(dir))
+            ));
+        }
     }
     if let Some(line) = inputs.herdr {
         text.push_str(line);

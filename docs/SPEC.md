@@ -88,6 +88,8 @@ A session owns one directory:
                           # `kelir ctl` reads it while it lives
   calls/<bg-id>/<bg-id>.cancel  # exists only while a `cancel` is in flight (so a reader says
                           # "running", not "lost", between the kill and the status write)
+  scratch/                # the model's own throwaway scripts and notes, named in the frozen system
+                          # prompt's session block (kelir creates it, never reads it)
 ```
 
 ### Process model
@@ -348,6 +350,10 @@ backlog and reply/fallback counts. See `docs/reference/channels.md`.
   base `prompt.md` (≤1 KB), instruction files found walking up from the cwd (including
   `AGENTS.md`/`CLAUDE.md`), and skills directories (including `~/.claude/skills` and
   `.claude/skills`, read-only).
+- **The session block.** The frozen system ends with `# Environment` (cwd, os, date, never a
+  time), then `# Session` when there is an id: that id, the command that resumes it, and the
+  session's own `scratch/` directory with what it is for. The scratch line is why a model has
+  somewhere to put a throwaway script: the working tree is what it was asked to change.
 - **Skills** use the [Agent Skills](https://agentskills.io/specification) format; the
   `description` is the "when". **Pull:** the model reads a skill with bash; the base prompt names
   the skills directories and `kelir mcp ls`, and carries no listing. **Pushed hint:** the built-in
