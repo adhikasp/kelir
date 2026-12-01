@@ -46,6 +46,14 @@ pub fn validate_options(name: &str, options: &toml::Table, at: &str) -> Result<(
             "steering",
             "only_when_asked",
             "max_denies",
+            "parser",
+            "model",
+            "provider",
+            "endpoint",
+            "timeout",
+            "timeout_ms",
+            "stop_when_done",
+            "moves",
         ],
         _ => &[],
     };
@@ -75,6 +83,51 @@ pub fn validate_options(name: &str, options: &toml::Table, at: &str) -> Result<(
             && (!value.is_integer() || value.as_integer().is_none_or(|v| v < 1))
         {
             return Err(format!("{at}: `max_denies` is a positive integer"));
+        }
+        if let Some(value) = options.get("parser")
+            && !matches!(value.as_str(), Some("text"))
+        {
+            return Err(format!("{at}: `parser` is \"text\""));
+        }
+        for key in ["provider", "endpoint"] {
+            if let Some(value) = options.get(key)
+                && (!value.is_str() || value.as_str().is_some_and(|v| v.trim().is_empty()))
+            {
+                return Err(format!("{at}: `{key}` is a non-empty string"));
+            }
+        }
+        if let Some(value) = options.get("model")
+            && (!value.is_str() || value.as_str().is_some_and(|v| v.trim().is_empty()))
+        {
+            return Err(format!("{at}: `model` is a non-empty string"));
+        }
+        for key in ["timeout", "timeout_ms"] {
+            if let Some(value) = options.get(key)
+                && (!value.is_integer() || value.as_integer().is_none_or(|v| v <= 0))
+            {
+                return Err(format!("{at}: `{key}` must be a positive integer"));
+            }
+        }
+        if let Some(value) = options.get("stop_when_done")
+            && value.as_float().is_none_or(|v| !(0.0..=1.0).contains(&v))
+        {
+            return Err(format!("{at}: `stop_when_done` is a number in 0..=1"));
+        }
+        if let Some(value) = options.get("moves")
+            && value.as_table().is_none_or(|table| {
+                table.is_empty()
+                    || table.iter().any(|(key, text)| {
+                        key.is_empty()
+                            || !key
+                                .chars()
+                                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+                            || text.as_str().is_none_or(|text| text.trim().is_empty())
+                    })
+            })
+        {
+            return Err(format!(
+                "{at}: `moves` is a table of `key = \"what to do next\"` (keys are letters, digits, `_` or `-`)"
+            ));
         }
     }
     if name == "hint" {

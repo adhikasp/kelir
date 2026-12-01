@@ -90,8 +90,15 @@ is ignored with a warning).
    builtin = "timebox"
    duration = "30m"          # "90s" | "15m" | "2h" | "1h30m" | seconds
    # only_when_asked = true  # no window unless the prompt states one
-   # steering = "you stopped after {elapsed} of {target}: … {left} left"
+   # steering = "you stopped after {elapsed} of {target}. Next: {move} You have {left} left."
    # max_denies = 10
+   model = "perplexity/pplx-decider-flash-v1.3:free"   # the free decider
+   # provider = "openrouter"  # default; needs that provider's key
+   # endpoint = "https://openrouter.ai/api/alpha/decisions"
+   # timeout_ms = 2000        # past it, the text parser decides
+   # stop_when_done = 0.85    # `done` probability for an honest early end
+   # parser = "text"          # read the clock from the text only: no call
+   # moves = { source = "read the source, not a summary" }
    ```
 
    While the turn's window is open, `turn_end` answers `deny` with the steering
@@ -99,17 +106,35 @@ is ignored with a warning).
    instead of stopping five minutes into a thirty-minute question; once it has
    closed the turn ends and the run's `reason` says how long it measured.
 
-   - **The window** starts at the current turn's latest human message (`from`
-     `tui`/`ctl`/`cli`/`channel`, after the last `turn_ended`), measured from that
-     event's `ts`: gate steering never opens one, a resumed session measures from
-     recorded timestamps, and a turn with no human message has none.
-   - **The length** is the budget the prompt states (`you have 30 minutes`,
-     `1h30m`, a bare `30m`), else `duration`, which `only_when_asked` turns off. A
-     phrase is a clock when it uses a short unit or follows "you have"/"you've
-     got"/"timebox"/"within", so "the 5 minute rule" stays a topic.
+   - **The length and the start** come from the turn's human messages: `from`
+     `tui`/`ctl`/`cli`/`channel`, after the last `turn_ended`, each cut to 2000
+     chars, the newest 8 kept. Gate steering never makes a message, a resumed
+     session re-reads the log rather than a stored state, and a turn with no
+     human message has no window.
+   - **A budget is a decision, not a regex.** One call to OpenRouter's Decisions
+     API asks, over all the turn's messages at once: which message governs the
+     clock (a later one that states its own budget replaces an earlier one; one
+     that only steers keeps the earlier clock running), which bucket that budget
+     is (`n5` … `n720`), whether stopping now is reasonable (`done`), and which
+     move to name (`move`, against the `moves` table). The clock runs from the
+     `ts` of the message the model named, so a mid-turn "also check Indonesia"
+     does not restart a 30-minute window that started at the first prompt.
+     Not English-specific and not fooled by numbers that are not durations
+     (`115M, 200M and 340M` IDR is not 655 minutes).
+   - **Cost and failure:** the default model is free and takes ~0.6 s. A call
+     that fails, answers `http 4xx/5xx`, or exceeds `timeout_ms` is recorded as a
+     gate `error` and the gate falls back to the text parser, then to `duration`
+     (which `only_when_asked` turns off). `parser = "text"` skips the call
+     entirely: a phrase is then a clock when it uses a short unit or follows
+     "you have"/"you've got"/"timebox"/"within", so "the 5 minute rule" stays a
+     topic and `115M` is money.
+   - **An honest early end:** if `done` is at least `stop_when_done` and a quarter
+     of the window has run, the turn ends early and the reason says `ended
+     honestly`. The model stopping ten seconds in is never read as done.
    - **How often it blocks** is `max_denies` (default 10), its own budget for the
      turn: the clock, not a counter, ends a timebox. `{elapsed}`, `{target}` and
-     `{left}` print as `5m`/`30m`/`25m`.
+     `{left}` print as `5m`/`30m`/`25m`; `{move}` is the sentence from the `moves`
+     table the call picked, and an unfilled placeholder leaves no gap.
 
    Built-ins fail open like external gates: an error or timeout is logged and
    treated as `allow`. A built-in may use the session's provider client and
