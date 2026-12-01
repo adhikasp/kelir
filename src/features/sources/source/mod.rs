@@ -177,6 +177,35 @@ mod tests {
     }
 
     #[test]
+    fn a_folded_or_literal_description_is_read_not_dropped() {
+        // `>` folds its lines into one space-joined sentence; it used to be read
+        // as the literal string ">" and the skill was refused at discovery.
+        let folded = "---\nname: crash\ndescription: >\n  Diagnose why a program crashed,\n  from a core dump.\n  Use when a process segfaulted.\nlicense: MIT\n---\nbody";
+        let skill = parse_skill(folded).unwrap();
+        assert_eq!(skill.name, "crash");
+        assert_eq!(
+            skill.description,
+            "Diagnose why a program crashed, from a core dump. Use when a process segfaulted."
+        );
+        // The key after the block is still read: the block scalar ends at the
+        // first unindented line, not at the closing fence.
+        assert_eq!(skill.body, "body");
+        // `|` keeps its line breaks, and a chomping indicator does not become
+        // part of the value.
+        let literal = "---\nname: a\ndescription: |-\n  line one\n  line two\n---\nb";
+        assert_eq!(
+            parse_skill(literal).unwrap().description,
+            "line one\nline two"
+        );
+        // A blank line inside a folded block stays a paragraph break.
+        let para = "---\nname: a\ndescription: >\n  one\n\n  two\n---\nb";
+        assert_eq!(parse_skill(para).unwrap().description, "one\ntwo");
+        // A `>` that is not alone on its line is an ordinary value.
+        let plain = "---\nname: a\ndescription: >5 items\n---\nb";
+        assert_eq!(parse_skill(plain).unwrap().description, ">5 items");
+    }
+
+    #[test]
     fn the_system_carries_the_instruction_text_and_the_sources() {
         let dir = temp_dir("system");
         let places = places_in(&dir);

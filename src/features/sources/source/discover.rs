@@ -384,8 +384,11 @@ pub fn parse_skill(text: &str) -> Result<Skill, String> {
     let mut description: Option<String> = None;
     let mut metadata_lines: Vec<String> = Vec::new();
     let mut in_metadata = false;
-    for line in front.lines() {
-        let line = line.trim_end();
+    let lines: Vec<&str> = front.lines().collect();
+    let mut index = 0;
+    while index < lines.len() {
+        let line = lines[index].trim_end();
+        index += 1;
         if line.trim().is_empty() {
             continue;
         }
@@ -394,11 +397,23 @@ pub fn parse_skill(text: &str) -> Result<Skill, String> {
             continue;
         }
         in_metadata = false;
-        let Some((key, value)) = line.split_once(':') else {
+        let Some((key, raw)) = line.split_once(':') else {
             return Err(format!("front matter: `{line}` is not `key: value`"));
         };
         let key = key.trim();
-        let value = unquote(value.trim());
+        let raw = raw.trim();
+        // A value of `>` or `|` (with an optional chomping indicator or indent
+        // digit) is a YAML block scalar: its text is the indented lines that
+        // follow, not the indicator. Skills wrap a long description this way,
+        // and reading only the indicator loses the whole skill.
+        let value = match block_style(raw) {
+            Some(style) => {
+                let (text, consumed) = block_scalar(&lines[index..], style);
+                index += consumed;
+                text
+            }
+            None => unquote(raw),
+        };
         match key {
             "name" => name = Some(value),
             "description" => description = Some(value),
@@ -435,6 +450,83 @@ fn find_fence(text: &str) -> Option<usize> {
         offset += line.len();
     }
     None
+}
+
+/// The block-scalar style a front-matter value asks for, if it asks for one.
+fn block_style(value: &str) -> Option<BlockStyle> {
+    let mut chars = value.chars();
+    let style = match chars.next()? {
+        '>' => BlockStyle::Folded,
+        '|' => BlockStyle::Literal,
+        _ => return None,
+    };
+    // Chomping indicators (`-` strip, `+` keep) and an explicit indent digit
+    // may follow the style; anything else makes this a plain scalar that merely
+    // starts with `>` or `|`.
+    if chars.all(|c| c == '-' || c == '+' || c.is_ascii_digit()) {
+        Some(style)
+    } else {
+        None
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum BlockStyle {
+    /// `>`: a line break folds into a space, a blank line into one newline.
+    Folded,
+    /// `|`: every line break is kept.
+    Literal,
+}
+
+/// Read a block scalar from the lines that follow its indicator: every line
+/// that is blank or indented belongs to it. Returns the text and how many lines
+/// were consumed, so the caller resumes after it.
+fn block_scalar(lines: &[&str], style: BlockStyle) -> (String, usize) {
+    let mut taken: Vec<&str> = Vec::new();
+    for line in lines {
+        if line.trim().is_empty() || line.starts_with([' ', '\t']) {
+            taken.push(line);
+        } else {
+            break;
+        }
+    }
+    let consumed = taken.len();
+    // Trailing blank lines belong to the scalar's framing, not its text.
+    while taken.last().is_some_and(|line| line.trim().is_empty()) {
+        taken.pop();
+    }
+    // The scalar's own indent is the smallest one present; removing it keeps a
+    // nested list or code block aligned.
+    let indent = taken
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.len() - line.trim_start().len())
+        .min()
+        .unwrap_or(0);
+    let dedented: Vec<&str> = taken
+        .iter()
+        .map(|line| line.get(indent..).unwrap_or(""))
+        .collect();
+    let text = match style {
+        BlockStyle::Literal => dedented.join("\n"),
+        BlockStyle::Folded => {
+            let mut out = String::new();
+            let mut blanks = 0usize;
+            for line in &dedented {
+                if line.trim().is_empty() {
+                    blanks += 1;
+                    continue;
+                }
+                if !out.is_empty() {
+                    out.push_str(if blanks > 0 { "\n" } else { " " });
+                }
+                blanks = 0;
+                out.push_str(line.trim_end());
+            }
+            out
+        }
+    };
+    (text.trim().to_string(), consumed)
 }
 
 fn unquote(value: &str) -> String {

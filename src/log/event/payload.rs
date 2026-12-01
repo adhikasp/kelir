@@ -17,7 +17,7 @@ pub fn now_ts() -> String {
 
 /// A session's title, derived deterministically from its first prompt.
 pub fn title_from_prompt(prompt: &str) -> String {
-    let first = prompt
+    let first = after_envelope(prompt)
         .lines()
         .find(|line| !line.trim().is_empty())
         .unwrap_or("");
@@ -31,6 +31,36 @@ pub fn title_from_prompt(prompt: &str) -> String {
         return flat.to_string();
     }
     format!("{}…", flat.chars().take(max - 1).collect::<String>())
+}
+
+/// The person's own words in a prompt, after any envelope around them.
+///
+/// A bridged message arrives wrapped: a bracketed header naming the server,
+/// conversation, sender and id; the lines that make the remote text untrusted
+/// data; then a `---` line and the message itself. A title is about the
+/// person's words, so the envelope is skipped when one is there. Anything else
+/// — a prompt that merely starts with `[`, or one containing `---` — comes back
+/// unchanged: the header must be a single bracketed line followed by its own
+/// `---` line.
+fn after_envelope(prompt: &str) -> &str {
+    let mut offset = 0usize;
+    let mut seen_header = false;
+    for line in prompt.split_inclusive('\n') {
+        let text = line.trim_end_matches(['\r', '\n']);
+        if !seen_header {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() {
+                if !(trimmed.starts_with('[') && trimmed.ends_with(']')) {
+                    return prompt;
+                }
+                seen_header = true;
+            }
+        } else if text.trim() == "---" {
+            return &prompt[offset + line.len()..];
+        }
+        offset += line.len();
+    }
+    prompt
 }
 
 /// A spilled payload: the event holds this object in place of the value.
