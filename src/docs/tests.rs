@@ -203,8 +203,9 @@ fn the_embedded_reference_fits_its_size_budget() {
     // Still a ceiling, not a formality: the reference ships inside every binary,
     // so growth needs a deliberate edit here. 148 KB since the mid-turn
     // steering paragraph in `channels.md` put the 19 topics at 147,833 bytes
-    // (2026-11-29), 377 over the old 144 KB.
-    assert!(total <= 148 * 1024, "the reference is {total} bytes");
+    // (2026-11-29), 377 over the old 144 KB. 152 KB since the Decisions-call
+    // timebox section in `gates.md` (2026-12-01) took them to 152,946.
+    assert!(total <= 152 * 1024, "the reference is {total} bytes");
 }
 
 // ------------------------------------------------------------- the base prompt
@@ -430,21 +431,18 @@ and `kelir run --warp`
     let root = crate::main_cli::Cli::command();
     // The real ones resolve (the merge of children made `--child` and `brief` real)...
     let run = root.find_subcommand("run").unwrap();
-    assert!(
-        run.get_arguments()
-            .any(|arg| arg.get_long() == Some("child"))
-    );
+    assert!(run
+        .get_arguments()
+        .any(|arg| arg.get_long() == Some("child")));
     assert!(root.get_subcommands().any(|sub| sub.get_name() == "brief"));
     // ...and invented ones do not, which is what the skill test trips over.
     assert_eq!(found[1].1, vec!["frobnicate".to_string()]);
-    assert!(
-        root.get_subcommands()
-            .all(|sub| sub.get_name() != "frobnicate")
-    );
-    assert!(
-        !run.get_arguments()
-            .any(|arg| arg.get_long() == Some("warp"))
-    );
+    assert!(root
+        .get_subcommands()
+        .all(|sub| sub.get_name() != "frobnicate"));
+    assert!(!run
+        .get_arguments()
+        .any(|arg| arg.get_long() == Some("warp")));
     assert_eq!(found[2].2, vec!["--warp".to_string()]);
 }
 
