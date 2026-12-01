@@ -35,6 +35,7 @@ variables above still win when set. Isolate a run with the two `*_DIR` variables
   gates/g<n>.sh|.bat|.ps1 # the command text of gate number n, written for the shell (`gates`)
   blobs/<seq>-<field>     # a payload over 10 KB, referenced from its event
   attachments/<n>-<name>  # an image `kelir view` queued
+  scratch/                # the model's own throwaway scripts and notes: named in the system prompt
   owner                   # {"pid","start"} of the process that owns the session (who holds a name)
   transcript.txt          # written on demand by Ctrl-Shift-Y in the TUI: the whole owned transcript
   host.err                # a child session only: its progress lines and errors (its stdout is its answer)
@@ -102,6 +103,7 @@ name (`docs/reference/mcp.md`).
 | `calls/<id>/` | `src/bg.rs`, `src/tools/bash.rs` | one session job: status, output, markers (they outlive the session on purpose) |
 | `host.err` | `src/child.rs` | a child session's stderr (written by its parent's spawn) |
 | `attachments/` | `src/attachments.rs` | images `kelir view` queued |
+| `scratch/` | `src/paths.rs` | the model's own throwaway scripts and notes, named in the system prompt's session block (kelir only makes the directory) |
 | `sock` | `src/ipc.rs` | verbs in, status out |
 | `models-*.json` | `src/models.rs` | the provider's model metadata |
 | `locks/` | `src/governor.rs` | at most N requests in flight per provider |
@@ -116,3 +118,5 @@ Do not delete a session's directory while a `kelir` owns it: the socket, the log
 and a job's status files are all live. `kelir run --resume <id>` is how a stopped
 session is picked up, and it is also what folds in a job that settled while
 nothing was running — a job's `calls/<id>/<id>.status` is the only record until then.
+`scratch/` is the model's, not kelir's: nothing reads it, so it holds whatever a
+session left there until the directory goes with the rest of the session.

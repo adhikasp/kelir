@@ -116,6 +116,15 @@ pub fn call_dir(session_dir: &Path, id: &str) -> PathBuf {
     calls_dir(session_dir).join(id)
 }
 
+const SCRATCH: &str = "scratch";
+
+/// The session's own scratch directory: `<session>/scratch/`, where a model puts
+/// throwaway scripts and notes instead of the working tree. The system prompt
+/// names it, so it is created with the session; nothing in kelir reads it.
+pub fn scratch_dir(session_dir: &Path) -> PathBuf {
+    session_dir.join(SCRATCH)
+}
+
 /// Create a directory only the user can reach: mode 0700 on Unix, where a umask like `002` would
 /// otherwise make the session log and its socket group-readable.
 pub fn create_private_dir(path: &Path) -> std::io::Result<()> {
