@@ -24,6 +24,43 @@ pub enum Outcome {
     Gated(String),
 }
 
+/// The last thing that actually went wrong in this turn: the newest `provider` error after the
+/// turn's own `user` event, cut to one line.
+///
+/// The turn's `user` event is the boundary: an error before it belongs to the previous turn, and
+/// a resumed conversation keeps those in the same log.
+pub fn last_cause(events: &[crate::log::event::LogEvent]) -> Option<String> {
+    // The newest error *before* the turn's own `turn_ended` and after its `user` event: an error
+    // before that belongs to the previous turn, and a resumed conversation keeps them in one log.
+    let start = events
+        .iter()
+        .rposition(|event| matches!(event.body, crate::log::event::EventBody::TurnEnded { .. }))
+        .unwrap_or(events.len());
+    events[..start]
+        .iter()
+        .rev()
+        .take_while(|event| !matches!(event.body, crate::log::event::EventBody::User { .. }))
+        .find_map(|event| match &event.body {
+            crate::log::event::EventBody::Error {
+                location, message, ..
+            } if location == "provider" => Some(cause_text(message)),
+            _ => None,
+        })
+}
+
+/// A provider error said the way a chat user can act on it: the raw body is JSON for a log
+/// reader, and the one fact a person needs is whether the message was too big or something else
+/// broke.
+pub fn cause_text(message: &str) -> String {
+    if crate::provider::refused_for_size(message) {
+        return "the request was too big for the provider; the context has more images or files \
+                than it takes — start a fresh session or send fewer attachments"
+            .to_string();
+    }
+    // Elsewhere the provider's own first line is the most a chat line should carry.
+    crate::util::one_line(message, 200)
+}
+
 /// Read a session's newest `turn_ended` and the final assistant text.
 pub fn outcome(events: &[crate::log::event::LogEvent]) -> Outcome {
     if let Some(turn) = events
@@ -37,10 +74,18 @@ pub fn outcome(events: &[crate::log::event::LogEvent]) -> Outcome {
         } = &turn.body
     {
         let text = final_text.inline_str().unwrap_or("").to_string();
-        return match outcome.as_str() {
-            "done" => Outcome::Done(text),
-            other => Outcome::Failed(format!("turn {other}: {text}")),
-        };
+        if outcome == "done" {
+            return Outcome::Done(text);
+        }
+        // The failure's own words, so a chat user is told what happened instead of only "try
+        // again": the same message sent again meets the same refusal (a body too big for 107
+        // screenshots cost a playtest session three dead turns on 2026-12-02).
+        let mut detail = format!("turn {outcome}: {text}");
+        if let Some(cause) = last_cause(events) {
+            detail.push_str(" — ");
+            detail.push_str(&cause);
+        }
+        return Outcome::Failed(detail);
     }
     // No `turn_ended`: a gate deny counts only when no `user` event follows it.
     for event in events.iter().rev() {

@@ -102,6 +102,7 @@ impl Session {
                     by: "agent",
                     focus: focus.clone(),
                     immediate: false,
+                    metric: SizeMetric::Tokens,
                 });
                 Some(ToolOutcome::ok(compact_queued(&focus)))
             } else {

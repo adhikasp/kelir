@@ -138,6 +138,9 @@ impl Session {
             // list) when the model's family is known to; the loop already runs a batch concurrently and appends
             let request = self.step_request(&folded.request_messages());
             let request_text = serde_json::to_string(&request.body).unwrap_or_default();
+            // What this request weighs on the wire: the byte trigger compares this, because an image
+            // costs almost no tokens and a lot of bytes.
+            self.compact.last_request_bytes = Some(request_text.len() as u64);
             self.run.step += 1;
             let step = self.run.step;
             self.record(EventBody::StepStarted {
@@ -443,6 +446,9 @@ impl Session {
         // Whether this request already re-read the key once (see
         // [`Session::reread_credential`]).
         let mut reread = false;
+        // Whether this request already compacted because the provider refused its body for size:
+        // the second refusal is the answer, not a reason to summarise again.
+        let mut size_retry = false;
         loop {
             // The governor (opt-in) can make this request wait for a slot that another local kelir
             // holds. That wait is visible and interruptible like any other.
@@ -502,6 +508,53 @@ impl Session {
             // one already. One re-read per request, then the request is sent again.
             if self.reread_credential(&error, &mut built, attempt, &mut reread) {
                 self.sync();
+                continue;
+            }
+            // The provider refused the *body* for its size: the context is what it is made of, so a
+            // summary is the fix and the request is sent again once. Without this, a session whose
+            // screenshots made the body too big failed the turn and left the same body for the next
+            // one (a chat user saw only a generic "sorry").
+            if !summary
+                && !size_retry
+                && error.too_large()
+                && compact::plan(&self.log.events, self.cfg.compact_keep).is_some()
+            {
+                size_retry = true;
+                self.record(EventBody::Error {
+                    location: "provider".into(),
+                    message: format!(
+                        "{}: the request body is too big; compacting and sending it once more",
+                        error.message
+                    ),
+                    retryable: false,
+                    status: error.status,
+                    attempt: Some(attempt),
+                    retry_in_ms: None,
+                })?;
+                self.ui_note(
+                    "» the provider refused the request for its size: compacting".to_string(),
+                );
+                // The size trigger already fires on this body, so the request is this turn's own:
+                // `immediate` because there is no boundary between here and the retry.
+                self.compact.request = Some(CompactRequest {
+                    by: "size",
+                    focus: None,
+                    immediate: true,
+                    metric: SizeMetric::Bytes,
+                });
+                let request = self.compact.request.take().expect("just set");
+                // Boxed because the summary itself streams: `compact` → `stream` → `compact`.
+                match Box::pin(self.run_compact(rx, &request)).await {
+                    Ok(Some(TurnEnd::Stopped(reason))) => {
+                        return Ok(StreamEnd::Stopped(reason));
+                    }
+                    Ok(Some(TurnEnd::End)) => return Ok(StreamEnd::End),
+                    Ok(_) => {}
+                    Err(message) => self.ui_note(format!("» compact failed: {message}")),
+                }
+                budget = crate::provider::retry::Budget::new(budget_wait, policy.max_attempts);
+                attempt = 1;
+                rebuild = true;
                 continue;
             }
             // A summary is tried once; a step within its budget.

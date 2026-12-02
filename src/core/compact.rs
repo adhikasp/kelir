@@ -36,6 +36,16 @@ pub const DEFAULT_KEEP: usize = 4;
 /// the window-based trigger is smaller.
 pub const DEFAULT_SOFT_TARGET: u64 = 150_000;
 
+/// Compaction is also triggered once the request body the fold builds passes this many bytes, whatever
+/// its token count says.
+///
+/// The provider's `prompt_tokens` counts an image cheaply, so a context that is 124k tokens by its own
+/// count can still be a request body a gateway refuses (48 MiB decoded, met on OpenCode Go): 107
+/// screenshots cost 131 MB of base64 and almost no tokens, so the token trigger never fires. This one
+/// measures the bytes actually sent, and it is set well under the smallest cap met in practice so a
+/// summary starts before a request is refused rather than after.
+pub const DEFAULT_AT_BYTES: u64 = 24 * 1024 * 1024;
+
 /// The token count at which the auto trigger fires: the window-based threshold (`window * at`) capped
 /// by the absolute soft target.
 pub fn auto_threshold(window: u64, at: f64, soft_target: u64) -> u64 {
@@ -55,6 +65,16 @@ pub fn auto_threshold(window: u64, at: f64, soft_target: u64) -> u64 {
 pub fn should_auto(window: u64, at: f64, soft_target: u64, tokens: u64) -> bool {
     let threshold = auto_threshold(window, at, soft_target);
     threshold > 0 && tokens >= threshold
+}
+
+/// Whether the request body itself is too big to send, whatever its token count says.
+pub fn should_auto_bytes(at_bytes: u64, bytes: u64) -> bool {
+    at_bytes > 0 && bytes >= at_bytes
+}
+
+/// The size of the request body the provider will receive: the JSON a step sends, `messages` included.
+pub fn request_bytes(messages: &[ChatMessage]) -> u64 {
+    serde_json::to_vec(messages).map_or(0, |wire| wire.len() as u64)
 }
 
 /// A token estimate for a request: four bytes per token, rounded up, over the JSON the provider will

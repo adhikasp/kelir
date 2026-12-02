@@ -82,6 +82,9 @@ pub struct Config {
     /// An absolute soft target in tokens: compaction triggers at `min(window * auto_compact_at,
     /// compact_at_tokens)`, so a huge window does not carry a 400K-token context.
     pub compact_at_tokens: u64,
+    /// An absolute soft target in request bytes: compaction triggers at this body size whatever the
+    /// token count says (an image is cheap in tokens and expensive in bytes). `0` disables it.
+    pub compact_at_bytes: u64,
     /// The summary prompt (`[compaction] prompt`/`compact.md`, else embedded).
     pub compact_prompt: String,
     /// Extra skills directories (`skills_dirs`), machine layer: they are named
@@ -148,6 +151,7 @@ pub const KEYS: &[&str] = &[
     // compaction
     "auto_at",
     "at_tokens",
+    "at_bytes",
     "prompt",
     "keep",
     // retry

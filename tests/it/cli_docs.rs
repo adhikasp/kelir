@@ -211,9 +211,9 @@ async fn docs_size_is_reported_and_within_budget() {
     }
     eprintln!("the embedded reference is {total} bytes over {count} topics");
     assert!(count >= 12, "{count} topics");
-    // The same ceiling the unit test holds the embed to (152 KB since the
-    // Decisions-call timebox section took the reference to 152,946 bytes,
-    // 2026-12-01; 148 KB before it). A rounding error next to the binary's
+    // The same ceiling the unit test holds the embed to (156 KB since the
+    // request-body-too-big section took the reference to 155,655 bytes,
+    // 2026-12-02; 152 KB before it). A rounding error next to the binary's
     // 20 MB budget.
-    assert!(total <= 152 * 1024, "the reference is {total} bytes");
+    assert!(total <= 156 * 1024, "the reference is {total} bytes");
 }

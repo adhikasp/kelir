@@ -54,6 +54,31 @@ pub fn names_field(message: &str, field: &str) -> bool {
     message.to_ascii_lowercase().contains(field)
 }
 
+/// Does a refusal say the *request body* was too big, rather than the context too long?
+///
+/// A gateway refuses a body it cannot decode before it counts a token, and it says so in its own
+/// words: `decoded body exceeds 50331648 bytes` (OpenCode Go), `Request bodies must be at most 64
+/// MiB` (OpenAI), `413` with `context_length_exceeded`. Compaction is the answer to all of them, and
+/// the size phrase is what tells it apart from a refusal compaction cannot fix.
+pub fn refused_for_size(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("context_length_exceeded")
+        || lower.contains("maximum context length")
+        || lower.contains("reduce the length")
+        || lower.contains("request entity too large")
+        || lower.contains("too large")
+        || lower.contains("too big")
+        || lower.contains("exceeds")
+    {
+        return true;
+    }
+    // "Request bodies must be at most 64 MiB": the cap is only a size cap when it names a unit.
+    lower.contains("at most")
+        && ["bytes", "mib", " mb", "kb", "tokens"]
+            .iter()
+            .any(|unit| lower.contains(unit))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProviderError {
     pub message: String,
@@ -96,6 +121,13 @@ impl ProviderError {
     /// worth another request — unless a tool call of the step had already begun.
     pub fn transport(message: impl Into<String>) -> Self {
         Self::new(message, true)
+    }
+
+    /// Whether compacting the context is the fix: the provider refused the body for its size.
+    /// Only a 4xx is one; a 5xx that mentions a body is an outage, and pausing is its answer.
+    pub fn too_large(&self) -> bool {
+        matches!(self.status, Some(status) if (400..500).contains(&status))
+            && refused_for_size(&self.message)
     }
 
     pub fn reason(&self) -> String {
@@ -581,6 +613,34 @@ mod tests {
                 "{model} must rely on automatic caching"
             );
         }
+    }
+
+    #[test]
+    fn a_refusal_for_the_body_size_is_read_as_one() {
+        // The exact refusals met in practice (2026-12-02 playtest session).
+        for message in [
+            "http 400: provider refused: {\"error\":{\"message\":\"Upstream request failed: \
+             [invalid_request_error] decoded body exceeds 50331648 bytes\"}}",
+            "http 413: provider refused: {\"error\":{\"message\":\"Request bodies must be at \
+             most 64 MiB. Please reduce the length of the messages or attachments, or run \
+             compaction.\"}}",
+            "http 400: provider refused: this model's maximum context length is 128000 tokens",
+        ] {
+            let error = ProviderError::http(400, message, None);
+            assert!(error.too_large(), "{message}");
+        }
+        // A refusal compaction cannot fix, or an outage that merely mentions a byte count.
+        for (status, message) in [
+            (400, "unknown model"),
+            (400, "unsupported image"),
+            (400, "messages: field required"),
+            (500, "decoded body exceeds 50331648 bytes"),
+        ] {
+            let error = ProviderError::http(status, message, None);
+            assert!(!error.too_large(), "{status} {message}");
+        }
+        // A transport failure has no status, so it is never a size refusal.
+        assert!(!ProviderError::transport("body exceeds the maximum").too_large());
     }
 
     #[test]

@@ -149,6 +149,10 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
             .compaction
             .at_tokens
             .unwrap_or(crate::core::compact::DEFAULT_SOFT_TARGET),
+        compact_at_bytes: raw
+            .compaction
+            .at_bytes
+            .unwrap_or(crate::core::compact::DEFAULT_AT_BYTES),
         provider: match raw.provider {
             Some(name) if PROVIDERS.contains(&name.as_str()) => name,
             Some(other) => return Err(unknown_provider(&other)),

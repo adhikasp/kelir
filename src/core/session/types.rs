@@ -162,7 +162,18 @@ pub(crate) struct Out {
 pub(crate) struct CompactState {
     pub(crate) request: Option<CompactRequest>,
     pub(crate) last_prompt_tokens: Option<u64>,
+    /// The request body size the last step was actually built at, once it has
+    /// been measured: what the byte trigger compares to `compact_at_bytes`.
+    pub(crate) last_request_bytes: Option<u64>,
+    /// The token count below which an automatic compaction is not retried: after
+    /// a summary that did not shrink the context, waiting for it to grow beats
+    /// paying for another one on every step. A byte trigger resets it, because a
+    /// request can be too big while its token count is small.
     pub(crate) floor: Option<u64>,
+    /// The equivalent floor for the byte trigger: the body size below which a byte-triggered summary
+    /// is not retried. Separate from `floor` because the two sizes move apart — dropping old images
+    /// can shrink the body enormously without moving the token count at all.
+    pub(crate) byte_floor: Option<u64>,
 }
 
 /// The run as a whole: the task, its delivery and the resume/in-flight flags.
@@ -223,6 +234,8 @@ pub(crate) struct CompactRequest {
     pub(crate) by: &'static str,
     pub(crate) focus: Option<String>,
     pub(crate) immediate: bool,
+    /// The size a refusal is judged by, for the floor it sets. `Tokens` unless the byte trigger fired.
+    pub(crate) metric: SizeMetric,
 }
 
 pub(crate) struct CompactedInfo {
@@ -232,6 +245,31 @@ pub(crate) struct CompactedInfo {
     pub(crate) pinned: usize,
 }
 
+/// Which size a compaction was judged by: the provider's token count, or the bytes of the request
+/// body the fold builds. They are not comparable — an image is cheap in tokens and expensive in
+/// bytes — so each keeps its own floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SizeMetric {
+    Tokens,
+    Bytes,
+}
+
+impl SizeMetric {
+    pub(crate) fn floor(self, state: &CompactState) -> Option<u64> {
+        match self {
+            SizeMetric::Tokens => state.floor,
+            SizeMetric::Bytes => state.byte_floor,
+        }
+    }
+
+    pub(crate) fn set_floor(self, state: &mut CompactState, floor: u64) {
+        match self {
+            SizeMetric::Tokens => state.floor = Some(floor),
+            SizeMetric::Bytes => state.byte_floor = Some(floor),
+        }
+    }
+}
+
 pub(crate) enum CompactRun {
     /// Nothing old enough to summarise.
     Nothing,
@@ -239,7 +277,11 @@ pub(crate) enum CompactRun {
     Applied(CompactedInfo),
     /// The context would not shrink, so nothing was written ; `would_be` is
     /// the size the fold would have had.
-    Skipped { before: u64, would_be: u64 },
+    Skipped {
+        before: u64,
+        would_be: u64,
+        metric: SizeMetric,
+    },
     /// A verb interrupted the summarising request.
     Stopped(String),
     /// The `end` verb arrived during the summarising request.

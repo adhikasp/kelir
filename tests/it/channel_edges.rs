@@ -451,3 +451,149 @@ fn r13_a_stale_gate_deny_must_not_poison_a_later_turn() {
         "a turn with no turn_ended must be Failed (fallback), not Gated by a stale deny"
     );
 }
+
+/// A failed turn's fallback names what went wrong, when the turn recorded it, instead of telling
+/// the chat to "try again": the same message meets the same refusal. A playtest session cost three
+/// dead turns to "decoded body exceeds 50331648 bytes" and every one answered only "sorry".
+#[test]
+fn a_failed_turn_reports_the_cause_it_recorded() {
+    use kelir::features::channel::{Outcome, outcome};
+    use kelir::log::event::{EventBody, LogEvent};
+    let events = vec![
+        LogEvent::new(
+            1,
+            EventBody::User {
+                text: kelir::log::event::Payload::text("look at this"),
+                from: "channel".into(),
+                delivery: "now".into(),
+                attachments: Vec::new(),
+            },
+        ),
+        LogEvent::new(
+            2,
+            EventBody::Error {
+                location: "provider".into(),
+                message: "http 400: provider refused: decoded body exceeds 50331648 bytes".into(),
+                retryable: false,
+                status: Some(400),
+                attempt: Some(1),
+                retry_in_ms: None,
+            },
+        ),
+        LogEvent::new(
+            3,
+            EventBody::TurnEnded {
+                outcome: "error".into(),
+                reason: None,
+                final_text: "".into(),
+            },
+        ),
+    ];
+    let Outcome::Failed(reason) = outcome(&events) else {
+        panic!("a failed turn must be Failed");
+    };
+    assert!(
+        reason.contains("too big for the provider"),
+        "the fallback does not name the cause: {reason}"
+    );
+}
+
+/// An error from the previous turn must not be quoted as this one's cause: a resumed conversation
+/// keeps the whole log, and the boundary is the turn's own `user` event.
+#[test]
+fn a_previous_turns_error_is_not_this_turns_cause() {
+    use kelir::features::channel::{Outcome, outcome};
+    use kelir::log::event::{EventBody, LogEvent};
+    let events = vec![
+        LogEvent::new(
+            1,
+            EventBody::Error {
+                location: "provider".into(),
+                message: "http 429: rate limited".into(),
+                retryable: true,
+                status: Some(429),
+                attempt: Some(1),
+                retry_in_ms: None,
+            },
+        ),
+        LogEvent::new(
+            2,
+            EventBody::TurnEnded {
+                outcome: "paused".into(),
+                reason: Some("provider".into()),
+                final_text: "".into(),
+            },
+        ),
+        LogEvent::new(
+            3,
+            EventBody::User {
+                text: kelir::log::event::Payload::text("continue"),
+                from: "channel".into(),
+                delivery: "now".into(),
+                attachments: Vec::new(),
+            },
+        ),
+        LogEvent::new(
+            4,
+            EventBody::TurnEnded {
+                outcome: "stopped".into(),
+                reason: None,
+                final_text: "".into(),
+            },
+        ),
+    ];
+    let Outcome::Failed(reason) = outcome(&events) else {
+        panic!("a stopped turn must be Failed");
+    };
+    assert!(
+        !reason.contains("rate limited"),
+        "the previous turn's error leaked into this one: {reason}"
+    );
+}
+
+/// What the chat actually reads. A size refusal gets a sentence a person can act on, not the
+/// gateway's JSON and not "try again".
+#[test]
+fn the_fallback_for_a_size_refusal_names_the_size() {
+    use kelir::features::channel::{FAILED_FALLBACK, Outcome, fallback_text};
+    // The channel's own config as `load` builds it, so the default fallback is the one that ships.
+    let dir = temp("fallback-config");
+    let path = dir.join("config.toml");
+    std::fs::write(&path, crate::support::test_config("")).unwrap();
+    let cfg = kelir::config::load(Some(&path)).unwrap().channel;
+    let events = [
+        kelir::log::event::LogEvent::new(
+            1,
+            kelir::log::event::EventBody::Error {
+                location: "provider".into(),
+                message: "http 400: provider refused: {\"error\":{\"message\":\"decoded body \
+                          exceeds 50331648 bytes\"}}"
+                    .into(),
+                retryable: false,
+                status: Some(400),
+                attempt: Some(1),
+                retry_in_ms: None,
+            },
+        ),
+        kelir::log::event::LogEvent::new(
+            2,
+            kelir::log::event::EventBody::TurnEnded {
+                outcome: "error".into(),
+                reason: None,
+                final_text: "".into(),
+            },
+        ),
+    ];
+    let Outcome::Failed(reason) = kelir::features::channel::outcome(&events) else {
+        panic!("a failed turn must be Failed");
+    };
+    let text = fallback_text(&cfg, &Outcome::Failed(reason));
+    assert!(text.starts_with(FAILED_FALLBACK), "{text}");
+    assert!(text.contains("too big for the provider"), "{text}");
+    assert!(text.contains("fresh session"), "{text}");
+    assert!(
+        !text.contains("50331648"),
+        "raw gateway JSON in a chat: {text}"
+    );
+    assert!(!text.contains("try again"), "{text}");
+}

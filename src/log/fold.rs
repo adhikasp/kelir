@@ -14,7 +14,24 @@ pub struct Folded {
     /// The frozen system text from `session_started`.
     pub system: String,
     pub messages: Vec<ChatMessage>,
+    /// How many images rendered as a path note rather than pixels because the
+    /// request would otherwise carry more image bytes than [`IMAGE_BUDGET`].
+    pub image_notes: usize,
 }
+
+/// How many bytes of image one request may carry.
+///
+/// A provider replays every image in the context on every step, so a session that keeps sending
+/// screenshots grows a request body the token count never reflects: one playtest session sent 107
+/// screenshots (131 MB raw, 166 MB base64) and the provider refused the body outright once it
+/// passed 48 MiB decoded. Past this budget the *oldest* image parts fold as one text line naming the
+/// file instead, which the model can open again with `kelir view`. The number leaves room under the
+/// smallest cap met in practice for the rest of the conversation.
+///
+/// A given log always folds to the same bytes, so a request built from the log is reproducible; the
+/// budget is spent newest-first, so the images a turn is about stay as pixels and an image only
+/// becomes a note once enough newer ones arrive (that flip costs one cache miss, once).
+pub const IMAGE_BUDGET: u64 = 24 * 1024 * 1024;
 
 impl Folded {
     /// System message first, then every rendered message. This is exactly what
@@ -29,7 +46,20 @@ impl Folded {
 
 #[optimize(speed)]
 pub fn fold(events: &[LogEvent], session_dir: &Path) -> Result<Folded, String> {
+    fold_with_budget(events, session_dir, IMAGE_BUDGET)
+}
+
+/// [`fold`] with the image budget named. A caller that wants to show what a smaller budget would do
+/// (tests, and `observe`) uses this; every session path goes through [`fold`].
+pub fn fold_with_budget(
+    events: &[LogEvent],
+    session_dir: &Path,
+    image_budget: u64,
+) -> Result<Folded, String> {
     let mut folded = Folded::default();
+    // Which images stay as pixels is decided over the whole range before anything renders: the
+    // budget is spent newest-first, so an earlier image's fate depends on the later ones.
+    let kept = kept_images(events, session_dir, image_budget);
     // The system message is frozen in `session_started` and never compacted
     // away, so it is read before the range logic.
     for event in events {
@@ -89,6 +119,7 @@ pub fn fold(events: &[LogEvent], session_dir: &Path) -> Result<Folded, String> {
                 standing[next].body,
                 &by_seq,
                 &mut rendered_pins,
+                &kept,
                 session_dir,
             )?;
             next += 1;
@@ -101,7 +132,7 @@ pub fn fold(events: &[LogEvent], session_dir: &Path) -> Result<Folded, String> {
         if standing.iter().any(|rule| event.seq <= rule.through) {
             continue;
         }
-        render(&mut folded, event, session_dir)?;
+        render(&mut folded, event, &kept, session_dir)?;
     }
     while next < standing.len() {
         render_compaction(
@@ -109,6 +140,7 @@ pub fn fold(events: &[LogEvent], session_dir: &Path) -> Result<Folded, String> {
             standing[next].body,
             &by_seq,
             &mut rendered_pins,
+            &kept,
             session_dir,
         )?;
         next += 1;
@@ -123,6 +155,7 @@ fn render_compaction(
     body: &EventBody,
     by_seq: &BTreeMap<u64, &LogEvent>,
     rendered_pins: &mut HashSet<u64>,
+    kept: &HashSet<u64>,
     session_dir: &Path,
 ) -> Result<(), String> {
     let EventBody::Compacted {
@@ -144,7 +177,7 @@ fn render_compaction(
             continue;
         }
         if let Some(pinned) = by_seq.get(&pin) {
-            render(folded, pinned, session_dir)?;
+            render(folded, pinned, kept, session_dir)?;
         }
     }
     Ok(())
@@ -171,7 +204,45 @@ pub fn compaction_message(summary: &str) -> String {
     format!("[kelir compacted the earlier conversation]\n\n{summary}")
 }
 
-fn render(folded: &mut Folded, event: &LogEvent, session_dir: &Path) -> Result<(), String> {
+/// Which attachment events still go as pixels: the newest ones whose bytes fit the budget. An image
+/// that does not fit is rendered as a line naming the file, which is the same pointer `kelir view`
+/// resolves, so the model can open it again when it is the one it needs.
+fn kept_images(events: &[LogEvent], session_dir: &Path, budget: u64) -> HashSet<u64> {
+    let mut kept = HashSet::new();
+    let mut spent = 0u64;
+    for event in events.iter().rev() {
+        let EventBody::Source {
+            kind, name, path, ..
+        } = &event.body
+        else {
+            continue;
+        };
+        if kind != "attachment" {
+            continue;
+        }
+        let rel = path.clone().unwrap_or_else(|| name.clone());
+        let Ok(meta) = std::fs::metadata(session_dir.join(&rel)) else {
+            // A missing file must still fail the fold the way it always did, not turn into a note:
+            // a silently truncated context is worse than an error an operator can see.
+            kept.insert(event.seq);
+            continue;
+        };
+        // Base64 is four bytes per three, and the wire carries the `data:` prefix beside it.
+        let encoded = meta.len().div_ceil(3) * 4;
+        if spent + encoded <= budget {
+            spent += encoded;
+            kept.insert(event.seq);
+        }
+    }
+    kept
+}
+
+fn render(
+    folded: &mut Folded,
+    event: &LogEvent,
+    kept: &HashSet<u64>,
+    session_dir: &Path,
+) -> Result<(), String> {
     match &event.body {
         EventBody::SessionStarted { .. } | EventBody::Compacted { .. } => {}
         EventBody::User { text, .. } => {
@@ -188,6 +259,16 @@ fn render(folded: &mut Folded, event: &LogEvent, session_dir: &Path) -> Result<(
             if kind == "attachment" {
                 // An image queued by `kelir view`: a user message holding one image part, at the tail.
                 let rel = path.clone().unwrap_or_else(|| name.clone());
+                if !kept.contains(&event.seq) {
+                    // Its bytes are older than the budget allows, so the request carries the pointer
+                    // instead of the pixels: the model can `kelir view` it again when it needs it.
+                    folded.image_notes += 1;
+                    folded.messages.push(ChatMessage::user(&format!(
+                        "[source: attachment {rel}] shown earlier; open it again with `kelir view {rel}` \
+                         if you need to look"
+                    )));
+                    return Ok(());
+                }
                 let file = session_dir.join(&rel);
                 let bytes = std::fs::read(&file).map_err(|error| {
                     format!(
@@ -460,6 +541,66 @@ mod tests {
         let error = fold(&events_for("attachments/gone.png"), &dir).unwrap_err();
         assert!(error.contains("gone.png"), "{error}");
         assert!(error.contains("cannot read"), "{error}");
+    }
+
+    /// Past the byte budget the oldest images fold as a pointer line, newest stay as pixels: the
+    /// request body stops growing with history, and the model can still reopen what it needs.
+    #[test]
+    fn an_image_budget_turns_the_oldest_images_into_pointers() {
+        let dir = temp_dir("budget");
+        std::fs::create_dir_all(dir.join("attachments")).unwrap();
+        let png = |bytes: usize| {
+            let mut png: Vec<u8> = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+            png.extend_from_slice(&13u32.to_be_bytes());
+            png.extend_from_slice(b"IHDR");
+            png.extend_from_slice(&1u32.to_be_bytes());
+            png.extend_from_slice(&1u32.to_be_bytes());
+            png.extend_from_slice(&[8, 6, 0, 0, 0]);
+            png.resize(bytes, 0);
+            png
+        };
+        // Three images of 3,000 bytes: 4,000 base64 each.
+        let mut events = vec![started(), user("look at these")];
+        for index in 1..=3u32 {
+            let rel = format!("attachments/{index}-shot.png");
+            std::fs::write(dir.join(&rel), png(3_000)).unwrap();
+            events.push(LogEvent::new(
+                u64::from(index) + 2,
+                EventBody::Source {
+                    kind: "attachment".into(),
+                    name: rel.clone(),
+                    text: None,
+                    path: Some(rel),
+                },
+            ));
+        }
+        // Room for two of the three: the newest two stay, the first becomes a line.
+        let folded = fold_with_budget(&events, &dir, 8_000).unwrap();
+        assert_eq!(folded.image_notes, 1);
+        let images: Vec<_> = folded
+            .messages
+            .iter()
+            .filter(|message| !message.images.is_empty())
+            .collect();
+        assert_eq!(images.len(), 2, "{:#?}", folded.messages);
+        let note = folded
+            .messages
+            .iter()
+            .find_map(|message| {
+                let text = message.content.as_deref()?;
+                text.contains("kelir view").then_some(text)
+            })
+            .expect("the oldest image folded as a pointer");
+        assert!(note.contains("attachments/1-shot.png"), "{note}");
+        assert!(note.contains("kelir view attachments/1-shot.png"), "{note}");
+        // The same log folds to the same bytes: nothing depends on the request history.
+        let again = fold_with_budget(&events, &dir, 8_000).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&folded.request_messages()).unwrap(),
+            serde_json::to_vec(&again.request_messages()).unwrap()
+        );
+        // The default budget keeps three ordinary screenshots as pixels.
+        assert_eq!(fold(&events, &dir).unwrap().image_notes, 0);
     }
 
     #[test]
