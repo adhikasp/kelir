@@ -18,6 +18,23 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ### Changed
 
+- **A request that got too big for the provider compacts and re-sends instead of dead-ending the
+  turn.** A provider replays every image in the context on every step, so a long session with
+  screenshots grows a request body the token count never reflects: one playtest sent 107
+  screenshots (166 MB of base64) and the gateway answered `http 400 … decoded body exceeds 50331648
+  bytes` on three separate steps, each ending the turn with the same body for the next message —
+  from a chat, every failure read "Sorry — I couldn't finish that. Please try again." Three fixes:
+  the fold now carries at most 24 MB of image per request, folding the *oldest* as a one-line
+  pointer the model can reopen with `kelir view` (so the images a turn is about stay as pixels);
+  compaction gains a request-body trigger, `[compaction] at_bytes` (24 MiB, `0` disables), because
+  an image is cheap in tokens and expensive in bytes; and a 4xx that refuses the body for its size
+  compacts once (`compacted` with `by: "size"`) and sends the request again, with a second refusal
+  taken as the answer. `at_bytes` and the byte trigger keep their own floor, since dropping old
+  images moves the body size without moving the token count.
+- **A channel fallback names the cause.** When a turn fails, the chat's one fallback line now ends
+  with what the log already knew (a request too big for the provider, the provider's own refusal),
+  instead of asking the user to send the same message into the same refusal. The old "that request
+  timed out" branch matched a prefix nothing produced, so every failure got the same generic line.
 - **A channel message that arrives mid-turn steers that turn** instead of waiting for a second one:
   the driver sends it to the running session as a `say` (applied at the next boundary, the call in
   flight is not cut) and `/stop` as the `stop` verb at once. If no live session can take it (the turn

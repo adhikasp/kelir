@@ -66,7 +66,9 @@ impl Session {
             compact: CompactState {
                 request: None,
                 last_prompt_tokens: None,
+                last_request_bytes: None,
                 floor: None,
+                byte_floor: None,
             },
             tools: ToolState {
                 names: prepared
@@ -297,6 +299,7 @@ impl Session {
                 by: "agent",
                 focus,
                 immediate: false,
+                metric: SizeMetric::Tokens,
             });
             self.ui_note(
                 "kelir: resumed · a queued compaction is applied at the next step".to_string(),

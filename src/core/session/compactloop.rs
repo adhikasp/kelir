@@ -22,30 +22,47 @@ impl Session {
                 .any(|event| matches!(event.body, EventBody::StepStarted { .. }));
             if has_history && compact::plan(&self.log.events, self.cfg.compact_keep).is_some() {
                 let folded = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
-                let estimate = compact::estimate_tokens(&folded.request_messages());
+                let messages = folded.request_messages();
+                let estimate = compact::estimate_tokens(&messages);
                 // The provider's own count is the honest size; the estimate
                 // covers the step after a compaction.
                 let tokens = self.compact.last_prompt_tokens.unwrap_or(estimate);
                 let window = self.features.models.window;
-                // After a compaction that did not shrink anything, wait for the context to grow past it
-                // instead of paying for a summary on every step.
-                let above_floor = self
+                // What the last request actually weighed. The bytes a step sent are the bytes the
+                // provider refused, and an image is what makes the two sizes disagree; before the
+                // first step the fold itself is the best measure.
+                let bytes = self
                     .compact
-                    .floor
-                    .map(|floor| tokens > floor)
-                    .unwrap_or(true);
-                if above_floor
+                    .last_request_bytes
+                    .unwrap_or_else(|| compact::request_bytes(&messages));
+                // After a compaction that did not shrink anything, wait for the context to grow past
+                // it instead of paying for a summary on every step. Each metric keeps its own floor.
+                let above_floor = self.compact.floor.is_none_or(|floor| tokens > floor);
+                let over_bytes = self.compact.byte_floor.is_none_or(|floor| bytes > floor);
+                // The token count is what the provider billed, and it under-counts an image: a body
+                // that is past the byte trigger is compacted even while the token count is low.
+                let too_many_bytes =
+                    over_bytes && compact::should_auto_bytes(self.cfg.compact_at_bytes, bytes);
+                // The trigger that fired decides which floor a refusal sets, so a `Skipped` has to
+                // say which size it judged.
+                let metric = if too_many_bytes {
+                    SizeMetric::Bytes
+                } else {
+                    SizeMetric::Tokens
+                };
+                let by_tokens = above_floor
                     && compact::should_auto(
                         window,
                         self.cfg.auto_compact_at,
                         self.cfg.compact_at_tokens,
                         tokens,
-                    )
-                {
+                    );
+                if too_many_bytes || by_tokens {
                     self.compact.request = Some(CompactRequest {
                         by: "auto",
                         focus: None,
                         immediate: false,
+                        metric,
                     });
                 }
             }
@@ -79,14 +96,33 @@ impl Session {
             Ok(CompactRun::Nothing) => {
                 self.ui_note("» compact: nothing old enough to summarise".to_string());
             }
-            Ok(CompactRun::Skipped { before, would_be }) => {
+            Ok(CompactRun::Skipped {
+                before,
+                would_be,
+                metric,
+            }) => {
                 // A summary that cannot shrink the context buys nothing, so it is not requested
-                // again until the context grows.
-                let first_refusal = self.compact.floor.is_none();
-                self.compact.floor = Some(self.compact.last_prompt_tokens.unwrap_or(before));
+                // again until the context grows — in the size it was judged by.
+                let first_refusal = metric.floor(&self.compact).is_none();
+                let measured = match metric {
+                    SizeMetric::Tokens => self.compact.last_prompt_tokens.unwrap_or(before),
+                    SizeMetric::Bytes => self.compact.last_request_bytes.unwrap_or(before),
+                };
+                metric.set_floor(&mut self.compact, measured);
+                // The unit is what the trigger compared; saying "tokens" about bytes would hide
+                // which limit was hit.
+                let (unit, measure) = match metric {
+                    SizeMetric::Tokens => (
+                        "tokens",
+                        "the summary and pins would not be smaller than the range they replace",
+                    ),
+                    SizeMetric::Bytes => (
+                        "bytes",
+                        "the fold keeps the same images, so the body would not get smaller",
+                    ),
+                };
                 let message = format!(
-                    "automatic compaction skipped: the summary and pins would not be smaller \
-                     than the range they replace (~{before} → ~{would_be} tokens)"
+                    "automatic compaction skipped: {measure} (~{before} → ~{would_be} {unit})"
                 );
                 self.ui_note(format!("» compact skipped: {message}"));
                 // One line in the log per episode, not one per step: the
@@ -122,12 +158,19 @@ impl Session {
         Ok(None)
     }
 
-    /// The size of the request the fold would build with `preview` appended.
-    pub(crate) fn preview_tokens(&self, preview: &EventBody, seq: u64) -> Result<u64, String> {
+    /// The size of the request the fold would build with `preview` appended: tokens and bytes.
+    pub(crate) fn preview_sizes(
+        &self,
+        preview: &EventBody,
+        seq: u64,
+    ) -> Result<(u64, u64), String> {
         let mut events = self.log.events.clone();
         events.push(LogEvent::new(seq, preview.clone()));
-        let folded = crate::log::fold::fold(&events, &self.log.dir)?;
-        Ok(compact::estimate_tokens(&folded.request_messages()))
+        let messages = crate::log::fold::fold(&events, &self.log.dir)?.request_messages();
+        Ok((
+            compact::estimate_tokens(&messages),
+            compact::request_bytes(&messages),
+        ))
     }
 
     /// Summarise the range and write the `compacted` event.
@@ -149,7 +192,9 @@ impl Session {
         // Both numbers describe the whole request the provider sees, so asking
         // "did it shrink?" is a real question about the context.
         let whole = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
-        let tokens_before = compact::estimate_tokens(&whole.request_messages());
+        let whole_messages = whole.request_messages();
+        let tokens_before = compact::estimate_tokens(&whole_messages);
+        let bytes_before = compact::request_bytes(&whole_messages);
         let mut body = EventBody::Compacted {
             through_seq: plan.through_seq,
             summary: Payload::text(""),
@@ -160,12 +205,25 @@ impl Session {
             cache_restart: true,
         };
         // The smallest possible result: an empty summary. If even that is not smaller, no summary
-        // can be, so an automatic compaction declines before paying for one.
-        let smallest = self.preview_tokens(&body, self.log.writer.next_seq())?;
-        if request.by == "auto" && smallest >= tokens_before {
+        // can be, so an automatic compaction declines before paying for one. Which comparison
+        // decides is the trigger's own: a body refused for its bytes is not helped by a summary
+        // that only lowers a token count the provider never got to charge.
+        let (smallest, smallest_bytes) = self.preview_sizes(&body, self.log.writer.next_seq())?;
+        let would_shrink = match request.metric {
+            SizeMetric::Tokens => smallest < tokens_before,
+            SizeMetric::Bytes => smallest_bytes < bytes_before,
+        };
+        if request.by == "auto" && !would_shrink {
             return Ok(CompactRun::Skipped {
-                before: tokens_before,
-                would_be: smallest,
+                before: match request.metric {
+                    SizeMetric::Tokens => tokens_before,
+                    SizeMetric::Bytes => bytes_before,
+                },
+                would_be: match request.metric {
+                    SizeMetric::Tokens => smallest,
+                    SizeMetric::Bytes => smallest_bytes,
+                },
+                metric: request.metric,
             });
         }
 
@@ -227,11 +285,22 @@ impl Session {
         }
         // The size after: fold the log as it *will* be, so the number in the
         // event is the one the next request is built from.
-        let tokens_after = self.preview_tokens(&body, self.log.writer.next_seq())?;
-        if request.by == "auto" && tokens_after >= tokens_before {
+        let (tokens_after, bytes_after) = self.preview_sizes(&body, self.log.writer.next_seq())?;
+        let shrank = match request.metric {
+            SizeMetric::Tokens => tokens_after < tokens_before,
+            SizeMetric::Bytes => bytes_after < bytes_before,
+        };
+        if request.by == "auto" && !shrank {
             return Ok(CompactRun::Skipped {
-                before: tokens_before,
-                would_be: tokens_after,
+                before: match request.metric {
+                    SizeMetric::Tokens => tokens_before,
+                    SizeMetric::Bytes => bytes_before,
+                },
+                would_be: match request.metric {
+                    SizeMetric::Tokens => tokens_after,
+                    SizeMetric::Bytes => bytes_after,
+                },
+                metric: request.metric,
             });
         }
         if let EventBody::Compacted {
@@ -250,7 +319,9 @@ impl Session {
         self.sync();
         // The next trigger measures the compacted fold, not the old size.
         self.compact.last_prompt_tokens = None;
+        self.compact.last_request_bytes = None;
         self.compact.floor = None;
+        self.compact.byte_floor = None;
         Ok(CompactRun::Applied(CompactedInfo {
             through_seq: plan.through_seq,
             tokens_before,

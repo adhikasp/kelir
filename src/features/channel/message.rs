@@ -64,7 +64,10 @@ pub const MAX_SPOOL_LINE: usize = 256 * 1024;
 pub const MALFORMED_NOTE: &str = "channel: dropped a malformed or oversized notification";
 /// Default text of the one fallback reply on error/paused/timeout.
 pub const DEFAULT_FALLBACK: &str = "Sorry — I couldn't finish that. Please try again.";
-pub const TIMEOUT_FALLBACK: &str = "Sorry — that request timed out. Please try again.";
+/// The fallback when the turn recorded why it failed: it goes in parentheses after this, so the
+/// chat says what the model and the log already know (a body too big, a model that refused an
+/// image) instead of asking for the same message again.
+pub const FAILED_FALLBACK: &str = "Sorry — that turn failed.";
 /// Fallback when a gate denies the prompt.
 pub const GATED_FALLBACK: &str = "That message was blocked by policy and was not run.";
 /// Default cap on conversations answering at once.

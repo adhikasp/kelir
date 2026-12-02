@@ -375,6 +375,7 @@ impl Session {
                             by: "user",
                             focus: focus.clone(),
                             immediate: true,
+                            metric: SizeMetric::Tokens,
                         });
                     }
                 }

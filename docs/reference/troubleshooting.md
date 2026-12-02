@@ -29,6 +29,14 @@ failed. `turn_ended` carries `reason: "steps"`; the next message starts a new
 turn with a fresh count. Remove the key if you did not mean to cap it (`0` and
 unset both mean no cap).
 
+## "A long session fails every step and the chat only says sorry"
+
+`decoded body exceeds 50331648 bytes`, `413` or `context_length_exceeded` is the provider refusing
+the **request body**, not the window: every image is replayed on every step, so 107 screenshots made
+a 166 MB body at 124k tokens. A fold carries at most 24 MB of image, `[compaction] at_bytes` triggers
+on the body size, and a refusal compacts once (`compacted` `by: "size"`) and re-sends; a second
+refusal fails the turn with its cause in `turn_ended`.
+
 ## "There is a sock but no session"
 
 The session socket is a file on Unix and a pipe name on Windows; a session that

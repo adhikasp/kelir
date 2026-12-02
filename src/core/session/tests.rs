@@ -110,7 +110,9 @@ fn test_session(model: &str) -> Session {
         compact: CompactState {
             request: None,
             last_prompt_tokens: None,
+            last_request_bytes: None,
             floor: None,
+            byte_floor: None,
         },
         tools: ToolState {
             names: tools::names(),
@@ -145,6 +147,7 @@ fn test_session(model: &str) -> Session {
             model_windows: Default::default(),
             auto_compact_at: 0.8,
             compact_at_tokens: 0,
+            compact_at_bytes: crate::core::compact::DEFAULT_AT_BYTES,
             compact_prompt: String::new(),
             skills_dirs: vec![],
             compact_keep: 0,
@@ -250,6 +253,7 @@ fn system_prompt_is_stable_within_a_run() {
         model_windows: Default::default(),
         auto_compact_at: 0.8,
         compact_at_tokens: crate::core::compact::DEFAULT_SOFT_TARGET,
+        compact_at_bytes: crate::core::compact::DEFAULT_AT_BYTES,
         compact_prompt: String::new(),
         skills_dirs: vec![],
         compact_keep: 0,

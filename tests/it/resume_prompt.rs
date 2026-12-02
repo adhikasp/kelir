@@ -381,3 +381,166 @@ async fn a_tool_call_reply_to_the_summary_request_is_asked_again() {
         "the second reply was not the summary"
     );
 }
+
+/// A provider that refuses the request body for its size (a long session of screenshots: the
+/// decoded body passed 48 MiB while the token count was ordinary) used to end the turn with the
+/// body unchanged, so the next message met the same refusal and a chat user saw only "try again".
+/// The refusal now compacts once and sends the request again, and the turn finishes.
+#[tokio::test]
+async fn a_body_size_refusal_compacts_and_sends_the_request_once_more() {
+    let mock = Mock::start(vec![
+        // Step 1 runs a tool, so there is something old enough to summarise.
+        Reply::Sse(sse(&tool_turn(
+            "call_1",
+            "bash",
+            &json!({"command": "printf 'ran\\n'"}),
+        ))),
+        // The step after it is refused: the body is too big to decode.
+        Reply::Http(
+            400,
+            "{\"error\":{\"type\":\"invalid_request_error\",\"code\":\"invalid_request_error\",\
+             \"message\":\"Upstream request failed: [invalid_request_error] decoded body exceeds \
+             50331648 bytes (request_id: gw-1)\"}}"
+                .to_string(),
+        ),
+        // The summary the retry asks for.
+        Reply::Sse(sse(&text_turn("SUMMARY: ran one command", 0))),
+        // The re-sent step, now over the compacted fold.
+        Reply::Sse(sse(&text_turn("finished without the big body", 0))),
+    ])
+    .await;
+    // A byte trigger far below the body the refusal describes, so the size trigger itself fires
+    // on the body the session builds; `compact_keep = 0` keeps the refused step summarisable.
+    let sandbox = Sandbox::new("compact_keep = 0\n[compaction]\nat_bytes = 0\n");
+    let run = sandbox
+        .kelir(&mock.base_url(), &["run", "--json", "the task"], &[])
+        .await;
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+
+    let log = sandbox.log(&sandbox.only_session());
+    let compacted = events_of(&log, "compacted");
+    assert_eq!(compacted.len(), 1, "{log:?}");
+    assert_eq!(compacted[0]["by"], "size");
+    // The turn is a done turn, not an error one.
+    let turns = events_of(&log, "turn_ended");
+    assert_eq!(turns.last().unwrap()["outcome"], "done", "{log:?}");
+    // One refusal is in the log, said as a compaction and a retry.
+    let refusal = events_of(&log, "error")
+        .into_iter()
+        .find(|event| event["where"] == "provider")
+        .unwrap_or_else(|| panic!("the refusal is not in the log: {log:?}"));
+    assert!(
+        refusal["message"]
+            .as_str()
+            .unwrap()
+            .contains("compacting and sending it once more"),
+        "{refusal}"
+    );
+
+    // Four requests: the step, the refused retry, the summary, the step over the summary.
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 4, "{requests:?}");
+    assert!(
+        all_contents(&requests[3])
+            .iter()
+            .any(|text| text.contains("SUMMARY: ran one command")),
+        "the re-sent request does not carry the summary"
+    );
+}
+
+/// A second refusal in the same request is the answer, not another summary: the loop compacts
+/// once per request, so a body that is too big for a reason a summary cannot fix still fails.
+#[tokio::test]
+async fn a_second_size_refusal_is_not_summarised_again() {
+    let too_big = "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Request bodies must \
+                   be at most 64 MiB. Please reduce the length of the messages or attachments, or \
+                   run compaction.\"}}";
+    let mock = Mock::start(vec![
+        Reply::Sse(sse(&tool_turn(
+            "call_1",
+            "bash",
+            &json!({"command": "printf 'ran\\n'"}),
+        ))),
+        Reply::Http(400, too_big.to_string()),
+        Reply::Sse(sse(&text_turn("SUMMARY: ran one command", 0))),
+        Reply::Http(400, too_big.to_string()),
+    ])
+    .await;
+    let sandbox = Sandbox::new("compact_keep = 0\n[compaction]\nat_bytes = 0\n");
+    let run = sandbox
+        .kelir(&mock.base_url(), &["run", "--json", "the task"], &[])
+        .await;
+    // A failed turn in a one-shot run still exits 1: the refusal survived the compaction.
+    assert_ne!(run.code, 0);
+    let log = sandbox.log(&sandbox.only_session());
+    assert_eq!(
+        events_of(&log, "compacted").len(),
+        1,
+        "a second summary was paid for: {log:?}"
+    );
+    assert_eq!(
+        events_of(&log, "turn_ended").last().unwrap()["outcome"],
+        "error"
+    );
+}
+
+/// The byte trigger compacts a request the token count says is small. A huge window and an
+/// `at_bytes` just above the first body: the token trigger never fires, the byte one does.
+#[tokio::test]
+async fn the_byte_trigger_compacts_a_body_whose_token_count_is_low() {
+    let mock = Mock::start(vec![
+        Reply::Sse(sse(&tool_turn(
+            "call_1",
+            "bash",
+            &json!({"command": "printf 'ran\\n'"}),
+        ))),
+        Reply::Sse(sse(&text_turn("SUMMARY: ran one command", 0))),
+        Reply::Sse(sse(&text_turn("done", 0))),
+    ])
+    .await;
+    // 4000 bytes is a handful of tokens, so only the byte trigger can fire; the window is huge
+    // and the token soft target is off.
+    let sandbox = Sandbox::new(
+        "window = 1000000\ncompact_keep = 0\n[compaction]\nat_tokens = 0\nat_bytes = 4000\n",
+    );
+    let run = sandbox
+        .kelir(&mock.base_url(), &["run", "--json", "the task"], &[])
+        .await;
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    let log = sandbox.log(&sandbox.only_session());
+    let compacted = events_of(&log, "compacted");
+    assert_eq!(compacted.len(), 1, "{log:?}");
+    assert_eq!(compacted[0]["by"], "auto");
+    assert!(
+        all_contents(&mock.requests()[2])
+            .iter()
+            .any(|text| text.contains("SUMMARY: ran one command")),
+        "the summary is not in the request after the byte-triggered compaction"
+    );
+}
+
+/// `at_bytes = 0` turns the byte trigger off: the same context is left alone.
+#[tokio::test]
+async fn at_bytes_zero_turns_the_byte_trigger_off() {
+    let mock = Mock::start(vec![
+        Reply::Sse(sse(&tool_turn(
+            "call_1",
+            "bash",
+            &json!({"command": "printf 'ran\\n'"}),
+        ))),
+        Reply::Sse(sse(&text_turn("done", 0))),
+    ])
+    .await;
+    let sandbox = Sandbox::new(
+        "window = 1000000\ncompact_keep = 0\n[compaction]\nat_tokens = 0\nat_bytes = 0\n",
+    );
+    let run = sandbox
+        .kelir(&mock.base_url(), &["run", "--json", "the task"], &[])
+        .await;
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    let log = sandbox.log(&sandbox.only_session());
+    assert!(
+        events_of(&log, "compacted").is_empty(),
+        "a disabled byte trigger compacted: {log:?}"
+    );
+}

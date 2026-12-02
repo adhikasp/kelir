@@ -42,7 +42,7 @@ resume: `src/fold.rs` renders the frozen system message, then `user`,
 | `call_settled` | `id`, `kind`, `outcome`, `exit_code?`, `bytes?`, `lines?`, `out_path?`, `spilled?`, `result?`, `tail?`, `state?` | the call's one commit; `outcome` includes `ok`, `error`, `stopped`, `skipped`, `denied`, `disabled`, `promoted`, `timeout`, `unavailable`, `unknown`, `done`, `paused`, `killed`, `lost`; `result` is what the model sees; MCP and bg calls record their whole output in the file `out_path` names |
 | `gate` | `gate`, `event`, `decision`, `reason`, `ms`, `rewritten?`, `error?` | every gate run, including the ones that failed open (`error` says why: crash, timeout, garbage) |
 | `note` | `kind`, `text` | a threshold crossing (`prompt_tokens`) or a notification hook outcome (`notify`, text names the hook event); never part of the conversation the model reads |
-| `compacted` | `through_seq`, `summary`, `pinned_seqs[]`, `by`, `tokens_before`, `tokens_after`, `cache_restart` | a compaction; the fold replaces everything up to `through_seq` except the pins |
+| `compacted` | `through_seq`, `summary`, `pinned_seqs[]`, `by`, `tokens_before`, `tokens_after`, `cache_restart` | a compaction; the fold replaces everything up to `through_seq` except the pins; `by` is `agent`, `user`, `auto` or `size` (the provider refused the body) |
 | `session_ended` | `reason` | the end of the session |
 | `session_title` | `title` | the first human prompt, as a deterministic one-line label (no model call) |
 

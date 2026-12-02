@@ -116,6 +116,12 @@ extension is only a claim — the signature is sniffed, and the `data:` URL's me
 type is the sniffed one), and a model the provider marks text-only. The path is
 resolved against the session dir first, so `attachments/1-x.png` is enough.
 
+**A request carries at most 24 MB of image.** Every image is replayed on every step, so screenshots
+grow a body the token count never shows (107 of them made 166 MB of base64). Past the budget the
+*oldest* images fold as one line naming the file (`kelir view attachments/1-x.png` reopens it), so
+the images a turn is about stay as pixels. The flip costs one cache miss, once, and a given log
+always folds to the same bytes.
+
 ### Audio and video
 
 `kelir view song.mp3` (or `.mp4` and the other audio/video extensions) stores the

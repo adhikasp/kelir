@@ -369,18 +369,28 @@ impl Shared {
     }
 }
 
-fn fallback_text(cfg: &Config, outcome: &Outcome) -> String {
+/// The one line a chat gets when the model's own reply did not reach it. A failure that recorded
+/// a cause says it: "try again" is the one instruction a chat user cannot follow when the same
+/// message meets the same refusal.
+pub fn fallback_text(cfg: &Config, outcome: &Outcome) -> String {
     if cfg.fallback != DEFAULT_FALLBACK {
         return cfg.fallback.clone();
     }
     match outcome {
         Outcome::Gated(_) => GATED_FALLBACK.into(),
-        Outcome::Failed(reason)
-            if reason.starts_with("turn timeout") || reason.starts_with("turn timed") =>
-        {
-            TIMEOUT_FALLBACK.into()
+        // A failure that recorded a cause says it: "try again" is the one instruction a chat user
+        // cannot follow when the same message meets the same refusal.
+        Outcome::Failed(reason) => {
+            let cause = reason
+                .split_once(" — ")
+                .map(|(_, cause)| cause.trim())
+                .filter(|cause| !cause.is_empty());
+            match cause {
+                Some(cause) => format!("{FAILED_FALLBACK} ({cause})"),
+                None => DEFAULT_FALLBACK.into(),
+            }
         }
-        _ => DEFAULT_FALLBACK.into(),
+        Outcome::Done(_) => DEFAULT_FALLBACK.into(),
     }
 }
 
