@@ -18,6 +18,7 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ### Changed
 
+- **`kelir docs | head` ends quietly instead of aborting.** The read-only report commands (`docs`, `doctor`, `observe`, `ls`) now restore the default SIGPIPE, so a reader that closes the pipe early ends them like any filter, not with a `failed printing to stdout: Broken pipe` panic and a core dump. Sessions, bg jobs and channels still ignore SIGPIPE.
 - **A request that got too big for the provider compacts and re-sends instead of dead-ending the
   turn.** A provider replays every image in the context on every step, so a long session with
   screenshots grows a request body the token count never reflects: one playtest sent 107

@@ -217,3 +217,31 @@ async fn docs_size_is_reported_and_within_budget() {
     // 20 MB budget.
     assert!(total <= 156 * 1024, "the reference is {total} bytes");
 }
+
+/// A reader that closes the pipe before `kelir docs` has written anything must
+/// end it quietly (SIGPIPE, like `head`), not abort on a "Broken pipe" panic.
+#[cfg(unix)]
+#[test]
+fn docs_into_a_closed_pipe_ends_quietly_not_with_an_abort() {
+    use std::os::unix::process::ExitStatusExt as _;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kelir"))
+        .args(["docs", "--search", "mcp"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn kelir");
+    drop(child.stdout.take());
+    let out = child.wait_with_output().expect("wait for kelir");
+    assert_ne!(
+        out.status.signal(),
+        Some(libc::SIGABRT),
+        "aborted on a closed pipe"
+    );
+    assert!(
+        !String::from_utf8_lossy(&out.stderr).contains("failed printing to stdout"),
+        "panicked: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
