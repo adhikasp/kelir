@@ -258,8 +258,10 @@ pub fn render(observed: &Observed) -> String {
     let _ = writeln!(out, "next request: POST {}", observed.url);
     let _ = writeln!(
         out,
-        "estimate: ~{} tokens (bytes/4 of the messages; the provider's own count is in `usage`)",
-        observed.estimate
+        "estimate: ~{} tokens (text at bytes/4, each image a flat {}; the provider's own count is \
+         in `usage`)",
+        observed.estimate,
+        crate::core::compact::IMAGE_TOKENS
     );
     let overall = CacheStats::ratio(observed.cache.prompt_tokens, observed.cache.cached_tokens);
     let last = CacheStats::ratio(observed.cache.last_prompt, observed.cache.last_cached);
