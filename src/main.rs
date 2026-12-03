@@ -26,10 +26,32 @@ fn close_handle_inheritance() {
 #[cfg(not(windows))]
 fn close_handle_inheritance() {}
 
+/// Unix: let the commands that only print a report die quietly of SIGPIPE when
+/// the reader goes away (`kelir docs | head`), like any other filter. Rust
+/// starts every process with SIGPIPE ignored, so the first write to a closed
+/// pipe would otherwise panic ("failed printing to stdout") and abort with a
+/// core dump. Sessions, bg jobs and channels keep it ignored: a dead child or
+/// socket there is an error to handle, not a reason to exit.
+#[cfg(unix)]
+fn die_quietly_on_closed_stdout(command: Option<&Command>) {
+    if matches!(
+        command,
+        Some(Command::Docs(_) | Command::Doctor(_) | Command::Observe(_) | Command::Ls(_))
+    ) {
+        // SAFETY: restoring the default disposition of a signal, before any
+        // other thread has been started by this command.
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
+}
+
+#[cfg(not(unix))]
+fn die_quietly_on_closed_stdout(_command: Option<&Command>) {}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     close_handle_inheritance();
     let cli = Cli::parse();
+    die_quietly_on_closed_stdout(cli.command.as_ref());
     // Only the interactive session can ask for a fresh process. The sentinel
     // shares its number with `kelir run --single-flight`'s "skipped, another run
     // is in flight" (both are `EX_TEMPFAIL`), and a job that re-execed itself on
