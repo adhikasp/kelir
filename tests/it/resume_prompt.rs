@@ -519,6 +519,89 @@ async fn the_byte_trigger_compacts_a_body_whose_token_count_is_low() {
     );
 }
 
+/// A resume clears the provider's own count, so the first boundary after one judges size by the
+/// estimate alone. That estimate used to price an image by its base64 length, so one screenshot read
+/// as ~350k tokens and an image-heavy session compacted the moment it resumed — in the field one
+/// compacted with the provider reporting 52k. An image costs a flat [`IMAGE_TOKENS`] now, so the
+/// same log resumes without paying for a summary it does not need.
+///
+/// The request really does carry the image (it is asserted below), so the test cannot pass by the
+/// image having dropped out of the context.
+#[tokio::test]
+async fn a_resumed_session_does_not_compact_because_its_images_look_big() {
+    // A 1 MiB PNG: signature and IHDR for the sniffer, then payload. Base64 is ~1.4 MiB, which
+    // bytes/4 reads as ~350k tokens — past the 150k soft target — while a provider bills ~1k.
+    let mut png: Vec<u8> = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    png.extend_from_slice(&13u32.to_be_bytes());
+    png.extend_from_slice(b"IHDR");
+    png.extend_from_slice(&1920u32.to_be_bytes());
+    png.extend_from_slice(&1080u32.to_be_bytes());
+    png.extend_from_slice(&[8, 6, 0, 0, 0]);
+    png.resize(1024 * 1024, 0);
+    let temp = tempfile::tempdir().unwrap();
+    let shot = temp.path().join("shot.png");
+    std::fs::write(&shot, png).unwrap();
+
+    let mock = Mock::start(vec![
+        Reply::Sse(sse(&tool_turn(
+            "call_view",
+            "bash",
+            &json!({"command": format!("\"$KELIR_BIN\" view \"{}\"", shot.display())}),
+        ))),
+        Reply::Sse(sse(&text_turn("looked at the screenshot", 0))),
+        // The resume's only step. A compaction would take this reply for its summary request and
+        // leave the step with nothing scripted, which is one more way the old behaviour shows.
+        Reply::Sse(sse(&text_turn("second answer", 0))),
+    ])
+    .await;
+    let sandbox = Sandbox::new("compact_keep = 0\n");
+    let first = sandbox
+        .kelir(&mock.base_url(), &["run", "--json", "look at it"], &[])
+        .await;
+    assert_eq!(first.code, 0, "stderr: {}", first.stderr);
+    let id = sandbox.only_session();
+    assert_eq!(
+        events_of(&sandbox.log(&id), "source")
+            .iter()
+            .filter(|event| event["kind"] == "attachment")
+            .count(),
+        1,
+        "the first run did not queue the image"
+    );
+
+    let second = sandbox
+        .kelir(
+            &mock.base_url(),
+            &["run", "--json", "--resume", id.as_str(), "and now the rest"],
+            &[],
+        )
+        .await;
+    assert_eq!(second.code, 0, "stderr: {}", second.stderr);
+    let log = sandbox.log(&id);
+    assert!(
+        events_of(&log, "compacted").is_empty(),
+        "a resumed image-heavy session compacted for no reason: {log:?}"
+    );
+
+    // The image is in the resumed request: ~1.4 MiB of base64, which is the size the old estimate
+    // measured. Its absence would make the assertion above meaningless.
+    let resumed = mock
+        .requests()
+        .into_iter()
+        .rfind(|request| request.path.ends_with("/chat/completions"))
+        .expect("the resumed request");
+    let carries_image = resumed
+        .messages()
+        .iter()
+        .any(|message| message["content"].is_array());
+    assert!(carries_image, "the resumed request lost the image");
+    assert!(
+        resumed.raw_body.len() > 1024 * 1024,
+        "the resumed body is {} bytes, too small to be the case under test",
+        resumed.raw_body.len()
+    );
+}
+
 /// `at_bytes = 0` turns the byte trigger off: the same context is left alone.
 #[tokio::test]
 async fn at_bytes_zero_turns_the_byte_trigger_off() {

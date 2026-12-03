@@ -77,16 +77,33 @@ pub fn request_bytes(messages: &[ChatMessage]) -> u64 {
     serde_json::to_vec(messages).map_or(0, |wire| wire.len() as u64)
 }
 
-/// A token estimate for a request: four bytes per token, rounded up, over the JSON the provider will
-/// receive.
+/// What one image costs, in tokens, when its bytes are not to be counted.
+///
+/// A provider charges an image a flat, small amount (on `opencode-go` a measured median of 850 tokens
+/// for a 1.2 MB game screenshot), while the wire carries it as a base64 `data:` URL — about 1.33 bytes
+/// of JSON per pixel file. Four-bytes-per-token over that JSON therefore priced one screenshot at
+/// ~400k tokens instead of ~850, and an image-heavy context read two orders of magnitude above what
+/// the provider billed: a resumed session compacted at a real 52k because the estimate said 253k.
+///
+/// This is a bound, not a measurement: a provider's own `usage.prompt_tokens` is what the auto trigger
+/// prefers, and the estimate only stands in for it (the first step, and the step after a compaction).
+pub const IMAGE_TOKENS: u64 = 1_000;
+
+/// A token estimate for a request: four bytes per token over the JSON the provider will receive, with
+/// every image charged [`IMAGE_TOKENS`] instead of its base64 length.
 pub fn estimate_tokens(messages: &[ChatMessage]) -> u64 {
     let mut bytes = 0usize;
+    let mut images = 0u64;
     for message in messages {
-        bytes += serde_json::to_vec(message)
+        images += message.images.len() as u64;
+        // The text parts only: an image is priced by the count above, never by its base64 length.
+        let mut text_only = message.clone();
+        text_only.images.clear();
+        bytes += serde_json::to_vec(&text_only)
             .map(|line| line.len())
             .unwrap_or(0);
     }
-    bytes.div_ceil(4) as u64
+    (bytes.div_ceil(4) as u64).saturating_add(images * IMAGE_TOKENS)
 }
 
 /// What a compaction would do, worked out from the log alone.
@@ -352,6 +369,47 @@ mod tests {
         assert_eq!(auto_threshold(1_000, 0.5, 0), 500);
         // A nonsense fraction falls back to the target rather than to "never".
         assert_eq!(auto_threshold(1_000, 1.5, 400), 400);
+    }
+
+    /// A screenshot is priced by what a provider charges for it, not by its base64 length: the old
+    /// bytes/4 read one 1 MB image as ~350k tokens and a resumed session compacted at a real 52k.
+    #[test]
+    fn an_image_is_charged_a_flat_cost_not_its_bytes() {
+        let png = "data:image/png;base64,".to_string() + &"A".repeat(4 * 1024 * 1024);
+        let message = crate::provider::chat::ChatMessage::user_with_images(
+            "look",
+            vec![crate::provider::chat::ImagePart {
+                mime: "image/png".into(),
+                data_url: png,
+            }],
+        );
+        let estimate = estimate_tokens(std::slice::from_ref(&message));
+        assert!(
+            estimate < 2 * IMAGE_TOKENS,
+            "a 4 MB base64 image estimated at {estimate} tokens"
+        );
+        // Its text still counts, and one more image costs one more IMAGE_TOKENS.
+        let two = crate::provider::chat::ChatMessage::user_with_images(
+            "look",
+            vec![
+                crate::provider::chat::ImagePart {
+                    mime: "image/png".into(),
+                    data_url: "data:image/png;base64,AAAA".into(),
+                },
+                crate::provider::chat::ImagePart {
+                    mime: "image/png".into(),
+                    data_url: "data:image/png;base64,BBBB".into(),
+                },
+            ],
+        );
+        let text_only = crate::provider::chat::ChatMessage::user("look");
+        assert_eq!(
+            estimate_tokens(&[two]) - estimate_tokens(&[text_only]),
+            2 * IMAGE_TOKENS,
+            "two images cost two flat charges"
+        );
+        // The body's bytes are unaffected: the trigger that measures size still sees the 4 MB.
+        assert!(request_bytes(std::slice::from_ref(&message)) > 4 * 1024 * 1024);
     }
 
     #[test]
