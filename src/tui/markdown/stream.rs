@@ -6,12 +6,18 @@ use super::*;
 
 // ---------------------------------------------------------------- streaming
 
-/// A block the splitter has finished, and how many of its rows were already committed while it streamed
+/// A block the splitter has finished, and how much of it was already committed while it streamed
 /// (`S1b`): the TUI continues the block from there instead of writing those rows again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Closed {
     pub text: String,
+    /// How many rows were already out while it streamed.
     pub delivered: usize,
+    /// How many bytes of `text` those rows covered: the remainder starts here.
+    pub from: usize,
+    /// What the block was, so its remainder can be rendered as a continuation
+    /// (a fence's rows stay code, a list keeps counting) instead of a new block.
+    pub shape: Shape,
 }
 
 impl From<Closed> for String {
@@ -42,6 +48,10 @@ pub struct Stream {
     /// block is continued from when it closes, so no row is written twice.
     delivered_bytes: usize,
     delivered_rows: usize,
+    /// How many bytes of live text this stream has taken. A step whose text
+    /// arrived as deltas must not be rendered again from the log event: those
+    /// bytes are already on screen (their blocks may all be closed).
+    received: usize,
 }
 
 impl Stream {
@@ -50,6 +60,7 @@ impl Stream {
     }
 
     pub fn push(&mut self, delta: &str) -> Vec<String> {
+        self.received += delta.len();
         let mut done: Vec<String> = Vec::new();
         for line in delta.split_inclusive('\n') {
             let newline = line.ends_with('\n');
@@ -66,6 +77,7 @@ impl Stream {
     /// Feed a delta; returns the blocks it completed, each with the rows of it
     /// that were already delivered while it streamed.
     pub fn push_blocks(&mut self, delta: &str) -> Vec<Closed> {
+        self.received += delta.len();
         let mut done = Vec::new();
         for line in delta.split_inclusive('\n') {
             let newline = line.ends_with('\n');
@@ -121,6 +133,8 @@ impl Stream {
     /// out (committed while it streamed).
     fn hand_over<T: From<Closed>>(&mut self, done: &mut Vec<T>) {
         let rows = self.delivered_rows;
+        let from = self.delivered_bytes;
+        let shape = self.shape.clone().unwrap_or(Shape::Whole);
         self.delivered_bytes = 0;
         self.delivered_rows = 0;
         let text = std::mem::take(&mut self.open);
@@ -128,6 +142,8 @@ impl Stream {
         done.push(T::from(Closed {
             text,
             delivered: rows,
+            from,
+            shape,
         }));
     }
 
@@ -229,6 +245,13 @@ impl Stream {
         self.open.trim().is_empty()
     }
 
+    /// How many bytes of live text this stream has taken: zero means the step
+    /// never streamed here (a replayed log), so its text still has to be drawn
+    /// from the event; non-zero means it is already on screen in its blocks.
+    pub fn received(&self) -> usize {
+        self.received
+    }
+
     /// The stream is complete: whatever is left is the last block.
     pub fn finish(&mut self) -> Option<String> {
         self.finish_block().map(|closed| closed.text)
@@ -237,6 +260,8 @@ impl Stream {
     /// The stream is complete: the last block, with the rows of it that already
     /// went out while it streamed.
     pub fn finish_block(&mut self) -> Option<Closed> {
+        let shape = self.shape.clone().unwrap_or(Shape::Whole);
+        self.received = 0;
         self.in_fence = None;
         self.in_table = false;
         self.shape = None;
@@ -246,11 +271,14 @@ impl Stream {
             return None;
         }
         let rows = self.delivered_rows;
+        let from = self.delivered_bytes;
         self.delivered_bytes = 0;
         self.delivered_rows = 0;
         Some(Closed {
             text: std::mem::take(&mut self.open),
             delivered: rows,
+            from,
+            shape,
         })
     }
 }

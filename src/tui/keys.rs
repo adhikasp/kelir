@@ -40,6 +40,10 @@ pub enum Press {
     /// file in the session dir (with Shift).
     CopyLast,
     DumpTranscript,
+    /// Ctrl-V: paste the image on the system clipboard as an attachment chip.
+    /// A pasted image *path* still arrives as a bracketed paste, which is the
+    /// path every platform has; this is for the bytes-only case (a screenshot).
+    PasteImage,
 }
 
 /// Rows one wheel notch moves the transcript. A notch is a nudge: enough to
@@ -86,6 +90,10 @@ pub fn translate(key: KeyEvent) -> Option<Press> {
         KeyCode::Char('d') if ctrl && !alt => Some(Press::Edit(Key::KillNextWord)),
         KeyCode::Char('y') if ctrl && shift => Some(Press::DumpTranscript),
         KeyCode::Char('y') if ctrl => Some(Press::CopyLast),
+        // Ctrl-V: the clipboard's image, when it holds one. A terminal that
+        // sends it as the raw 0x16 arrives here as Char('v')+CONTROL, the same
+        // way the other control chords do.
+        KeyCode::Char('v') if ctrl && !alt => Some(Press::PasteImage),
         // Delete the previous word. Four spellings reach this, all meaning the
         // same key to a person: Ctrl-W (0x17, readline and Herdr's own
         // `ctrl-backspace` binding), Ctrl-Backspace in a kitty terminal
@@ -181,6 +189,19 @@ mod tests {
         // claiming two more control chords for no gain is not worth it.
         assert_eq!(at(KeyCode::Char('b'), KeyModifiers::CONTROL), None);
         assert_eq!(at(KeyCode::Char('f'), KeyModifiers::CONTROL), None);
+    }
+
+    #[test]
+    fn ctrl_v_pastes_the_clipboard_image_and_plain_v_types() {
+        assert_eq!(
+            at(KeyCode::Char('v'), KeyModifiers::CONTROL),
+            Some(Press::PasteImage)
+        );
+        // The plain letter is still text: claiming Ctrl-V must not eat `v`.
+        assert_eq!(
+            at(KeyCode::Char('v'), KeyModifiers::NONE),
+            Some(Press::Edit(Key::Char('v')))
+        );
     }
 
     #[test]

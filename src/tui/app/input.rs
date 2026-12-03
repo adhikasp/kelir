@@ -107,6 +107,47 @@ impl App {
                     self.note = "no session dir to save the transcript".to_string();
                 }
             }
+            Press::PasteImage => self.paste_clipboard_image(),
+        }
+    }
+
+    /// Ctrl-V: read the clipboard's image off the UI thread and chip it when it
+    /// lands. The key is used even when the clipboard holds text: the terminal
+    /// sends an ordinary bracketed paste for text, and this reads bytes only.
+    fn paste_clipboard_image(&mut self) {
+        if self.session_dir.is_none() {
+            self.note = "the session has not started yet".to_string();
+            return;
+        }
+        if self.editor.chips().len() >= attachments::MAX_PER_PROMPT {
+            self.note = format!("at most {} images per prompt", attachments::MAX_PER_PROMPT);
+            return;
+        }
+        self.note = "reading the clipboard…".to_string();
+        let to_tui = self.to_tui.clone();
+        tokio::spawn(async move {
+            let result = tokio::task::spawn_blocking(attachments::clipboard_image)
+                .await
+                .unwrap_or_else(|_| Err(attachments::no_clipboard_image().to_string()));
+            let _ = to_tui.send(View::Live(Live::Clipboard(result)));
+        });
+    }
+
+    /// A clipboard image read has landed: save it into the session and put the
+    /// chip at the cursor, the same element a dragged path makes.
+    pub(super) fn clipboard_landed(&mut self, result: Result<Vec<u8>, String>) {
+        self.note.clear();
+        match result {
+            Err(message) => self.note = crate::util::one_line_visible(&message, 60),
+            Ok(bytes) => {
+                if let Some(saved) = self.save_clipboard(&bytes) {
+                    self.press(Press::Edit(Key::Chip(Chip::new(
+                        saved.seq,
+                        &saved.rel,
+                        &saved.pointer,
+                    ))));
+                }
+            }
         }
     }
 
@@ -225,11 +266,7 @@ impl App {
 
     pub(super) fn save_image(&mut self, path: &std::path::Path) -> Option<attachments::Saved> {
         let dir = self.session_dir.clone()?;
-        if self.editor.chips().len() >= attachments::MAX_PER_PROMPT {
-            self.note = format!("at most {} images per prompt", attachments::MAX_PER_PROMPT);
-            return None;
-        }
-        let seq = (self.editor.chips().len() as u32 + 1).max(1);
+        let seq = self.next_image_seq()?;
         match attachments::save(&dir, seq, path, &mut self.seen_images) {
             Ok(saved) => Some(saved),
             Err(message) => {
@@ -237,6 +274,29 @@ impl App {
                 None
             }
         }
+    }
+
+    /// The clipboard's image bytes, saved the same way a path is.
+    pub(super) fn save_clipboard(&mut self, bytes: &[u8]) -> Option<attachments::Saved> {
+        let dir = self.session_dir.clone()?;
+        let seq = self.next_image_seq()?;
+        match attachments::save_clipboard(&dir, seq, bytes, &mut self.seen_images) {
+            Ok(saved) => Some(saved),
+            Err(message) => {
+                self.note = crate::util::one_line_visible(&message, 60);
+                None
+            }
+        }
+    }
+
+    /// The chip number for the next image, or `None` (with the state row
+    /// saying why) when the prompt already holds the limit.
+    fn next_image_seq(&mut self) -> Option<u32> {
+        if self.editor.chips().len() >= attachments::MAX_PER_PROMPT {
+            self.note = format!("at most {} images per prompt", attachments::MAX_PER_PROMPT);
+            return None;
+        }
+        Some((self.editor.chips().len() as u32 + 1).max(1))
     }
 
     pub(super) fn discard_chip(&mut self, chip: &Chip) {

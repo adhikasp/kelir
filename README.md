@@ -222,8 +222,8 @@ checked, run a linter after every edit, pull and commit around a session, expand
 ### 3. Tools: MCP, without the schema tax
 
 ```toml
-# ~/.config/kelir/mcp.toml, or .kelir/mcp.toml in a project
-[servers.notes]
+# ~/.config/kelir/config.toml, or .kelir/config.toml in a project
+[mcp.servers.notes]
 command = "npx"
 args = ["-y", "some-mcp-server"]
 description = "my notes"

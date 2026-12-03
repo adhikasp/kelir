@@ -92,6 +92,9 @@ pub enum Live {
     RetryingDone,
     /// An answer to a verb the TUI sent itself.
     Reply(Response),
+    /// Ctrl-V's clipboard read, done off the UI thread: the image bytes, or
+    /// the one line saying why there is none.
+    Clipboard(Result<Vec<u8>, String>),
     /// The Herdr pane's status word.
     Herdr {
         state: HerdrState,

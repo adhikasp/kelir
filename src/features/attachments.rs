@@ -359,6 +359,12 @@ pub fn sniff(path: &Path) -> Result<Option<Identity>, String> {
         }
     }
     head.truncate(filled);
+    Ok(sniff_head(&head))
+}
+
+/// The format of some bytes, from their head alone. The clipboard has no path
+/// for [`sniff`], and a saved image is checked before it is written.
+pub fn sniff_head(head: &[u8]) -> Option<Identity> {
     let format = if head.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
         "png"
     } else if head.starts_with(&[0xff, 0xd8]) {
@@ -368,9 +374,9 @@ pub fn sniff(path: &Path) -> Result<Option<Identity>, String> {
     } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
         "webp"
     } else {
-        return Ok(None);
+        return None;
     };
-    Ok(dimensions(&head).map(|size| (format, size)))
+    dimensions(head).map(|size| (format, size))
 }
 
 /// How much of a file [`sniff`] reads: enough for a JPEG's SOF segment, nowhere
@@ -511,18 +517,57 @@ pub fn save(
 ) -> Result<Saved, String> {
     let bytes = std::fs::read(source)
         .map_err(|error| format!("cannot read {}: {error}", source.display()))?;
+    let stem = source
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .map(sanitise)
+        .filter(|stem| !stem.is_empty())
+        .unwrap_or_else(|| "clipboard".to_string());
+    let extension = source
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(str::to_ascii_lowercase)
+        .filter(|extension| EXTENSIONS.contains(&extension.as_str()))
+        .unwrap_or_else(|| "png".to_string());
+    store(session_dir, seq, &bytes, &stem, &extension, seen)
+}
+
+/// Save the image bytes a clipboard read returned, named `clipboard`, under the
+/// format their own header names (the bytes are the truth, never a claim).
+pub fn save_clipboard(
+    session_dir: &Path,
+    seq: u32,
+    bytes: &[u8],
+    seen: &mut std::collections::HashMap<u64, String>,
+) -> Result<Saved, String> {
+    if bytes.is_empty() {
+        return Err(no_clipboard_image().to_string());
+    }
+    let Some((format, _)) = sniff_head(bytes) else {
+        return Err(no_clipboard_image().to_string());
+    };
+    store(session_dir, seq, bytes, "clipboard", format, seen)
+}
+
+fn store(
+    session_dir: &Path,
+    seq: u32,
+    bytes: &[u8],
+    stem: &str,
+    extension: &str,
+    seen: &mut std::collections::HashMap<u64, String>,
+) -> Result<Saved, String> {
     let size = bytes.len() as u64;
     if size > MAX_BYTES {
         return Err(format!(
-            "{} is {} (the limit is {})",
-            source.display(),
+            "the image is {} (the limit is {})",
             bytes_label(size),
             bytes_label(MAX_BYTES)
         ));
     }
-    let key = fingerprint(&bytes);
+    let key = fingerprint(bytes);
     if let Some(rel) = seen.get(&key) {
-        let dimensions = dimensions(&bytes);
+        let dimensions = dimensions(bytes);
         return Ok(Saved {
             seq,
             rel: rel.clone(),
@@ -531,23 +576,110 @@ pub fn save(
             deduped: true,
         });
     }
-    let name = file_name(seq, source);
+    let name = format!("{seq}-{stem}.{extension}");
     let rel = format!("attachments/{name}");
     let dir = dir(session_dir);
     std::fs::create_dir_all(&dir)
         .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
     let target = dir.join(&name);
-    std::fs::write(&target, &bytes)
+    std::fs::write(&target, bytes)
         .map_err(|error| format!("cannot write {}: {error}", target.display()))?;
     seen.insert(key, rel.clone());
     Ok(Saved {
         seq,
         rel: rel.clone(),
-        pointer: pointer(&rel, dimensions(&bytes), size),
+        pointer: pointer(&rel, dimensions(bytes), size),
         bytes: size,
         deduped: false,
     })
 }
+
+/// The one line a failed Ctrl-V shows when the clipboard holds no image.
+pub fn no_clipboard_image() -> &'static str {
+    #[cfg(target_os = "linux")]
+    return "no image on the clipboard (or no wl-paste/xclip)";
+    #[cfg(target_os = "macos")]
+    return "no image on the clipboard (or no pngpaste)";
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    return "no image on the clipboard (copying one is not supported here)";
+}
+
+/// Read the image on the system clipboard, if there is one.
+///
+/// No dependency and no clipboard ownership of our own: Wayland's `wl-paste`,
+/// X11's `xclip` and macOS's `pngpaste` are the tools a session already has,
+/// and each is asked for PNG and bounded (a clipboard owner that never answers
+/// must not hang the UI). The bytes are checked by their header before they are
+/// saved.
+pub fn clipboard_image() -> Result<Vec<u8>, String> {
+    #[cfg(target_os = "linux")]
+    {
+        // Wayland first: on an X11 session `wl-paste` fails at once (no
+        // compositor to ask), so trying it costs one failed spawn, and on a
+        // session with both (XWayland) the seat's clipboard is the Wayland one.
+        let attempts: [(&str, &[&str]); 2] = [
+            ("wl-paste", &["--type", "image/png"]),
+            (
+                "xclip",
+                &["-selection", "clipboard", "-t", "image/png", "-o"],
+            ),
+        ];
+        for (program, args) in attempts {
+            if let Some(bytes) = run_bounded(program, args) {
+                return Ok(bytes);
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(bytes) = run_bounded("pngpaste", &["-"]) {
+        return Ok(bytes);
+    }
+    Err(no_clipboard_image().to_string())
+}
+
+/// Run a clipboard reader, keeping its stdout, for at most [`CLIPBOARD_TIMEOUT`].
+/// `None` means: not installed, no image, a failure, or too slow.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn run_bounded(program: &str, args: &[&str]) -> Option<Vec<u8>> {
+    use std::io::Read as _;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    // Drain stdout on its own thread: a 10 MB image would fill the pipe and
+    // block the child before it could exit, and a poll on `try_wait` would
+    // then time out a perfectly good read.
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.read_to_end(&mut bytes).ok().map(|_| bytes)
+    });
+    let deadline = Instant::now() + CLIPBOARD_TIMEOUT;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let bytes = reader.join().ok().flatten()?;
+                return (status.success() && !bytes.is_empty()).then_some(bytes);
+            }
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(_) => return None,
+        }
+    }
+}
+
+/// How long a clipboard reader may take before it is killed.
+pub const CLIPBOARD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A 64-bit content fingerprint (FNV-1a): enough to notice the same image
 /// pasted twice, and one dependency less than a real hash.

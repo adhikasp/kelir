@@ -1208,16 +1208,15 @@ can start in a test.
   for an existing image path and turns it into the same pointer, so a drag and
   drop and a clipboard path work on both platforms; `Event::Paste` remains the
   path on Unix, where it arrives before submit.
-- **The clipboard image on Ctrl-V is not implemented; pasted and dropped
-  *paths* are.** Design note §10 asks whether `windows-sys`'s clipboard
-  features add under 50 KB. They add the DataExchange and Memory features plus
-  a PNG encoder with stored deflate blocks (~200 lines, ~30 KB measured on a
-  scaffold) — affordable, but it is a second, untestable-in-CI path (a test
-  cannot own the user's clipboard), and the requirement's own priority order is
-  "path first, clipboard second". The code path is a stub
-  (`attachments::clipboard_image` returns `None`) with the message the design
-  note specifies, so the feature is visible and honest rather than silently
-  missing.
+- **The clipboard image on Ctrl-V shells out to the platform's own reader;
+  Windows still uses pasted and dropped *paths*.** Design note §10 wanted
+  `wl-paste` / `xclip` on Linux, which is what shipped: the read runs off the UI
+  thread, is bounded at 2 s, and the bytes are checked by their header before
+  they are saved. macOS uses `pngpaste -` when it is installed. Windows has no
+  reader here: `windows-sys`'s DataExchange and Memory features plus a PNG
+  encoder would add ~200 lines and ~30 KB, and a test cannot own the user's
+  clipboard. Pasting or dropping a path still works there on every platform, and
+  the state row says `no image on the clipboard …` rather than failing silently.
 - **`/expand` appends, and a bare `/expand` toggles the policy.** The design
   note says `/expand` with no argument toggles the policy while `/expand [n]`
   appends. Two different meanings for one command is a trap (`/expand` after

@@ -148,3 +148,46 @@ async fn kelir_view_refuses_a_missing_image_with_a_clear_message() {
     );
     session.end().await;
 }
+
+/// Ctrl-V's result does not need a terminal: the bytes land as a chip and a
+/// file, and a clipboard with no image says so in the state row.
+#[test]
+fn a_clipboard_image_lands_as_a_chip_and_a_file() {
+    use kelir::tui::{App, Live, View};
+
+    let (to_tui, _events) = tokio::sync::mpsc::unbounded_channel();
+    let (verbs, _incoming) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App::new(80, 8, to_tui, verbs, String::new());
+    let temp = tempfile::tempdir().unwrap();
+    app.set_session_dir(temp.path().to_path_buf());
+
+    app.apply(View::Live(Live::Clipboard(Ok(png()))));
+    assert_eq!(app.editor.chips().len(), 1, "one chip");
+    let saved = temp.path().join("attachments/1-clipboard.png");
+    assert_eq!(
+        std::fs::read(&saved).unwrap(),
+        png(),
+        "the bytes are intact"
+    );
+    let line = app.editor.text();
+    assert!(line.contains("[image 1]"), "{line:?}");
+
+    // A second paste of the same bytes is the same image, not a second file.
+    app.apply(View::Live(Live::Clipboard(Ok(png()))));
+    let files: Vec<_> = std::fs::read_dir(temp.path().join("attachments"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+
+    // No image on the clipboard: a line in the state row, no chip.
+    let (to_tui, _events) = tokio::sync::mpsc::unbounded_channel();
+    let (verbs, _incoming) = tokio::sync::mpsc::unbounded_channel();
+    let mut empty = App::new(80, 8, to_tui, verbs, String::new());
+    empty.set_session_dir(temp.path().to_path_buf());
+    empty.apply(View::Live(Live::Clipboard(Err(
+        kelir::features::attachments::no_clipboard_image().to_string(),
+    ))));
+    assert_eq!(empty.editor.chips().len(), 0);
+    assert!(!empty.note().is_empty(), "the state row says why");
+}

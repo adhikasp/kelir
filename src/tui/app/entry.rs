@@ -75,6 +75,46 @@ impl App {
         self.draft.clear();
     }
 
+    /// Put one splitter block into the transcript, exactly once.
+    ///
+    /// A block that never handed rows out while it streamed is rendered whole,
+    /// as before. One that did (a long fence or list, `S1b`) is continued from
+    /// `from`: its remainder keeps the block's shape (code rows stay code, an
+    /// ordered list keeps counting) instead of starting a new block, and the
+    /// rows already on screen are not drawn again.
+    pub(super) fn commit_closed(&mut self, closed: crate::tui::markdown::stream::Closed) {
+        if closed.text.trim().is_empty() {
+            return;
+        }
+        if closed.from == 0 {
+            self.emit_markdown(&closed.text);
+            return;
+        }
+        self.clear_draft();
+        let layout = crate::tui::markdown::Layout::with_glyphs(self.width, self.theme.glyphs);
+        let rows =
+            crate::tui::markdown::open_rows(&closed.text, Some(&closed.shape), closed.from, layout);
+        if rows.is_empty() {
+            return;
+        }
+        let text = closed
+            .text
+            .get(closed.from..)
+            .unwrap_or_default()
+            .to_string();
+        let lines: Vec<Line<'static>> = rows
+            .iter()
+            .map(|row| row.line(self.theme, &crate::tui::markdown::NoHighlight))
+            .collect();
+        self.separate();
+        self.cached_rows.extend(lines.iter().cloned());
+        self.entries.push(Entry::Settled {
+            text,
+            width: self.width,
+            lines,
+        });
+    }
+
     /// Apply one view event: a durable log fact or the few live-only facts.
     pub fn apply(&mut self, view: View) {
         match view {
@@ -90,18 +130,8 @@ impl App {
                 self.status.phase = Phase::Working;
                 self.activity.text(now, text.chars().count());
                 self.clear_draft();
-                let settled_bytes = self.stream.delivered_bytes();
                 for closed in self.stream.push_blocks(&text) {
-                    if !closed.text.trim().is_empty() {
-                        let remainder = closed.text.get(settled_bytes..).unwrap_or("");
-                        if !remainder.trim().is_empty() {
-                            self.separate();
-                            self.entries.push(Entry::Markdown(remainder.to_string()));
-                            let lines =
-                                view::entry_lines(self, self.entries.last().unwrap(), self.width);
-                            self.cached_rows.extend(lines);
-                        }
-                    }
+                    self.commit_closed(closed);
                 }
                 let layout =
                     crate::tui::markdown::Layout::with_glyphs(self.width, self.theme.glyphs);
@@ -169,6 +199,7 @@ impl App {
                     self.note = crate::util::one_line_visible(&message, 60);
                 }
             }
+            Live::Clipboard(result) => self.clipboard_landed(result),
             Live::Herdr { state } => self.status_records.push(herdr::record(state)),
             Live::Quit => self.quit = true,
         }
@@ -214,15 +245,21 @@ impl App {
                 self.retry_deadline = None;
             }
             EventBody::Assistant { text, usage, .. } => {
-                let streamed = self.stream.finish().unwrap_or_default();
-                let text = payload_text(text);
-                let text = if streamed.trim().is_empty() {
-                    text
-                } else {
-                    streamed
-                };
-                if !text.trim().is_empty() {
-                    self.emit_markdown(&text);
+                // The live stream already put this step's closed blocks in the
+                // transcript; only the open tail is left. Falling back to the
+                // log's whole text when that tail is empty drew every block a
+                // second time (a step that ended on a blank line).
+                let streamed_any = self.stream.received() > 0;
+                match self.stream.finish_block() {
+                    Some(closed) => self.commit_closed(closed),
+                    None if !streamed_any => {
+                        let text = payload_text(text);
+                        if !text.trim().is_empty() {
+                            self.emit_markdown(&text);
+                        }
+                    }
+                    // Closed blocks are already on screen; nothing is left.
+                    None => {}
                 }
                 self.stream = Stream::new();
                 if let Some(usage) = usage {
@@ -231,9 +268,8 @@ impl App {
             }
             EventBody::StepUsage(usage) => self.add_usage(usage),
             EventBody::CallStarted(start) if start.kind == "tool" => {
-                let streamed = self.stream.finish().unwrap_or_default();
-                if !streamed.trim().is_empty() {
-                    self.emit_markdown(&streamed);
+                if let Some(closed) = self.stream.finish_block() {
+                    self.commit_closed(closed);
                 }
                 let input = start
                     .info

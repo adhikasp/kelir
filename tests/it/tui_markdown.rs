@@ -63,6 +63,42 @@ fn tool_lines_land_in_the_scrollback_before_the_prose_that_followed_them() {
     );
 }
 
+/// A step whose text ended on a blank line had every block committed while it
+/// streamed. The log event must not draw them a second time (the "Wiring it up:"
+/// paragraph appeared twice in a live session).
+#[test]
+fn a_step_that_ended_on_a_blank_line_is_drawn_once() {
+    let mut app = app(80);
+    let text = "MCP servers moved from `mcp.toml` into `config.toml`, so kelir \
+                sees none — the browse server is orphaned. Wiring it up:\n\n";
+    app.push(Ev::Delta(text.into()));
+    app.push(Ev::Assistant { text: text.into() });
+    let scroll: Vec<String> = app.take_scroll().iter().map(line_text).collect();
+    assert_eq!(
+        scroll.iter().filter(|l| l.contains("Wiring it up")).count(),
+        1,
+        "{scroll:?}"
+    );
+}
+
+/// The same double-draw for a step that ends mid-block: the open tail is drawn
+/// once, and the blocks before it stay as they streamed.
+#[test]
+fn a_step_with_an_open_tail_is_not_drawn_twice() {
+    let mut app = app(80);
+    let text = "First paragraph.\n\nSecond paragraph.";
+    app.push(Ev::Delta(text.into()));
+    app.push(Ev::Assistant { text: text.into() });
+    let scroll: Vec<String> = app.take_scroll().iter().map(line_text).collect();
+    for needle in ["First paragraph", "Second paragraph"] {
+        assert_eq!(
+            scroll.iter().filter(|l| l.contains(needle)).count(),
+            1,
+            "{needle}: {scroll:?}"
+        );
+    }
+}
+
 /// Four calls are four lines, and they all precede multi-block prose.
 #[test]
 fn a_folded_group_precedes_multi_block_prose() {

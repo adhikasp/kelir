@@ -9,6 +9,14 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ### Added
 
+- **Ctrl-V pastes an image from the clipboard.** A screenshot copied to the clipboard becomes
+  the same `[image N]` chip a dragged path makes: `wl-paste --type image/png` on Wayland, `xclip
+  -selection clipboard -t image/png -o` on X11, `pngpaste -` on macOS, read off the UI thread and
+  bounded at 2 s. The bytes are checked by their header, saved as
+  `<session>/attachments/<n>-clipboard.<ext>` and deduplicated by content, exactly like a path
+  paste. Copying an image is not supported on Windows yet; pasting or dropping its *path* works
+  there. A clipboard with no image says `no image on the clipboard (or no wl-paste/xclip)` in the
+  state row.
 - **A session's own scratch directory, named in the prompt.** Every session gets
   `<state>/sessions/<id>/scratch/` (made at start and again on a resume), and the frozen system's
   `# Session` block ends with `scratch: <path> (throwaway scripts and notes; never the tree)`, so a
@@ -72,6 +80,12 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ### Fixed
 
+- **An assistant message is drawn once, not twice.** A step whose text ended on a blank line had
+  every block committed while it streamed; the `assistant` event then found an empty stream tail
+  and fell back to the log's whole text, drawing the message a second time (seen live as the same
+  paragraph twice, "Wiring it up:"). The TUI now falls back to the log text only when the step
+  never streamed, and a fence or list that handed rows out early is continued from its exact
+  offset instead of being re-rendered from the start.
 - A tool call can no longer hang on a terminal prompt. A call ran in its own process group but kept
   the pane's *controlling terminal*, so a tool that opens `/dev/tty` — `ssh` asking for a host key or
   a password, `sudo`, `git`'s https credential prompt — was stopped by `SIGTTIN` as a background group

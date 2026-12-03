@@ -108,6 +108,7 @@ paused → `blocked`, error → `error`, done → `done`, idle → `idle`.
 | wheel | scroll the transcript, 3 rows a notch |
 | Ctrl-Y | copy the last answer (OSC 52) |
 | Ctrl-Shift-Y | dump the whole transcript to `transcript.txt` in the session dir |
+| Ctrl-V | paste the image on the clipboard as an `[image N]` chip (Wayland `wl-paste`, X11 `xclip`, macOS `pngpaste`) |
 | Tab | accept the highlighted completion row |
 | ↑ / ↓ | history (first line ↑, last line ↓); while the popup is open they walk it, and `Esc` closes it |
 | Backspace on an image chip | removes the whole chip and deletes its file (a plain Backspace on text still deletes one character) |
@@ -208,7 +209,8 @@ continuation paragraph keeps its indent with one blank row between paragraphs.
 
 ## Images
 
-Paste or drag a path to an image file: it becomes a chip
+Paste or drag a path to an image file, or press `Ctrl-V` with an image on the
+clipboard: it becomes a chip
 `[image 1]` in the editor and the prompt carries
 `[image: attachments/1-shot.png, 1280x720, 312 KB — run: kelir view attachments/1-shot.png]`.
 The bytes are copied to `<session>/attachments/<n>-<name>.<ext>` (numbered in
@@ -218,7 +220,7 @@ the order they arrive); the model looks with the `kelir view` the pointer names
 provider's cached prefix stays byte-identical. The `user` event's
 `attachments[]` lists the paths the pointers name.
 
-Three ingresses, one result:
+Four ingresses, one result:
 
 1. **A bracketed paste** of a path (`Event::Paste`, Unix): the chip appears as
    the paste arrives.
@@ -227,7 +229,11 @@ Three ingresses, one result:
    at the cursor is a real image file, the same chip replaces it — so the chip,
    its reversed label and its one-Backspace removal behave the same on every
    platform. A partial path stays text until it is a file.
-3. **`kelir view <path>`** from any shell for an image the prompt did not name.
+3. **`Ctrl-V`** for a clipboard that holds bytes rather than a path (a
+   screenshot): the image is read through `wl-paste`, `xclip` or `pngpaste` off
+   the UI thread, bounded at 2 s, and saved as `<n>-clipboard.<ext>`. A
+   clipboard with no image leaves the state row saying so. Not on Windows yet.
+4. **`kelir view <path>`** from any shell for an image the prompt did not name.
 
 The format is read from the bytes, not the name (`png`, `jpg`, `gif`, `webp`),
 so a text file named `fake.png` makes no chip — nothing promises an image the
