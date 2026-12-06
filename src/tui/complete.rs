@@ -1,12 +1,14 @@
-//! The `/` completion popup: every command and every skill, ranked by a fuzzy
-//! match that scores the way a person scans a list — a name that starts with
-//! what was typed beats one that merely contains it, and whole words beat
-//! scattered letters — with Tab accepting the highlighted row.
+//! The `/` completion popup: every command, every skill and every model a
+//! configured provider lists, ranked by a fuzzy match that scores the way a
+//! person scans a list — a name that starts with what was typed beats one that
+//! merely contains it, and whole words beat scattered letters — with Tab
+//! accepting the highlighted row.
 //!
-//! The catalogue is built once (the commands are static, the skills come from
-//! the same discovery that rendered the system prompt) and the row list is
-//! recomputed on each keystroke: a few dozen rows, a handful of comparisons
-//! each, in front of a keystroke that already redraws the screen.
+//! The commands are static, the skills come from the same discovery that
+//! rendered the system prompt, and the models from the provider's own
+//! `GET /models` answers, so `/model clau` offers what the provider actually
+//! has instead of an id a person has to remember. The row list is recomputed on
+//! each keystroke; only the first argument of `/skill` and `/model` opens one.
 
 use crate::tui::commands::COMMANDS;
 use crate::tui::view::PROMPT_WIDTH;
@@ -18,6 +20,8 @@ pub enum Kind {
     Command,
     /// A skill, loaded with `/skill <name>`.
     Skill,
+    /// A `provider/model` target for `/model`.
+    Model,
 }
 
 /// One skill this session can load (`/skill <name>`).
@@ -27,6 +31,68 @@ pub struct SkillInfo {
     pub about: String,
     /// Where the `SKILL.md` is; empty for a skill compiled into the binary.
     pub path: String,
+}
+
+/// One model a configured provider lists, with the metadata the popup shows.
+/// Built from the provider's `GET /models` answer as cached on disk, so a
+/// `/model` swap can be picked without remembering an id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModelRow {
+    /// The configured provider name (`openrouter`).
+    pub provider: String,
+    /// The id the provider publishes (`anthropic/claude-sonnet-4.5`).
+    pub id: String,
+    /// Context window in tokens, when the provider states one.
+    pub context: Option<u64>,
+    /// Whether the model takes images.
+    pub vision: Option<bool>,
+    /// Whether the model takes tool calls.
+    pub tools: Option<bool>,
+    /// Whether the model takes `reasoning_effort`.
+    pub reasoning: Option<bool>,
+}
+
+impl ModelRow {
+    /// What `/model` takes: `provider/model`.
+    pub fn target(&self) -> String {
+        format!("{}/{}", self.provider, self.id)
+    }
+
+    /// One dim phrase of metadata: `1M ctx · vision · tools`.
+    pub fn about(&self) -> String {
+        let mut parts = Vec::new();
+        if let Some(context) = self.context {
+            parts.push(format!("{} ctx", window_tokens(context)));
+        }
+        for (flag, word) in [
+            (self.vision, "vision"),
+            (self.tools, "tools"),
+            (self.reasoning, "reasoning"),
+        ] {
+            if flag == Some(true) {
+                parts.push(word.to_string());
+            }
+        }
+        if self.tools == Some(false) {
+            parts.push("no tools".to_string());
+        }
+        parts.join(" · ")
+    }
+}
+
+/// A context window as the popup says it: `8000`, `131k`, `262k`, `1M`,
+/// `1.3M`. Rounded, because the exact figure is not what a person compares.
+pub fn window_tokens(count: u64) -> String {
+    if count >= 1_000_000 {
+        let millions = count as f64 / 1_000_000.0;
+        let text = format!("{millions:.1}");
+        let text = text.strip_suffix(".0").unwrap_or(&text);
+        format!("{text}M")
+    } else if count >= 1000 {
+        format!("{}k", (count + 500) / 1000)
+    } else {
+        count.to_string()
+    }
 }
 
 /// One row of the popup.
@@ -49,10 +115,10 @@ pub struct Entry {
 
 impl Entry {
     /// What accepting this row types. Standing on its own (`/sif` → `/skill
-    /// sift `) the whole command goes in; as `/skill`'s argument (`/skill si`)
-    /// only the name does, because the command is already typed.
-    pub fn accept(&self, skill_argument: bool) -> String {
-        if skill_argument && self.kind == Kind::Skill {
+    /// sift `) the whole command goes in; as a command's argument (`/skill si`,
+    /// `/model clau`) only the name does, because the command is already typed.
+    pub fn accept(&self, argument: Argument) -> String {
+        if argument != Argument::None && argument.takes(self.kind) {
             return format!("{} ", self.name);
         }
         self.insert.clone()
@@ -82,6 +148,18 @@ impl Entry {
             path: skill.path.clone(),
         }
     }
+
+    fn from_model(row: &ModelRow) -> Self {
+        let target = row.target();
+        Self {
+            label: target.clone(),
+            name: target.clone(),
+            about: row.about(),
+            insert: format!("/model {target} "),
+            kind: Kind::Model,
+            path: String::new(),
+        }
+    }
 }
 
 /// Where the cursor is and what to search for; `None` from [`context`] means
@@ -93,23 +171,55 @@ pub struct Context {
     /// Display column where the word starts, `› ` included: the rows line up
     /// under what is being typed.
     pub columns: u16,
-    /// The word is `/skill`'s first argument, so only skills are offered and
-    /// accepting types just the name.
-    pub skill_argument: bool,
+    /// Which list this word is: a command being named, `/skill`'s name, or
+    /// `/model`'s target.
+    pub argument: Argument,
     /// The character index where the word starts: accepting replaces exactly
     /// `start..cursor`.
     pub start: usize,
 }
 
+/// The list a popup is searching, which is what a row has to be to appear in
+/// it. A command's own name is the first word; every other is an argument, and
+/// only two commands take one that has names to complete.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Argument {
+    /// The command's own name (`/mod`).
+    None,
+    /// `/skill`'s first argument: skills only, and accepting types the name.
+    Skill,
+    /// `/model`'s first argument: provider models, and accepting types
+    /// `provider/model`.
+    Model,
+}
+
+impl Argument {
+    /// Whether a row of this kind belongs in this list.
+    fn takes(self, kind: Kind) -> bool {
+        match self {
+            // The command list carries the skills too, so `/sif` still types
+            // the whole `/skill sift ` command a person meant.
+            Argument::None => kind == Kind::Command || kind == Kind::Skill,
+            Argument::Skill => kind == Kind::Skill,
+            Argument::Model => kind == Kind::Model,
+        }
+    }
+}
+
 /// The command that takes a skill name as its first argument.
 const SKILL_COMMAND: &str = "skill";
+
+/// The command that takes a `provider/model` as its first argument.
+const MODEL_COMMAND: &str = "model";
 
 /// Read the editor line and the cursor's character index, and decide whether a
 /// popup belongs there.
 ///
 /// The popup is for the word the cursor is at the end of, on the first line,
-/// when that line is a command (`/…`) that is still being named. A space after
-/// a command commits it: `/model ` is an argument, not a name.
+/// when that line is a command (`/…`) that is still being named, or the first
+/// argument of the two commands that have names to complete (`/skill`,
+/// `/model`). A space after the first argument commits it: `/model a/b ` is
+/// the target, not another name.
 pub fn context(line: &str, cursor: usize) -> Option<Context> {
     let chars: Vec<char> = line.chars().collect();
     let cursor = cursor.min(chars.len());
@@ -129,24 +239,37 @@ pub fn context(line: &str, cursor: usize) -> Option<Context> {
     let word: String = chars[start..cursor].iter().collect();
     let columns = (display_width(&chars[..start]) + PROMPT_WIDTH) as u16;
     let before: String = chars[..start].iter().collect();
-    let command = before.trim();
-    if command.is_empty() {
+    let argument = before
+        .split_whitespace()
+        .next()
+        .map(|command| match command {
+            command if command == format!("/{SKILL_COMMAND}") => Argument::Skill,
+            command if command == format!("/{MODEL_COMMAND}") => Argument::Model,
+            _ => Argument::None,
+        })
+        .unwrap_or(Argument::None);
+    // A second argument is past the one word that is completed.
+    let words = before.split_whitespace().count();
+    if words >= 2 {
+        return None;
+    }
+    if words == 0 {
         // The first word: the command's own name.
         return Some(Context {
             query: word.trim_start_matches('/').to_string(),
             columns,
-            skill_argument: false,
+            argument: Argument::None,
             start,
         });
     }
-    if command != format!("/{SKILL_COMMAND}") {
-        // Any other command's argument (`/model gpt…`) is not a name.
+    // The argument of a command that has no list of its own is not a name.
+    if argument == Argument::None {
         return None;
     }
     Some(Context {
         query: word,
         columns,
-        skill_argument: true,
+        argument,
         start,
     })
 }
@@ -165,7 +288,7 @@ pub struct Catalogue {
 }
 
 impl Catalogue {
-    pub fn new(skills: &[SkillInfo]) -> Self {
+    pub fn new(skills: &[SkillInfo], models: &[ModelRow]) -> Self {
         let mut entries: Vec<Entry> = COMMANDS
             .iter()
             .filter_map(|(usage, about)| Entry::from_command(usage, about))
@@ -173,7 +296,20 @@ impl Catalogue {
         for skill in skills {
             entries.push(Entry::from_skill(skill));
         }
+        for model in models {
+            entries.push(Entry::from_model(model));
+        }
         Self { entries }
+    }
+
+    /// The same catalogue with a new model list: the session's fetch lands
+    /// after the popup exists, so the rows are replaced without rebuilding the
+    /// commands and skills beside them.
+    pub fn set_models(&mut self, models: &[ModelRow]) {
+        self.entries.retain(|entry| entry.kind != Kind::Model);
+        for model in models {
+            self.entries.push(Entry::from_model(model));
+        }
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -188,13 +324,13 @@ impl Catalogue {
     }
 
     /// The rows for a query, best first. An empty query keeps catalogue order
-    /// (the commands, then the skills by name).
-    pub fn search(&self, query: &str, skills_only: bool) -> Vec<usize> {
+    /// (the commands, then the skills, then the models).
+    pub fn search(&self, query: &str, argument: Argument) -> Vec<usize> {
         let mut scored: Vec<(i32, usize)> = self
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, entry)| !skills_only || entry.kind == Kind::Skill)
+            .filter(|(_, entry)| argument.takes(entry.kind))
             .filter_map(|(index, entry)| score(&entry.name, query).map(|rank| (rank, index)))
             .collect();
         // Ties keep catalogue order: an empty query lists `/stop` first, and
@@ -216,7 +352,7 @@ pub struct Completion {
 
 impl Completion {
     pub fn new(catalogue: &Catalogue, context: Context) -> Self {
-        let rows = catalogue.search(&context.query, context.skill_argument);
+        let rows = catalogue.search(&context.query, context.argument);
         Self {
             context,
             rows,
@@ -370,13 +506,34 @@ mod tests {
         ]
     }
 
-    fn catalogue() -> Catalogue {
-        Catalogue::new(&skills())
+    fn models() -> Vec<ModelRow> {
+        vec![
+            ModelRow {
+                provider: "openrouter".into(),
+                id: "anthropic/claude-sonnet-4.5".into(),
+                context: Some(1_000_000),
+                vision: Some(true),
+                tools: Some(true),
+                reasoning: Some(true),
+            },
+            ModelRow {
+                provider: "opencode-go".into(),
+                id: "deepseek-v4.1-flash".into(),
+                context: Some(1_000_000),
+                vision: None,
+                tools: Some(true),
+                reasoning: None,
+            },
+        ]
     }
 
-    fn names(catalogue: &Catalogue, query: &str, skills_only: bool) -> Vec<String> {
+    fn catalogue() -> Catalogue {
+        Catalogue::new(&skills(), &models())
+    }
+
+    fn names(catalogue: &Catalogue, query: &str, argument: Argument) -> Vec<String> {
         catalogue
-            .search(query, skills_only)
+            .search(query, argument)
             .into_iter()
             .map(|index| catalogue.entries()[index].name.clone())
             .collect()
@@ -386,11 +543,11 @@ mod tests {
     fn a_bare_slash_opens_on_the_commands() {
         let ctx = context("/", 1).expect("a popup");
         assert_eq!(ctx.query, "");
-        assert!(!ctx.skill_argument);
+        assert_eq!(ctx.argument, Argument::None);
         assert_eq!(ctx.columns, 2, "`/` sits right after `› `");
         let catalogue = catalogue();
         let kinds: Vec<Kind> = catalogue
-            .search("", false)
+            .search("", Argument::None)
             .into_iter()
             .map(|index| catalogue.entries()[index].kind)
             .collect();
@@ -403,9 +560,18 @@ mod tests {
         let ctx = context("/mod", 4).expect("a popup");
         assert_eq!(ctx.query, "mod");
         assert_eq!(ctx.columns, 2, "`/` sits right after `› `");
-        // A space commits the command: its arguments are not names.
-        assert_eq!(context("/model ", 7), None);
-        assert_eq!(context("/model a/b", 10), None);
+        // A space commits the command name: `/model ` is its argument, which
+        // has a list of its own (the models), not the commands.
+        let ctx = context("/model ", 7).expect("the argument's popup");
+        assert_eq!(ctx.query, "");
+        assert_eq!(ctx.argument, Argument::Model);
+        // A `/model` target is its own list, so the word being typed is a
+        // query, not a commit: `a/b` narrows the provider list.
+        let ctx = context("/model a/b", 10).expect("the target's popup");
+        assert_eq!(ctx.query, "a/b");
+        assert_eq!(ctx.argument, Argument::Model);
+        // A space after the target takes the command back.
+        assert_eq!(context("/model a/b ", 11), None);
         // Editing mid-word leaves the list closed.
         assert_eq!(context("/modx", 3), None);
         // A second line makes it a message, not a command.
@@ -417,20 +583,20 @@ mod tests {
     #[test]
     fn the_skill_argument_lists_only_skills() {
         let ctx = context("/skill si", 9).expect("a popup");
-        assert!(ctx.skill_argument);
+        assert_eq!(ctx.argument, Argument::Skill);
         assert_eq!(ctx.query, "si");
         let catalogue = catalogue();
         assert_eq!(
-            names(&catalogue, &ctx.query, ctx.skill_argument),
+            names(&catalogue, &ctx.query, ctx.argument),
             vec!["sift".to_string()]
         );
         // `/skill ` with nothing typed offers every skill, so a name need not
         // be remembered.
         let ctx = context("/skill ", 7).expect("a popup");
-        assert!(ctx.skill_argument);
+        assert_eq!(ctx.argument, Argument::Skill);
         assert_eq!(ctx.query, "");
         assert_eq!(
-            names(&catalogue, "", true),
+            names(&catalogue, "", Argument::Skill),
             vec![
                 "sift".to_string(),
                 "monthly-finance-close".to_string(),
@@ -439,19 +605,60 @@ mod tests {
         );
         // `/skill` itself is the command being typed.
         let ctx = context("/skill", 6).expect("a popup");
-        assert!(!ctx.skill_argument);
+        assert_eq!(ctx.argument, Argument::None);
         assert_eq!(ctx.query, "skill");
         // A finished argument is a commit, not a list.
         assert_eq!(context("/skill sift ", 12), None);
     }
 
     #[test]
+    fn the_model_argument_lists_provider_models_with_metadata() {
+        let ctx = context("/model cla", 10).expect("a popup");
+        assert_eq!(ctx.argument, Argument::Model);
+        assert_eq!(ctx.query, "cla");
+        let catalogue = catalogue();
+        let found = names(&catalogue, &ctx.query, ctx.argument);
+        assert_eq!(
+            found.first().map(String::as_str),
+            Some("openrouter/anthropic/claude-sonnet-4.5"),
+            "{found:?}"
+        );
+        assert!(
+            !found.iter().any(|name| name.contains("gpt")),
+            "a name without the letters in order is not a row: {found:?}"
+        );
+        // `/model ` with nothing typed offers every model, so a person can read
+        // the provider's list instead of remembering an id.
+        let ctx = context("/model ", 7).expect("a popup");
+        assert_eq!(ctx.query, "");
+        assert_eq!(
+            names(&catalogue, &ctx.query, ctx.argument),
+            vec![
+                "openrouter/anthropic/claude-sonnet-4.5".to_string(),
+                "opencode-go/deepseek-v4.1-flash".to_string()
+            ],
+            "catalogue order is the order the session handed them over"
+        );
+        // The metadata is the row's second column, not part of its name.
+        let rows = catalogue.search("sonnet", Argument::Model);
+        let entry = &catalogue.entries()[rows[0]];
+        assert_eq!(entry.about, "1M ctx · vision · tools · reasoning");
+        assert_eq!(
+            entry.accept(ctx.argument),
+            "openrouter/anthropic/claude-sonnet-4.5 "
+        );
+        // `/model` itself is the command being typed.
+        let ctx = context("/model", 6).expect("a popup");
+        assert_eq!(ctx.argument, Argument::None);
+    }
+
+    #[test]
     fn accepting_types_a_command_that_parses() {
         let catalogue = catalogue();
         for (query, want) in [("sto", "/stop "), ("mod", "/model ")] {
-            let rows = catalogue.search(query, false);
+            let rows = catalogue.search(query, Argument::None);
             assert_eq!(
-                catalogue.entries()[rows[0]].accept(false),
+                catalogue.entries()[rows[0]].accept(Argument::None),
                 want,
                 "for {query}"
             );
@@ -464,21 +671,18 @@ mod tests {
         // `/sif` stands alone, so the whole command goes in; inside `/skill`
         // the command is already there and only the name does.
         let ctx = context("/sif", 4).expect("a popup");
-        let rows = catalogue.search(&ctx.query, ctx.skill_argument);
+        let rows = catalogue.search(&ctx.query, ctx.argument);
         let entry = &catalogue.entries()[rows[0]];
-        assert_eq!(entry.accept(ctx.skill_argument), "/skill sift ");
+        assert_eq!(entry.accept(ctx.argument), "/skill sift ");
         assert!(crate::tui::commands::parse("/skill sift").is_ok());
         let ctx = context("/skill si", 9).expect("a popup");
-        let rows = catalogue.search(&ctx.query, ctx.skill_argument);
-        assert_eq!(
-            catalogue.entries()[rows[0]].accept(ctx.skill_argument),
-            "sift "
-        );
+        let rows = catalogue.search(&ctx.query, ctx.argument);
+        assert_eq!(catalogue.entries()[rows[0]].accept(ctx.argument), "sift ");
     }
 
     #[test]
     fn every_command_is_listed_and_its_skeleton_parses() {
-        let catalogue = Catalogue::new(&[]);
+        let catalogue = Catalogue::new(&[], &[]);
         for (usage, _) in COMMANDS {
             let name = usage
                 .trim_start_matches('/')
@@ -535,16 +739,22 @@ mod tests {
     fn a_subsequence_finds_the_row() {
         let catalogue = catalogue();
         assert_eq!(
-            names(&catalogue, "cmp", false).first().map(String::as_str),
+            names(&catalogue, "cmp", Argument::None)
+                .first()
+                .map(String::as_str),
             Some("compact")
         );
         assert_eq!(
-            names(&catalogue, "mfc", false).first().map(String::as_str),
+            names(&catalogue, "mfc", Argument::None)
+                .first()
+                .map(String::as_str),
             Some("monthly-finance-close")
         );
         // Initials of the row's own words.
         assert_eq!(
-            names(&catalogue, "mdl", false).first().map(String::as_str),
+            names(&catalogue, "mdl", Argument::None)
+                .first()
+                .map(String::as_str),
             Some("model")
         );
         // Nothing in order is not a match.

@@ -102,6 +102,45 @@ pub fn render_system(
     })
 }
 
+/// Every model of every configured provider, from the lists cached on disk:
+/// what a `/model` picker offers before (and without) a fetch. The current
+/// session's own list is passed in so a swap made mid-session is included even
+/// when its endpoint's cache file is the one this call would have read anyway.
+pub fn model_catalogue(
+    cfg: &Config,
+    cache: Option<&crate::provider::models::Cache>,
+) -> Vec<crate::tui::complete::ModelRow> {
+    let mut rows = Vec::new();
+    for name in cfg.providers.keys() {
+        let provider = match cfg.provider(name) {
+            Ok(provider) => provider,
+            Err(_) => continue,
+        };
+        let base_url = provider.base_url.clone();
+        let endpoint = crate::provider::models::endpoint_id(name, &base_url);
+        let listed = cache
+            .filter(|cache| cache.endpoint == endpoint)
+            .cloned()
+            .or_else(|| crate::provider::models::load(&endpoint));
+        let Some(listed) = listed else {
+            continue;
+        };
+        for model in listed.models {
+            rows.push(crate::tui::complete::ModelRow {
+                provider: name.clone(),
+                context: model.context,
+                vision: model.vision,
+                tools: model.tools,
+                reasoning: model.reasoning_effort,
+                id: model.id,
+            });
+        }
+    }
+    rows.sort_by(|a, b| a.provider.cmp(&b.provider).then(a.id.cmp(&b.id)));
+    rows.dedup_by(|a, b| a.provider == b.provider && a.id == b.id);
+    rows
+}
+
 /// The skills a `/skill` picker offers, resolved exactly as the system prompt
 /// resolved them.
 pub fn skill_catalogue(cfg: &Config, cwd: &Path) -> Vec<crate::tui::complete::SkillInfo> {

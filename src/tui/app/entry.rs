@@ -200,6 +200,7 @@ impl App {
                 }
             }
             Live::Clipboard(result) => self.clipboard_landed(result),
+            Live::Models(models) => self.set_models(models),
             Live::Herdr { state } => self.status_records.push(herdr::record(state)),
             Live::Quit => self.quit = true,
         }

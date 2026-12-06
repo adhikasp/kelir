@@ -6,7 +6,7 @@ use std::time::Duration;
 use crate::support::{Mock, Reply, sse, text_turn};
 
 use super::tui_output::plain;
-use super::tui_pty::{drive_idle_in_a_pty, drive_in_a_pty};
+use super::tui_pty::{drive_idle_in_a_pty, drive_idle_with_preamble, drive_in_a_pty};
 
 /// F-window: the banner stays silent about the window the provider answered,
 /// and says one dim line when the start could not read the list — because that
@@ -152,5 +152,49 @@ async fn a_model_swap_announces_the_new_window() {
     assert!(
         plain_screen.matches("» window 200000 tokens").count() == 1,
         "the swap's window is announced, once: {screen:?}"
+    );
+}
+
+/// The fetch that lands *after* the session started must reach the `/model`
+/// popup: the start seeded it from an empty cache, the answer arrives while the
+/// line already holds `/model `, and the rows appear without a keystroke. This
+/// is the wiring the unit tests cannot see (session -> Live::Models -> App ->
+/// catalogue).
+#[tokio::test]
+async fn a_landed_list_reaches_the_model_popup() {
+    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let config = temp.path().join("config.toml");
+    std::fs::write(
+        &config,
+        "provider = \"openrouter\"\nmodel = \"test/model\"\n",
+    )
+    .unwrap();
+    let state = temp.path().join("state");
+    let base_url = mock.base_url();
+    let run = tokio::task::spawn_blocking(move || {
+        drive_idle_with_preamble(
+            cwd,
+            config,
+            state,
+            base_url,
+            b"/model ",
+            vec![
+                // The mock's list, with the metadata the popup shows beside it.
+                "openrouter/anthropic/claude-sonnet-4.5".into(),
+                "200k ctx".into(),
+            ],
+        )
+    })
+    .await
+    .expect("the pty driver");
+
+    assert_eq!(run.code, 0, "screen: {:?}", run.screen);
+    assert!(
+        run.screen.contains("tools"),
+        "the metadata column is missing: {:?}",
+        run.screen
     );
 }

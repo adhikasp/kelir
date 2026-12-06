@@ -501,8 +501,19 @@ fn a_window_that_changes_after_a_swap_is_announced_once() {
         },
         &mut cx,
     );
+    // The popup's model rows are re-sent (they are not a window line), so the
+    // check is that no *log* line was written for the same window.
+    let lines: Vec<String> = std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|event| match event {
+            crate::tui::View::Log(event) => match event.body {
+                crate::log::event::EventBody::Note(note) => Some(note.text),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
     assert!(
-        rx.try_recv().is_err(),
-        "the same model's answer is not announced twice"
+        lines.is_empty(),
+        "the same model's answer is not announced twice: {lines:?}"
     );
 }

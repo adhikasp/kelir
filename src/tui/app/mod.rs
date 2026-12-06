@@ -118,9 +118,14 @@ pub struct App {
     /// the same place instead of returning to the shell.
     pub restart: bool,
     /// The `/` popup's catalogue: the commands, plus the skills this session
-    /// found. Built from the skills at start; a skill added mid-session is
-    /// named by `/skill <path>`.
+    /// found and the models its providers list. Built from the skills at start;
+    /// a fetch that lands later replaces only the model rows.
     catalogue: Catalogue,
+    /// The skills the catalogue holds, kept so a new model list can rebuild
+    /// without asking discovery again.
+    skills: Vec<SkillInfo>,
+    /// The models the catalogue holds, from the providers' cached lists.
+    model_rows: Vec<crate::tui::complete::ModelRow>,
     /// The popup, while the line has a word it can complete.
     completion: Option<Completion>,
     /// The buffer as it was when Esc dismissed the popup: the dismissal holds
@@ -177,6 +182,8 @@ impl App {
             quit: false,
             restart: false,
             catalogue: Catalogue::default(),
+            skills: Vec::new(),
+            model_rows: Vec::new(),
             completion: None,
             completion_off: None,
             to_tui,
@@ -188,7 +195,18 @@ impl App {
     /// The skills the popup offers: the ones the session's own discovery
     /// found, so the list and the context cannot disagree.
     pub fn set_skills(&mut self, skills: Vec<SkillInfo>) {
-        self.catalogue = Catalogue::new(&skills);
+        self.skills = skills;
+        self.catalogue = Catalogue::new(&self.skills, &self.model_rows);
+        self.refresh_completion();
+    }
+
+    /// The models the popup offers: every model of every configured provider,
+    /// from the cached `GET /models` lists. Called at start with what the cache
+    /// already holds and again when a fetch lands, so `/model` completes
+    /// without waiting for the network.
+    pub fn set_models(&mut self, models: Vec<crate::tui::complete::ModelRow>) {
+        self.model_rows = models;
+        self.catalogue.set_models(&self.model_rows);
         self.refresh_completion();
     }
 
@@ -209,6 +227,7 @@ impl App {
                 let kind = match entry.kind {
                     crate::tui::complete::Kind::Command => "command",
                     crate::tui::complete::Kind::Skill => "skill",
+                    crate::tui::complete::Kind::Model => "model",
                 };
                 (entry.label.clone(), entry.about.clone(), kind)
             })

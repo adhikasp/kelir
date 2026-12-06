@@ -64,6 +64,32 @@ pub(super) fn drive_idle_in_a_pty(
     )
 }
 
+/// The same, but the test types `preamble` and nothing else: a line holding a
+/// `/` command, so the popup it opens is what the screen shows while the
+/// session idles around it.
+pub(super) fn drive_idle_with_preamble(
+    cwd: std::path::PathBuf,
+    config: std::path::PathBuf,
+    state: std::path::PathBuf,
+    base_url: String,
+    preamble: &[u8],
+    expect: Vec<String>,
+) -> PtyRun {
+    drive_pty_in_idle_or_turn(
+        cwd,
+        config,
+        state,
+        base_url,
+        None,
+        preamble,
+        expect,
+        PtyInput {
+            submit: b"\r",
+            message_echo: "",
+        },
+    )
+}
+
 /// True once some session under `state` has a line in its `events.jsonl`
 /// containing `needle` (a verb the TUI sent itself, for one).
 pub(super) fn wait_for_session_log(state: &std::path::Path, needle: &str, limit: Duration) -> bool {
@@ -238,6 +264,9 @@ pub(super) fn drive_pty_in_idle_or_turn(
             text(&screen)
         );
     }
+    // Clear whatever the test left in the line first, so `/quit` is a command
+    // and not that line's argument.
+    send(b"\x15");
     send(b"/quit");
     let _ = wait_for(&screen, "/quit", Duration::from_secs(5));
     send(b"\r");

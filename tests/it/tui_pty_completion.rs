@@ -18,6 +18,10 @@ const MARK: &str = "▸ ";
 
 /// What the screen held at each step.
 struct Shots {
+    /// After `/model `: the provider's models, with their metadata.
+    models: String,
+    /// After Tab on a model row: the whole `provider/model` in the line.
+    model_accepted: String,
     /// The idle screen, before anything is typed.
     before: String,
     /// After `/s`: the popup is up.
@@ -60,6 +64,35 @@ fn drive() -> Shots {
     command.env("KELIR_BASE_URL", "http://127.0.0.1:9");
     command.env("OPENROUTER_API_KEY", "test-openrouter-key");
     command.env("TERM", "xterm-256color");
+    // The provider's list as the session would have cached it: `/model`
+    // completes from it before any fetch, so the popup is offline and
+    // deterministic. The endpoint id is derived exactly as the session's.
+    let endpoint = kelir::provider::models::endpoint_id("openrouter", "http://127.0.0.1:9");
+    let cache = kelir::provider::models::Cache::new(
+        "openrouter",
+        "http://127.0.0.1:9",
+        vec![
+            kelir::provider::models::ModelInfo {
+                id: "anthropic/claude-sonnet-4.5".into(),
+                context: Some(200_000),
+                tools: Some(true),
+                vision: Some(true),
+                ..Default::default()
+            },
+            kelir::provider::models::ModelInfo {
+                id: "google/gemini-3-pro".into(),
+                context: Some(2_000_000),
+                tools: Some(true),
+                ..Default::default()
+            },
+        ],
+        0,
+    );
+    std::fs::write(
+        kelir::provider::models::cache_path_in(&state, &endpoint),
+        serde_json::to_string(&cache).unwrap(),
+    )
+    .unwrap();
     let mut child = pair.slave.spawn_command(command).expect("spawn kelir");
     drop(pair.slave);
     let writer = Arc::new(Mutex::new(pair.master.take_writer().expect("pty writer")));
@@ -178,7 +211,8 @@ fn drive() -> Shots {
     );
     send(b"\x1b");
     std::thread::sleep(Duration::from_millis(400));
-    let dismissed = shown(&screen);
+    let dismissed_screen = shown(&screen);
+    let dismissed = dismissed_screen.clone();
     assert!(
         !dismissed.contains("/model <p/m>"),
         "Esc did not close the popup: {dismissed:?}"
@@ -187,6 +221,33 @@ fn drive() -> Shots {
         dismissed.contains("› /m"),
         "Esc ate the line: {dismissed:?}"
     );
+
+    // `/model ` opens the provider's own list: the ids and their metadata, so a
+    // person picks instead of remembering.
+    send(b"\x15");
+    send(b"/model ");
+    assert!(
+        wait_screen("anthropic/claude-sonnet-4.5", crate::support::CEILING),
+        "the model list never drew: {:?}",
+        shown(&screen)
+    );
+    assert!(
+        wait_screen("200k ctx", crate::support::CEILING),
+        "the model rows drew without their metadata: {:?}",
+        shown(&screen)
+    );
+    let models = shown(&screen);
+    // Tab on the highlighted row types the whole target, provider included.
+    send(b"\t");
+    assert!(
+        wait_screen(
+            "› /model openrouter/anthropic/claude-sonnet-4.5",
+            crate::support::CEILING
+        ),
+        "Tab did not type the model target: {:?}",
+        shown(&screen)
+    );
+    let model_accepted = shown(&screen);
 
     // Clear the line so `/quit` is a command, then quit.
     send(b"\x15");
@@ -209,6 +270,8 @@ fn drive() -> Shots {
         open,
         accepted,
         dismissed,
+        models,
+        model_accepted,
     }
 }
 
@@ -253,5 +316,41 @@ fn the_real_binary_paints_the_popup_and_tab_fills_the_line() {
         !shots.dismissed.contains("/model <p/m>"),
         "{}",
         shots.dismissed
+    );
+}
+
+/// `/model` in the real binary: the provider's list is drawn with its metadata
+/// and Tab fills the whole `provider/model` target. The list comes from the
+/// cached `GET /models` answer, so this proves the wiring (session -> App ->
+/// popup) rather than the parsing, which its unit tests own.
+#[test]
+fn the_real_binary_lists_models_and_tab_fills_the_target() {
+    let shots = drive();
+    assert!(
+        shots
+            .models
+            .contains("openrouter/anthropic/claude-sonnet-4.5"),
+        "{}",
+        shots.models
+    );
+    assert!(
+        shots.models.contains("vision") && shots.models.contains("tools"),
+        "the metadata column is missing: {}",
+        shots.models
+    );
+    assert!(
+        shots
+            .model_accepted
+            .ends_with("› /model openrouter/anthropic/claude-sonnet-4.5\n0 tok in")
+            || shots
+                .model_accepted
+                .ends_with("› /model openrouter/anthropic/claude-sonnet-4.5"),
+        "{}",
+        shots.model_accepted
+    );
+    assert!(
+        !shots.model_accepted.contains(MARK),
+        "the popup stayed open after Tab: {}",
+        shots.model_accepted
     );
 }

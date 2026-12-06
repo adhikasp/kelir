@@ -207,6 +207,12 @@ impl Models {
         }
     }
 
+    /// The list this session holds: the startup answer, or the one a later
+    /// fetch or swap applied.
+    pub fn list(&self) -> Option<&crate::provider::models::Cache> {
+        self.models.as_ref()
+    }
+
     /// The banner's one line about the window, when the window is *not* the provider's.
     pub fn banner_line(&self) -> Option<String> {
         if self.window_source == "api" || self.window_source == "config" {
@@ -250,6 +256,7 @@ impl Models {
         if let Some(cache) = list.cache {
             self.models = Some(cache);
         }
+        self.emit_catalogue(cx);
         let over = cx.cfg.override_window(cx.model);
         let (window, source) =
             crate::provider::models::resolve(over, self.models.as_ref(), list.fetched, cx.model);
@@ -326,7 +333,18 @@ impl Models {
         self.window_source = source;
         let why = self.models.as_ref().and_then(|cache| cache.error.clone());
         self.window_note = window_note(over, why.as_deref(), source);
+        self.emit_catalogue(cx);
         Ok(())
+    }
+
+    /// Hand the popup every model of every configured provider, from the
+    /// lists cached on disk. A fetch landing (here, or a swap's own) changes
+    /// what `/model` can complete to, so the rows are sent whenever the list
+    /// moves; the TUI replaces only the model rows of its catalogue.
+    pub fn emit_catalogue(&self, cx: &Cx<'_>) {
+        cx.emit(crate::tui::View::Live(crate::tui::Live::Models(
+            crate::core::session::util::model_catalogue(cx.cfg, self.models.as_ref()),
+        )));
     }
 }
 

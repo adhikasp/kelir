@@ -120,7 +120,7 @@ paused → `blocked`, error → `error`, done → `done`, idle → `idle`.
 | `/stop [reason]` | stop the turn now |
 | `/say-now <text>` (`/say_now`, `/now`) | stop the running calls, then send the message |
 | `/later <text>` | queue a message for the end of the turn |
-| `/model <p/m>` | swap provider/model for the rest of the session |
+| `/model <p/m>` | swap provider/model for the rest of the session (Tab completes to any model the providers list) |
 | `/tools off\|on <name>` | disable or enable `bash`/`edit` |
 | `/compact [focus]` | summarise the earlier context |
 | `/expand n\|last` | append call `n`'s output here |
@@ -135,15 +135,22 @@ A call always prints one line, so there is no `/collapse`.
 
 A `/` in the first column opens a list above the editor: every command, then
 every discovered skill, with its description; at most eight rows, windowed
-around the highlight (`▸`). `/skill ` narrows it to skills and Tab types just
-the name; any other argument (`/model `) opens nothing. The match is a greedy
-subsequence over the name (`/cmp` → `/compact`, `/mfc` → `monthly-finance-close`),
-scored for a first character, a word start, a camel hump, adjacency, and an
-exact name over a prefix over the initials; ties keep catalogue order. Tab
+around the highlight (`▸`). `/skill ` narrows it to skills and `/model ` to the
+provider's models, and Tab types just the name (for `/model`, the whole
+`provider/model` target); any other argument (`/stop `) opens nothing. A model
+row is `provider/model` with the metadata the provider published beside it —
+`1M ctx · vision · tools · reasoning`, from the same `GET /models` answer the
+context window comes from, cached on disk per endpoint, so the list is there
+before a fetch answers. The match is a greedy
+subsequence over the name (`/cmp` → `/compact`, `/mfc` → `monthly-finance-close`,
+`/model sonnet` → the Sonnet rows), scored for a first character, a word start, a
+camel hump, adjacency, and an exact name over a prefix over the initials; ties
+keep catalogue order. Tab
 accepts (the name and a space, never the usage's placeholder), ↑/↓ walk it
 wrapping, Esc closes it and leaves the line, further typing re-searches, and
 with no list open the keys are their usual ones. Same discovery as the prompt's
-skill list: `src/tui/complete.rs`.
+skill list: `src/tui/complete.rs`; the model rows come from
+`src/features/models.rs` (`model_catalogue` in `src/core/session/util.rs`).
 
 ## Spacing
 

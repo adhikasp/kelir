@@ -404,7 +404,7 @@ fn render_completion(app: &App, frame: &mut Frame, area: Rect) {
         let chosen = offset == completion.selected;
         let style = if chosen {
             theme.chip()
-        } else if *kind == "skill" {
+        } else if *kind == "skill" || *kind == "model" {
             theme.dim()
         } else {
             theme.prose()

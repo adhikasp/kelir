@@ -95,6 +95,9 @@ pub enum Live {
     /// Ctrl-V's clipboard read, done off the UI thread: the image bytes, or
     /// the one line saying why there is none.
     Clipboard(Result<Vec<u8>, String>),
+    /// The models `/model` can complete to: every configured provider's list,
+    /// sent when the session's own fetch lands or a swap changes provider.
+    Models(Vec<crate::tui::complete::ModelRow>),
     /// The Herdr pane's status word.
     Herdr {
         state: HerdrState,

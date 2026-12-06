@@ -212,7 +212,7 @@ impl App {
         else {
             return;
         };
-        let text = entry.accept(completion.context.skill_argument);
+        let text = entry.accept(completion.context.argument);
         let start = completion.context.start;
         self.editor.replace_before_cursor(start, &text);
         self.completion = None;

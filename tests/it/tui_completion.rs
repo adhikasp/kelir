@@ -4,7 +4,7 @@
 #![allow(clippy::pedantic, clippy::nursery)]
 
 use super::tui_output::{render_into, snapshot};
-use kelir::tui::complete::SkillInfo;
+use kelir::tui::complete::{ModelRow, SkillInfo};
 use kelir::tui::editor::Key;
 use kelir::tui::{App, Press};
 
@@ -28,6 +28,24 @@ fn app() -> App {
             name: "kelir".into(),
             about: "operate kelir itself".into(),
             path: String::new(),
+        },
+    ]);
+    app.set_models(vec![
+        ModelRow {
+            provider: "openrouter".into(),
+            id: "anthropic/claude-sonnet-4.5".into(),
+            context: Some(1_000_000),
+            vision: Some(true),
+            tools: Some(true),
+            reasoning: Some(true),
+        },
+        ModelRow {
+            provider: "opencode-go".into(),
+            id: "deepseek-v4.1-flash".into(),
+            context: Some(131_072),
+            vision: None,
+            tools: Some(true),
+            reasoning: None,
         },
     ]);
     app
@@ -257,9 +275,14 @@ fn a_second_argument_is_not_a_name() {
     let mut app = app();
     type_text(&mut app, "/skill sift ");
     assert!(app.completion().is_none(), "the name is already given");
-    // Nor is another command's argument a command.
+    // A command whose argument has no list of names offers nothing either.
     let mut app = self::app();
-    type_text(&mut app, "/model ");
+    type_text(&mut app, "/stop ");
+    assert!(app.completion().is_none());
+    // A `/model` target is one word: once it is typed whole and a space goes
+    // after it, the list is done.
+    let mut app = self::app();
+    type_text(&mut app, "/model test/model ");
     assert!(app.completion().is_none());
 }
 
@@ -274,6 +297,90 @@ fn only_a_command_in_the_first_column_is_completed() {
     app.press(Press::Edit(Key::Newline));
     type_text(&mut app, "/st");
     assert!(app.completion().is_none());
+}
+
+// ------------------------------------------------------------------ models
+
+#[test]
+fn the_model_argument_lists_the_providers_models_with_metadata() {
+    let mut app = app();
+    type_text(&mut app, "/model ");
+    let rows = app.completion_rows();
+    assert_eq!(rows.len(), 2, "every model of every provider: {rows:?}");
+    assert_eq!(rows[0].0, "openrouter/anthropic/claude-sonnet-4.5");
+    assert_eq!(rows[0].2, "model");
+    assert_eq!(rows[0].1, "1M ctx · vision · tools · reasoning");
+    assert_eq!(rows[1].1, "131k ctx · tools");
+    // A fuzzy query over `provider/model` narrows it: `dsv` finds the deepseek
+    // id, `sonnet` the Anthropic one.
+    type_text(&mut app, "sonnet");
+    assert_eq!(
+        labels(&app),
+        vec!["openrouter/anthropic/claude-sonnet-4.5".to_string()]
+    );
+}
+
+#[test]
+fn tab_types_the_whole_model_target() {
+    let mut app = app();
+    type_text(&mut app, "/model ");
+    type_text(&mut app, "dsv");
+    app.press(Press::Complete);
+    assert_eq!(line(&app), "/model opencode-go/deepseek-v4.1-flash ");
+    let parsed = kelir::tui::commands::parse(line(&app).trim_end());
+    assert!(
+        matches!(
+            parsed,
+            Ok(kelir::tui::commands::Parsed::Action(
+                kelir::tui::commands::Action::Model(ref target)
+            )) if target == "opencode-go/deepseek-v4.1-flash"
+        ),
+        "the completed line parses: {parsed:?}"
+    );
+}
+
+#[test]
+fn the_model_list_narrows_and_closes_like_the_others() {
+    let mut app = app();
+    type_text(&mut app, "/model zzzz");
+    assert!(app.completion().is_none(), "nothing matches, no popup");
+    for _ in 0..4 {
+        app.press(Press::Edit(Key::Backspace));
+    }
+    assert_eq!(app.completion_rows().len(), 2, "backing out lists again");
+    // Esc dismisses it and leaves the line; the next edit asks again.
+    app.press(Press::Stop);
+    assert!(app.completion().is_none());
+    assert_eq!(line(&app), "/model ");
+    type_text(&mut app, "g");
+    assert!(app.completion().is_some(), "an edit asks again");
+}
+
+#[test]
+fn a_model_list_that_lands_later_replaces_only_the_model_rows() {
+    let mut app = app();
+    app.set_models(Vec::new());
+    type_text(&mut app, "/model ");
+    assert!(app.completion().is_none(), "no list, no popup");
+    // The fetch lands: the rows appear without the commands or skills moving.
+    app.set_models(vec![ModelRow {
+        provider: "openrouter".into(),
+        id: "google/gemini-3-pro".into(),
+        context: Some(2_000_000),
+        vision: Some(true),
+        tools: Some(true),
+        reasoning: None,
+    }]);
+    assert_eq!(
+        labels(&app),
+        vec!["openrouter/google/gemini-3-pro".to_string()]
+    );
+    app.press(Press::Edit(Key::Clear));
+    type_text(&mut app, "/sif");
+    assert_eq!(
+        labels(&app).first().map(String::as_str),
+        Some("/skill sift")
+    );
 }
 
 // ------------------------------------------------------------------- screen

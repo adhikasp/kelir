@@ -188,6 +188,13 @@ pub(crate) async fn drive(opts: Options) -> u8 {
                 // `attachments/…` in a prompt resolves.
                 handle.app.set_session_dir(session.log.dir.clone());
                 handle.app.set_session_id(session.log.id.clone());
+                // `/model` completes to what the providers already listed on
+                // disk: the cache is the list before the fetch lands, and the
+                // session sends it again when the fetch does.
+                handle.app.set_models(model_catalogue(
+                    &session.cfg,
+                    session.features.models.list(),
+                ));
                 // A resumed session's title was written when its first prompt arrived; show it from the
                 // first frame instead of waiting for a new prompt (which may never come).
                 if let Some(title) = session
