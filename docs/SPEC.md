@@ -180,7 +180,7 @@ every one of them carries the session's token (*Who may drive a session*, above)
 | `stop` | stop the turn: signal the tool process trees, keep partial work, `[Skipped]` results for unrun calls. `stop --call <id>` stops one running call; it returns `stopped by user: <reason>` and the turn continues | now |
 | `cancel` | `<id>`: kill one of this session's background jobs with its process tree and record it settled `cancelled`; applies at once, even in an idle `--keep` session. A job id this session did not create is refused (a `verb` event with boundary `rejected`) | now |
 | `resume` | continue a stopped, paused or crashed session from its log | now |
-| `model` | swap provider/model for the rest of the session | next step |
+| `model` | swap provider/model for the rest of the session. `provider/model` is literal. A bare id names a *model*: the provider whose cached `GET /models` list names it is the one it runs on, so `/model tinsel-alpha` from an `opencode-go` session moves to `openrouter` (and to the list's own spelling, `stealth/tinsel-alpha`) rather than sending Go an id it answers 400 for; a provider list that has not been fetched never moves the swap, it names the command that would | next step |
 | `tools` | disable/enable a native tool or an MCP server; the tool list sent to the provider never changes, a disabled tool's call returns `disabled by user` | next step |
 | `skills` | add/replace a skill or an instruction source; arrives as a message | next boundary |
 | `compact` | same as the tool; `/compact [focus]` in the TUI | next boundary |
@@ -531,6 +531,15 @@ Go needs `x-opencode-session` and a `kelir/<version>` User-Agent. Go's `allowanc
 from the final usage chunk (`stream_options.include_usage`). The default model is
 `deepseek/deepseek-v4.1-flash-1017` on OpenRouter (the maintainer's call, 2026-11-19); the Go
 equivalent is `deepseek-v4.1-flash`.
+
+The two providers do not carry the same models, and a plan is not a catalogue: a model the
+maintainer has on OpenRouter may not be in the Go subscription at all. A `model` swap therefore
+reads the lists the providers have already cached and treats a bare id as a *model*, not as
+"keep the current provider": the provider whose list names it runs it, spelled the list's way.
+When the current provider's list has never been fetched the swap does not guess; it stays put and
+names the `/model provider/model` that would move it. A body field one provider refused with a 400
+(`reasoning_effort`, `parallel_tool_calls`) is forgotten on a swap across providers: it is a fact
+about the old provider, not the new one.
 
 **Key sources, first match wins** — see [`src/credentials.rs`]:
 

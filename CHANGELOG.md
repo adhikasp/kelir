@@ -26,6 +26,18 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ### Changed
 
+- **A `/model` swap to a bare id now picks the provider that actually lists the model.** `model
+  tinsel-alpha` from an `opencode-go` session used to keep `opencode-go` and send it an id the plan
+  does not include, which the provider answered `400 Model tinsel isn't included in OpenCode Go`.
+  A bare id is a model, not "the same provider": the swap reads the providers' cached `GET /models`
+  lists, keeps the current provider only when its own list names the id (spelling it the list's way
+  when typed short), and otherwise moves to the provider that lists it — `/model tinsel-alpha` →
+  `stealth/tinsel-alpha` on `openrouter` — with one `»` line saying what moved. A list that was
+  never fetched never moves it (the line names the `/model provider/model` that would); an id no
+  list names stays where it was typed, because the provider is the authority and the list is a
+  cache. A swap across providers also forgets a body field the old one refused with a 400
+  (`reasoning_effort`, `parallel_tool_calls`): the new provider gets an untouched body, where
+  before the field stayed stripped for the rest of the session.
 - **`kelir docs | head` ends quietly instead of aborting.** The read-only report commands (`docs`, `doctor`, `observe`, `ls`) now restore the default SIGPIPE, so a reader that closes the pipe early ends them like any filter, not with a `failed printing to stdout: Broken pipe` panic and a core dump. Sessions, bg jobs and channels still ignore SIGPIPE.
 - **A request that got too big for the provider compacts and re-sends instead of dead-ending the
   turn.** A provider replays every image in the context on every step, so a long session with

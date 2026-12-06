@@ -496,3 +496,183 @@ async fn say_during_a_stream_gets_another_step() {
 
     session.end().await;
 }
+
+/// The bug this fixes, end to end: a session on `opencode-go` swaps to a model Go does not
+/// carry, typed bare, and lands on the provider whose cached list names it instead of sending Go
+/// an id Go answers 400 for. The mock answers `GET /models` with Go's catalogue; OpenRouter's list
+/// is written to the state dir as a kept cache (the endpoint id is the mock URL, because
+/// `KELIR_BASE_URL` points whichever provider the session uses at the mock).
+#[tokio::test]
+async fn a_bare_swap_to_a_model_the_current_provider_lacks_moves_to_the_one_that_lists_it() {
+    let mock = Mock::start_with_models(
+        vec![
+            Reply::Sse(sse(&tool_turn(
+                "call_1",
+                "bash",
+                &serde_json::json!({"command": HOLD}),
+            ))),
+            Reply::Sse(sse(&text_turn("done on tinsel", 0))),
+        ],
+        ModelsAnswer::ok(
+            r#"{"data":[
+              {"id":"deepseek-v4.1-flash","context_length":1048576,"supported_parameters":["tools"]},
+              {"id":"glm-5","context_length":200000,"supported_parameters":["tools"]}
+            ]}"#,
+        ),
+    )
+    .await;
+    let base_url = mock.base_url();
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let openrouter = kelir::provider::models::Cache::new(
+        "openrouter",
+        &base_url,
+        vec![kelir::provider::models::ModelInfo {
+            id: "stealth/tinsel-alpha".into(),
+            context: Some(1_000_000),
+            tools: Some(true),
+            ..Default::default()
+        }],
+        kelir::provider::models::now_ms(),
+    );
+    let endpoint = kelir::provider::models::endpoint_id("openrouter", &base_url);
+    kelir::provider::models::store_in(&state, &openrouter).expect("write the openrouter list");
+    assert!(kelir::provider::models::cache_path_in(&state, &endpoint).exists());
+
+    let mut session = LiveSession::start_reusing(
+        state,
+        &mock,
+        &["run", "--keep", "--json", "go"],
+        "provider = \"opencode-go\"\nmodel = \"deepseek-v4.1-flash\"\n",
+    )
+    .await;
+    session.wait_for("call_started").await;
+
+    let answer = session.ctl(&["model", "tinsel-alpha"]).await;
+    assert_eq!(answer.code, 0, "{}{}", answer.stdout, answer.stderr);
+    session.release();
+    session.wait_for("call_settled").await;
+    session.wait_for("turn_ended").await;
+
+    let log = session.log();
+    let steps = of_type(&log, "step_started");
+    assert_eq!(steps.len(), 2, "{:?}", steps);
+    let last = steps[1];
+    assert_eq!(
+        last["provider"], "openrouter",
+        "the bare id moved the provider: {last}"
+    );
+    assert_eq!(
+        last["model"], "stealth/tinsel-alpha",
+        "and took the list's own spelling: {last}"
+    );
+    // The request went out with OpenRouter's model, not the id as typed and not Go's provider.
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].body["model"], "stealth/tinsel-alpha");
+
+    session.end().await;
+}
+
+/// An id no cached list names stays on the provider it was typed on: the list is a cache, the
+/// provider is the authority, and the swap is announced as unrecognised rather than refused.
+#[tokio::test]
+async fn a_bare_id_no_list_names_stays_on_the_current_provider() {
+    let mock = Mock::start_with_models(
+        vec![
+            Reply::Sse(sse(&tool_turn(
+                "call_1",
+                "bash",
+                &serde_json::json!({"command": HOLD}),
+            ))),
+            Reply::Sse(sse(&text_turn("ok", 0))),
+        ],
+        ModelsAnswer::ok(
+            r#"{"data":[{"id":"deepseek-v4.1-flash","context_length":1048576,"supported_parameters":["tools"]}]}"#,
+        ),
+    )
+    .await;
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    let mut session = LiveSession::start_reusing(
+        state,
+        &mock,
+        &["run", "--keep", "--json", "go"],
+        "provider = \"opencode-go\"\nmodel = \"deepseek-v4.1-flash\"\n",
+    )
+    .await;
+    session.wait_for("call_started").await;
+
+    let answer = session.ctl(&["model", "other/typo"]).await;
+    assert_eq!(answer.code, 0, "{}{}", answer.stdout, answer.stderr);
+    session.release();
+    session.wait_for("call_settled").await;
+    session.wait_for("turn_ended").await;
+
+    let log = session.log();
+    let steps = of_type(&log, "step_started");
+    let last = steps[1];
+    assert_eq!(last["provider"], "opencode-go", "{last}");
+    assert_eq!(last["model"], "other/typo", "{last}");
+
+    session.end().await;
+}
+
+/// A body field one provider refused with a 400 is not a fact about the next: after a swap across
+/// providers the new one gets an untouched request body. Without the reset, `reasoning_effort`
+/// stayed stripped for the rest of the session.
+#[tokio::test]
+async fn a_swap_across_providers_forgets_a_field_the_old_one_refused() {
+    let mock = Mock::start(vec![
+        Reply::Http(
+            400,
+            r#"{"error":{"message":"Unsupported parameter: 'reasoning_effort'","param":"reasoning_effort"}}"#
+                .to_string(),
+        ),
+        Reply::Sse(sse(&tool_turn(
+            "call_1",
+            "bash",
+            &serde_json::json!({"command": HOLD}),
+        ))),
+        Reply::Sse(sse(&text_turn("done elsewhere", 0))),
+    ])
+    .await;
+    let mut session = LiveSession::start(
+        &mock,
+        &["run", "--keep", "--json", "go"],
+        "[providers.openrouter]\nreasoning_effort = \"high\"\n\
+         [providers.opencode-go]\nreasoning_effort = \"high\"\n",
+    )
+    .await;
+    session.wait_for("call_started").await;
+    let before = mock.requests();
+    assert!(before.len() >= 2, "the 400 and its retry: {}", before.len());
+    assert_eq!(
+        before[0].body["reasoning_effort"], "high",
+        "the first request carries it"
+    );
+    assert!(
+        before[1].body.get("reasoning_effort").is_none(),
+        "the refused field is dropped on the retry: {}",
+        before[1].body
+    );
+
+    let answer = session.ctl(&["model", "opencode-go/test/model"]).await;
+    assert_eq!(answer.code, 0, "{}{}", answer.stdout, answer.stderr);
+    session.release();
+    session.wait_for("call_settled").await;
+    session.wait_for("turn_ended").await;
+
+    let after = mock.requests();
+    let last = after.last().expect("a request after the swap");
+    assert_eq!(
+        last.body["reasoning_effort"],
+        "high",
+        "the next provider's request body is untouched: {:?}",
+        last.body.get("reasoning_effort")
+    );
+
+    session.end().await;
+}

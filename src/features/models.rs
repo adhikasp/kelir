@@ -287,12 +287,18 @@ impl Models {
     }
 
     /// `model` swaps the provider/model for the rest of the session.
+    ///
+    /// A target is `provider/model` (both move) or a bare id. A bare id names a *model*, not a
+    /// provider: it stays where it is when the current provider's list names it (typed short, the
+    /// list's own id wins), and moves when that list knows the id is not its own and another
+    /// configured provider does. Either way a list that cannot answer is never guessed at: the
+    /// id goes to the provider it was typed on, and one dim line says what the lists do know.
     pub fn swap_model(&mut self, target: &str, cx: &mut Cx<'_>) -> Result<(), String> {
-        let (provider, model) = split_model_target(target, &cx.cfg.providers);
-        let provider = provider
-            .map(str::to_string)
-            .unwrap_or_else(|| cx.provider_name.clone());
-        let model = model.to_string();
+        let Resolved {
+            provider,
+            model,
+            note,
+        } = self.resolve_target(target, cx);
         let provider_cfg = if provider == *cx.provider_name {
             // The same provider: the key already in memory is the live one.
             cx.active_provider.clone()
@@ -306,14 +312,19 @@ impl Models {
             crate::provider::keys::resolve(&mut provider_cfg)?;
             provider_cfg
         };
-        // The governor belongs to the provider a request goes to.
-        *cx.governor = governor_for(&provider_cfg);
         let client = Client::new(provider_cfg.clone(), cx.id, cx.cfg.cache_ttl.clone())
             .map_err(|error| error.message)?;
         *cx.provider_name = provider.clone();
         *cx.model = model.clone();
         *cx.client = client;
         *cx.active_provider = provider_cfg;
+        // The governor belongs to the provider a request goes to, and so does everything a 400
+        // taught this session about the old one's fields: a body field one provider refuses is
+        // not a fact about the next.
+        *cx.governor = governor_for(cx.active_provider);
+        if let Some(note) = note {
+            cx.emit(crate::tui::View::Log(note_event(note)));
+        }
         // Another model, possibly another provider: resolve from that endpoint's cache (never the network mid-
         // turn) and start a fetch beside the session when it is stale.
         let base_url = cx.client.base_url();
@@ -333,8 +344,26 @@ impl Models {
         self.window_source = source;
         let why = self.models.as_ref().and_then(|cache| cache.error.clone());
         self.window_note = window_note(over, why.as_deref(), source);
+        // The swap is already announced; a fetch that lands afterwards is the same model, and the
+        // window line must not be said twice.
+        self.window_model = Some(model);
         self.emit_catalogue(cx);
         Ok(())
+    }
+
+    /// What a `model` target means on this session, and the one line saying so when the target
+    /// was not literal. The lists read here are the cached ones: a swap never waits on the network.
+    fn resolve_target(&self, target: &str, cx: &Cx<'_>) -> Resolved {
+        let lists: Vec<(String, Vec<crate::tui::complete::ModelRow>)> = cx
+            .cfg
+            .providers
+            .keys()
+            .filter_map(|name| {
+                crate::core::session::util::provider_list(cx.cfg, self.models.as_ref(), name)
+                    .map(|rows| (name.clone(), rows))
+            })
+            .collect();
+        resolve_target_from(target, cx.provider_name, &cx.cfg.providers, &lists)
     }
 
     /// Hand the popup every model of every configured provider, from the
@@ -389,6 +418,121 @@ fn split_model_target<'a>(
     }
 }
 
+/// What one `model` target resolved to, and the line a person needs when it was not literal.
+struct Resolved {
+    provider: String,
+    model: String,
+    note: Option<String>,
+}
+
+/// The decision a bare `model` target makes, with its inputs passed in: the configured provider
+/// table and the lists they have cached (the current provider's included, when its list has
+/// answered). `provider/model` stays literal. A bare id names a *model*, not a provider: it stays
+/// where it is when the current provider's list names it, moves to the provider that names it when
+/// that list does not, and is never guessed at when the current list has not answered.
+fn resolve_target_from(
+    target: &str,
+    current: &str,
+    providers: &std::collections::BTreeMap<String, crate::config::ProviderConfig>,
+    lists: &[(String, Vec<crate::tui::complete::ModelRow>)],
+) -> Resolved {
+    let (named, id) = split_model_target(target, providers);
+    if let Some(provider) = named {
+        return Resolved {
+            provider: provider.to_string(),
+            model: id.to_string(),
+            note: None,
+        };
+    }
+    let listed = |name: &str| {
+        lists
+            .iter()
+            .find(|(listed, _)| listed == name)
+            .map(|(_, rows)| rows.as_slice())
+    };
+    // The current provider knows a model of its own: that is the answer, spelled the list's way.
+    if let Some(row) = listed(current).and_then(|rows| find_row(rows, id)) {
+        let note = (row.id != id).then(|| format!("» {id} → {}", row.id));
+        return Resolved {
+            provider: current.to_string(),
+            model: row.id.clone(),
+            note,
+        };
+    }
+    // It does not, and its list is trustworthy (it was fetched): the model belongs to the
+    // provider that names it, if one does.
+    if listed(current).is_some() {
+        if let Some((provider, row)) = lists
+            .iter()
+            .filter(|(name, _)| name != current)
+            .find_map(|(name, rows)| Some((name.clone(), find_row(rows, id)?.clone())))
+        {
+            return Resolved {
+                provider: provider.clone(),
+                model: row.id.clone(),
+                note: Some(format!(
+                    "» {current} does not list {id}; {provider} does → {} on {provider}",
+                    row.id
+                )),
+            };
+        }
+        // No configured provider lists it. A model a person names from a console the list has
+        // not caught up with still goes out (the provider is the authority, the list is a
+        // cache); the one line says the lists did not know the name, not that the swap failed.
+        return Resolved {
+            provider: current.to_string(),
+            model: id.to_string(),
+            note: Some(format!("» {id}: no configured provider's list names it")),
+        };
+    }
+    // The current provider's list has not answered yet: never move on a guess. Say where the id
+    // is listed, so the one command that switches is in view.
+    let elsewhere = lists
+        .iter()
+        .find_map(|(name, rows)| Some((name.clone(), find_row(rows, id)?.id.clone())));
+    Resolved {
+        provider: current.to_string(),
+        model: id.to_string(),
+        note: elsewhere.map(|(provider, listed)| {
+            format!("» {id} is on {provider} as {listed}: /model {provider}/{listed}")
+        }),
+    }
+}
+
+/// The row a typed id names: the exact id, then case-insensitively, then the same last segment
+/// (`stealth/tinsel-alpha` from `tinsel-alpha`), then a unique last-segment prefix
+/// (`tinsel` for `tinsel-alpha`) — the way a person shortens an id. A prefix two rows share names
+/// nothing: picking one would be a guess.
+fn find_row<'a>(
+    rows: &'a [crate::tui::complete::ModelRow],
+    id: &str,
+) -> Option<&'a crate::tui::complete::ModelRow> {
+    if let Some(row) = rows.iter().find(|row| row.id == id) {
+        return Some(row);
+    }
+    if let Some(row) = rows.iter().find(|row| row.id.eq_ignore_ascii_case(id)) {
+        return Some(row);
+    }
+    let segment = |value: &str| {
+        value
+            .rsplit('/')
+            .next()
+            .unwrap_or(value)
+            .to_ascii_lowercase()
+    };
+    let wanted = segment(id);
+    if let Some(row) = rows.iter().find(|row| segment(&row.id) == wanted) {
+        return Some(row);
+    }
+    let mut prefixed = rows
+        .iter()
+        .filter(|row| segment(&row.id).starts_with(&wanted));
+    match (prefixed.next(), prefixed.next()) {
+        (Some(row), None) => Some(row),
+        _ => None,
+    }
+}
+
 /// The opt-in governor for one provider config.
 fn governor_for(
     provider: &crate::config::ProviderConfig,
@@ -407,4 +551,224 @@ pub fn test_split_model_target<'a>(
     providers: &'a std::collections::BTreeMap<String, crate::config::ProviderConfig>,
 ) -> (Option<&'a str>, &'a str) {
     split_model_target(target, providers)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{find_row, resolve_target_from};
+    use crate::tui::complete::ModelRow;
+    use std::collections::BTreeMap;
+
+    fn row(id: &str) -> ModelRow {
+        ModelRow {
+            provider: "openrouter".into(),
+            id: id.into(),
+            ..ModelRow::default()
+        }
+    }
+
+    fn rows() -> Vec<ModelRow> {
+        vec![
+            row("stealth/tinsel-alpha"),
+            row("stealth/tinsel-beta"),
+            row("deepseek/deepseek-v4.1-flash"),
+            row("go/model"),
+        ]
+    }
+
+    /// The two providers kelir has, with the ids each one lists in this scenario: the Go
+    /// subscription's own models and OpenRouter's, which is where a model off the plan lives.
+    fn providers() -> BTreeMap<String, crate::config::ProviderConfig> {
+        let mut table = BTreeMap::new();
+        for name in ["openrouter", "opencode-go"] {
+            table.insert(
+                name.to_string(),
+                crate::config::ProviderConfig {
+                    kind: crate::config::ProviderKind::OpenRouter,
+                    base_url: format!("https://{name}.invalid/v1"),
+                    key_env: None,
+                    key: Some("test".into()),
+                    key_cmd: None,
+                    refresh_cmd: None,
+                    key_origin: None,
+                    key_expires_at_ms: None,
+                    extra_headers: Default::default(),
+                    reasoning_field: None,
+                    reasoning_effort: None,
+                    reasoning_effort_explicit: false,
+                    session_header: None,
+                    max_concurrent_requests: None,
+                },
+            );
+        }
+        table
+    }
+
+    fn with(name: &str, ids: &[&str]) -> (String, Vec<ModelRow>) {
+        (
+            name.to_string(),
+            ids.iter()
+                .map(|id| ModelRow {
+                    provider: name.to_string(),
+                    id: (*id).to_string(),
+                    ..ModelRow::default()
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn a_typed_id_finds_its_row_by_every_natural_shortening() {
+        let rows = rows();
+        // Exact, and the same id in another case.
+        assert_eq!(find_row(&rows, "go/model").unwrap().id, "go/model");
+        assert_eq!(find_row(&rows, "GO/Model").unwrap().id, "go/model");
+        // The vendor dropped, which is how a person says an OpenRouter id.
+        assert_eq!(
+            find_row(&rows, "tinsel-alpha").unwrap().id,
+            "stealth/tinsel-alpha"
+        );
+        assert_eq!(
+            find_row(&rows, "deepseek-v4.1-flash").unwrap().id,
+            "deepseek/deepseek-v4.1-flash"
+        );
+        // A unique prefix of the last segment.
+        assert_eq!(
+            find_row(&rows, "deepseek-v4").unwrap().id,
+            "deepseek/deepseek-v4.1-flash"
+        );
+        // The full id names its own row, vendor and all.
+        assert_eq!(
+            find_row(&rows, "stealth/tinsel-beta").unwrap().id,
+            "stealth/tinsel-beta"
+        );
+    }
+
+    #[test]
+    fn an_ambiguous_or_unknown_id_names_no_row() {
+        let rows = rows();
+        // `tinsel` is a prefix of two rows: picking one would be a guess.
+        assert!(find_row(&rows, "tinsel").is_none());
+        assert!(find_row(&rows, "not-a-model").is_none());
+        // An empty id matches nothing rather than everything.
+        assert!(find_row(&rows, "").is_none());
+    }
+
+    /// The bug this fixes: `opencode-go` is the current provider, its list does not name
+    /// `tinsel-alpha`, OpenRouter's does (as `stealth/tinsel-alpha`). A bare id must move the
+    /// provider instead of sending Go a model Go refuses.
+    #[test]
+    fn a_bare_id_the_current_provider_does_not_list_moves_to_the_one_that_does() {
+        let lists = vec![
+            with(
+                "openrouter",
+                &["stealth/tinsel-alpha", "anthropic/claude-sonnet-4.5"],
+            ),
+            with("opencode-go", &["deepseek-v4.1-flash", "glm-5"]),
+        ];
+        let resolved = resolve_target_from("tinsel-alpha", "opencode-go", &providers(), &lists);
+        assert_eq!(resolved.provider, "openrouter");
+        assert_eq!(resolved.model, "stealth/tinsel-alpha", "the list's own id");
+        let note = resolved.note.expect("a provider move is announced");
+        assert!(
+            note.contains("opencode-go does not list tinsel-alpha"),
+            "{note}"
+        );
+        assert!(
+            note.contains("→ stealth/tinsel-alpha on openrouter"),
+            "{note}"
+        );
+    }
+
+    #[test]
+    fn a_bare_id_the_current_provider_lists_stays_put_and_takes_its_listed_spelling() {
+        let lists = vec![
+            with("openrouter", &["stealth/tinsel-alpha"]),
+            with("opencode-go", &["deepseek-v4.1-flash", "glm-5"]),
+        ];
+        let resolved = resolve_target_from("glm-5", "opencode-go", &providers(), &lists);
+        assert_eq!(resolved.provider, "opencode-go");
+        assert_eq!(resolved.model, "glm-5");
+        assert!(resolved.note.is_none(), "nothing to explain");
+        // Typed short, the list's own spelling wins and the line says so.
+        let resolved =
+            resolve_target_from("deepseek-v4.1-flash", "opencode-go", &providers(), &lists);
+        assert_eq!(resolved.provider, "opencode-go");
+        assert_eq!(resolved.model, "deepseek-v4.1-flash");
+    }
+
+    /// Both providers listing the same last segment: the current one wins, because a bare id is
+    /// not a request to move.
+    #[test]
+    fn a_shared_short_name_prefers_the_current_provider() {
+        let lists = vec![
+            with("openrouter", &["other/model"]),
+            with("opencode-go", &["vendor/model", "vendor/other"]),
+        ];
+        let resolved = resolve_target_from("model", "opencode-go", &providers(), &lists);
+        assert_eq!(resolved.provider, "opencode-go");
+        assert_eq!(resolved.model, "vendor/model");
+    }
+
+    #[test]
+    fn an_explicit_provider_prefix_moves_as_typed_with_no_note() {
+        let lists = vec![
+            with("openrouter", &["stealth/tinsel-alpha"]),
+            with("opencode-go", &["glm-5"]),
+        ];
+        let resolved = resolve_target_from(
+            "openrouter/stealth/tinsel-alpha",
+            "opencode-go",
+            &providers(),
+            &lists,
+        );
+        assert_eq!(resolved.provider, "openrouter");
+        assert_eq!(resolved.model, "stealth/tinsel-alpha");
+        assert!(resolved.note.is_none());
+    }
+
+    /// Nobody lists the id: the current provider still gets it (the console may know a model the
+    /// cached list has not caught up with), and the line says the lists did not recognise it.
+    #[test]
+    fn an_id_no_list_names_stays_on_the_current_provider_and_says_so() {
+        let lists = vec![
+            with("openrouter", &["stealth/tinsel-alpha"]),
+            with("opencode-go", &["glm-5"]),
+        ];
+        let resolved = resolve_target_from("brand-new", "opencode-go", &providers(), &lists);
+        assert_eq!(resolved.provider, "opencode-go");
+        assert_eq!(resolved.model, "brand-new");
+        let note = resolved.note.expect("the unknown name is said");
+        assert!(
+            note.contains("no configured provider's list names it"),
+            "{note}"
+        );
+    }
+
+    /// The current provider's list has never been fetched: the swap must not move on that
+    /// absence (a cold start's list is empty, not complete). It stays put and names the command
+    /// that would move it.
+    #[test]
+    fn an_unfetched_current_list_never_moves_the_swap() {
+        let lists = vec![with("openrouter", &["stealth/tinsel-alpha"])];
+        let resolved = resolve_target_from("tinsel-alpha", "opencode-go", &providers(), &lists);
+        assert_eq!(
+            resolved.provider, "opencode-go",
+            "no guess from a list we never read"
+        );
+        assert_eq!(resolved.model, "tinsel-alpha");
+        let note = resolved.note.expect("the way to switch is named");
+        assert!(
+            note.contains("/model openrouter/stealth/tinsel-alpha"),
+            "{note}"
+        );
+    }
+
+    #[test]
+    fn no_lists_at_all_leave_the_target_literal() {
+        let resolved = resolve_target_from("anything", "openrouter", &providers(), &[]);
+        assert_eq!(resolved.provider, "openrouter");
+        assert_eq!(resolved.model, "anything");
+        assert!(resolved.note.is_none());
+    }
 }

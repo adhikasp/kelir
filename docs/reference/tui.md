@@ -120,7 +120,7 @@ paused → `blocked`, error → `error`, done → `done`, idle → `idle`.
 | `/stop [reason]` | stop the turn now |
 | `/say-now <text>` (`/say_now`, `/now`) | stop the running calls, then send the message |
 | `/later <text>` | queue a message for the end of the turn |
-| `/model <p/m>` | swap provider/model for the rest of the session (Tab completes to any model the providers list) |
+| `/model <p/m>` | swap provider/model for the rest of the session (Tab completes to any model the providers list). A bare `<model>` moves to the provider whose cached list names it: `/model tinsel-alpha` from a Go session runs `stealth/tinsel-alpha` on `openrouter`, and one `»` line says so |
 | `/tools off\|on <name>` | disable or enable `bash`/`edit` |
 | `/compact [focus]` | summarise the earlier context |
 | `/expand n\|last` | append call `n`'s output here |
@@ -151,6 +151,11 @@ wrapping, Esc closes it and leaves the line, further typing re-searches, and
 with no list open the keys are their usual ones. Same discovery as the prompt's
 skill list: `src/tui/complete.rs`; the model rows come from
 `src/features/models.rs` (`model_catalogue` in `src/core/session/util.rs`).
+
+Tab types a target the session can run, not the characters typed: a bare model
+name resolves the way a `model` verb does (the provider whose cached list names
+it). When the current provider's list has never been fetched the swap does not
+guess, and the one `»` line names the fully qualified `/model` to type.
 
 ## Spacing
 

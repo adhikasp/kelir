@@ -102,6 +102,39 @@ pub fn render_system(
     })
 }
 
+/// One configured provider's models, from the list cached on disk (or the one
+/// the running session holds, which may be newer than its file). `None` when
+/// neither answers: a provider whose list was never fetched offers nothing, and
+/// pretending it lists a model would be a guess.
+pub fn provider_list(
+    cfg: &Config,
+    cache: Option<&crate::provider::models::Cache>,
+    name: &str,
+) -> Option<Vec<crate::tui::complete::ModelRow>> {
+    let provider = cfg.provider(name).ok()?;
+    let base_url = provider.base_url.clone();
+    let endpoint = crate::provider::models::endpoint_id(name, &base_url);
+    let listed = cache
+        .filter(|cache| cache.endpoint == endpoint)
+        .cloned()
+        .or_else(|| crate::provider::models::load(&endpoint))?;
+    let mut rows: Vec<crate::tui::complete::ModelRow> = listed
+        .models
+        .into_iter()
+        .map(|model| crate::tui::complete::ModelRow {
+            provider: name.to_string(),
+            context: model.context,
+            vision: model.vision,
+            tools: model.tools,
+            reasoning: model.reasoning_effort,
+            id: model.id,
+        })
+        .collect();
+    rows.sort_by(|a, b| a.id.cmp(&b.id));
+    rows.dedup_by(|a, b| a.id == b.id);
+    Some(rows)
+}
+
 /// Every model of every configured provider, from the lists cached on disk:
 /// what a `/model` picker offers before (and without) a fetch. The current
 /// session's own list is passed in so a swap made mid-session is included even
@@ -112,32 +145,11 @@ pub fn model_catalogue(
 ) -> Vec<crate::tui::complete::ModelRow> {
     let mut rows = Vec::new();
     for name in cfg.providers.keys() {
-        let provider = match cfg.provider(name) {
-            Ok(provider) => provider,
-            Err(_) => continue,
-        };
-        let base_url = provider.base_url.clone();
-        let endpoint = crate::provider::models::endpoint_id(name, &base_url);
-        let listed = cache
-            .filter(|cache| cache.endpoint == endpoint)
-            .cloned()
-            .or_else(|| crate::provider::models::load(&endpoint));
-        let Some(listed) = listed else {
-            continue;
-        };
-        for model in listed.models {
-            rows.push(crate::tui::complete::ModelRow {
-                provider: name.clone(),
-                context: model.context,
-                vision: model.vision,
-                tools: model.tools,
-                reasoning: model.reasoning_effort,
-                id: model.id,
-            });
+        if let Some(listed) = provider_list(cfg, cache, name) {
+            rows.extend(listed);
         }
     }
     rows.sort_by(|a, b| a.provider.cmp(&b.provider).then(a.id.cmp(&b.id)));
-    rows.dedup_by(|a, b| a.provider == b.provider && a.id == b.id);
     rows
 }
 

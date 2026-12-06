@@ -198,3 +198,71 @@ async fn a_landed_list_reaches_the_model_popup() {
         run.screen
     );
 }
+
+/// The swap a person actually types: `/model tinsel-alpha` from a session on `opencode-go`, whose
+/// list does not name it. The line that says where it went is the only place the move is visible,
+/// so it is what the terminal must show — the provider and the list's own id, in one note.
+#[tokio::test]
+async fn a_swap_that_moves_providers_says_so_on_the_screen() {
+    let mock = Mock::start_with_models(
+        vec![Reply::Sse(sse(&text_turn("ok", 0)))],
+        crate::support::ModelsAnswer::ok(
+            r#"{"data":[{"id":"deepseek-v4.1-flash","context_length":1048576,"supported_parameters":["tools"]}]}"#,
+        ),
+    )
+    .await;
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let config = temp.path().join("config.toml");
+    std::fs::write(
+        &config,
+        "provider = \"opencode-go\"\nmodel = \"deepseek-v4.1-flash\"\n",
+    )
+    .unwrap();
+    let state = temp.path().join("state");
+    std::fs::create_dir_all(&state).unwrap();
+    // OpenRouter's cached list, keyed by the endpoint the session will use for it: the mock's URL,
+    // because the stand-in base URL applies to every provider a session resolves.
+    let base_url = mock.base_url();
+    let endpoint = kelir::provider::models::endpoint_id("openrouter", &base_url);
+    let cache = kelir::provider::models::Cache::new(
+        "openrouter",
+        &base_url,
+        vec![kelir::provider::models::ModelInfo {
+            id: "stealth/tinsel-alpha".into(),
+            context: Some(1_000_000),
+            tools: Some(true),
+            ..Default::default()
+        }],
+        kelir::provider::models::now_ms(),
+    );
+    kelir::provider::models::store_in(&state, &cache).expect("write the openrouter list");
+    assert!(kelir::provider::models::cache_path_in(&state, &endpoint).exists());
+
+    let run = tokio::task::spawn_blocking(move || {
+        drive_in_a_pty(
+            cwd,
+            config,
+            state,
+            base_url,
+            b"/model tinsel-alpha\r",
+            vec![
+                "opencode-go does not list tinsel-alpha".into(),
+                "stealth/tinsel-alpha on openrouter".into(),
+            ],
+        )
+    })
+    .await
+    .expect("the pty driver");
+
+    assert_eq!(run.code, 0, "screen: {:?}", run.screen);
+    // The session's own log says where the swap went, on the step it applied at.
+    let log = std::fs::read_to_string(run.session_dir.join("events.jsonl")).unwrap_or_default();
+    let line = log
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .find(|event| event["type"] == "step_started" && event["provider"] == "openrouter")
+        .unwrap_or_else(|| panic!("no step on the new provider: {log}"));
+    assert_eq!(line["model"], "stealth/tinsel-alpha");
+}

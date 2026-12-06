@@ -427,49 +427,59 @@ impl Session {
     /// `model` swaps the provider/model for the rest of the session: a thin
     /// delegation, so a verb remains a core decision and the state lives in the feature.
     pub(crate) fn swap_model(&mut self, target: &str) -> Result<(), String> {
-        let Session {
-            log:
-                Log {
-                    writer,
-                    blobs,
-                    events,
-                    dir,
-                    id,
-                    ..
-                },
-            provider:
-                Provider {
-                    model,
-                    provider_name,
-                    client,
-                    active_provider,
-                    governor,
-                    ..
-                },
-            out: Out { ui, json, .. },
-            cfg,
-            ctx,
-            tally,
-            features,
-            ..
-        } = self;
-        let mut cx = Cx {
-            writer,
-            blobs,
-            events,
-            ui,
-            cfg,
-            dir,
-            id,
-            model,
-            provider_name,
-            client,
-            active_provider,
-            governor,
-            ctx,
-            tally,
-            json: *json,
+        let before = self.provider.provider_name.clone();
+        let result = {
+            let Session {
+                log:
+                    Log {
+                        writer,
+                        blobs,
+                        events,
+                        dir,
+                        id,
+                        ..
+                    },
+                provider:
+                    Provider {
+                        model,
+                        provider_name,
+                        client,
+                        active_provider,
+                        governor,
+                        ..
+                    },
+                out: Out { ui, json, .. },
+                cfg,
+                ctx,
+                tally,
+                features,
+                ..
+            } = self;
+            let mut cx = Cx {
+                writer,
+                blobs,
+                events,
+                ui,
+                cfg,
+                dir,
+                id,
+                model,
+                provider_name,
+                client,
+                active_provider,
+                governor,
+                ctx,
+                tally,
+                json: *json,
+            };
+            features.models.swap_model(target, &mut cx)
         };
-        features.models.swap_model(target, &mut cx)
+        // A body field one provider refused is not a fact about the next: after a swap across
+        // providers the new one starts with an untouched request body (a provider that takes
+        // `reasoning_effort` must not have it stripped by the other's 400).
+        if result.is_ok() && self.provider.provider_name != before {
+            self.provider.refused_fields.clear();
+        }
+        result
     }
 }
