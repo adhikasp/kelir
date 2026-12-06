@@ -9,6 +9,16 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ### Added
 
+- **A local llama.cpp server's metadata is read like a provider's.** `GET /v1/models` on
+  `llama-server` answers one entry whose id is a path on the server's disk and whose window sits in
+  `meta.n_ctx`; kelir read neither, so a local model silently fell back to the 128000-token default
+  and the first large prompt was refused by the server (`exceeds the available context size`).
+  `meta.n_ctx` (the context *per slot*, so `--parallel 4` reports a quarter of `-c`) is now the
+  window, and an endpoint that reports exactly one model with `owned_by: "llamacpp"` answers any
+  configured id — the server runs the file it loaded and discards the id in the request, so
+  `model = "lfm3-1.7b"` finds the entry. `meta.n_ctx_train` is deliberately not used: it is the
+  checkpoint's 256K ceiling, and treating it as the window would let kelir send up to 8x what the
+  server accepts.
 - **Ctrl-V pastes an image from the clipboard.** A screenshot copied to the clipboard becomes
   the same `[image N]` chip a dragged path makes: `wl-paste --type image/png` on Wayland, `xclip
   -selection clipboard -t image/png -o` on X11, `pngpaste -` on macOS, read off the UI thread and

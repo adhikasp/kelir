@@ -63,12 +63,25 @@ retry. `0` or unset is off.
 
 ## Model metadata
 
-Nothing about a model is hard-coded: `GET {base}/models` answers it, both
-provider shapes are read (OpenRouter's `context_length`/`supported_parameters`/
-`architecture.input_modalities`, Go's `limit.context`/`capabilities`), the
+Nothing about a model is hard-coded: `GET {base}/models` answers it, all three
+shapes are read (OpenRouter's `context_length`/`supported_parameters`/
+`architecture.input_modalities`, Go's `limit.context`/`capabilities`, and
+llama.cpp's `meta.n_ctx`/`owned_by`), the
 normalised list is cached beside the state dir for a day, and the fetch runs
 beside the session (a cold start gives it 250 ms; a slow answer is applied when
 it lands).
+
+A **local llama.cpp server** is the third shape, and it differs in two ways that
+matter. Its model id is a path on the server's disk, and the server runs the
+file it was loaded with whatever id a request names — so an endpoint that
+reports exactly one model with `owned_by: "llamacpp"` answers any id the session
+is configured with, and that is how `model = "lfm3-1.7b"` against
+`llama-server` still gets a window. The window is `meta.n_ctx`, the context
+**per slot** (`--parallel 4` reports a quarter of `-c`), because that is what a
+request is held to; `meta.n_ctx_train` is the checkpoint's ceiling and is
+ignored, since using it would let kelir send up to 8x what the server accepts.
+The server has to be started with `--jinja` for tool calls and its chat template
+to be used.
 
 - **Window**: `[model_windows]`, then `window`, then the provider's number, then
   `128000`. Which one won is recorded (`kelir` reports it at start).

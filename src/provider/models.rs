@@ -1,7 +1,10 @@
 //! Model metadata from the provider, not from a table in this source.
-//! Both providers publish it: OpenRouter's `GET {base}/models` carries `context_length` per model
+//! Three shapes are read. OpenRouter's `GET {base}/models` carries `context_length` per model
 //! and `supported_parameters` naming what it can do (`tools`, `parallel_tool_calls`,
-//! `reasoning`...), and OpenCode Go's carries `limit.context` plus a `capabilities` object. kelir
+//! `reasoning`...); OpenCode Go's carries `limit.context` plus a `capabilities` object; and a
+//! local llama.cpp server carries the window it was started with in `meta.n_ctx` — the context
+//! *per slot*, which is what a request is actually held to, not the checkpoint's larger
+//! `meta.n_ctx_train`. kelir
 //! reads whichever it is given, caches the normalised list beside the session state, and refreshes
 
 use std::path::{Path, PathBuf};
@@ -41,6 +44,10 @@ pub struct ModelInfo {
     /// `supported_parameters`: OpenRouter advertises it for the families that take it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<bool>,
+    /// Who serves the model, when the endpoint says. `llamacpp` marks a local single-model server,
+    /// which runs the file it was loaded with whatever id a request names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -100,7 +107,8 @@ impl Cache {
 }
 
 /// The entry for `model`: the exact id first, then case-insensitively, then the same last
-/// segment **within the same vendor**.
+/// segment **within the same vendor**, then — for an endpoint that serves one model and ignores
+/// the id a request names, which is what a local llama.cpp server does — that one entry.
 pub fn lookup<'a>(models: &'a [ModelInfo], model: &str) -> Option<&'a ModelInfo> {
     models
         .iter()
@@ -124,6 +132,16 @@ pub fn lookup<'a>(models: &'a [ModelInfo], model: &str) -> Option<&'a ModelInfo>
                     }
             })
         })
+        .or_else(|| sole_local_model(models))
+}
+
+/// The single entry a local llama.cpp server serves. Guarded on both the count and the owner, so a
+/// router or a gateway that lists several `/`-less ids never matches by accident.
+fn sole_local_model(models: &[ModelInfo]) -> Option<&ModelInfo> {
+    match models {
+        [only] if only.owner.as_deref() == Some("llamacpp") => Some(only),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]
@@ -146,6 +164,19 @@ struct RawModel {
     capabilities: Option<RawCapabilities>,
     #[serde(default)]
     architecture: Option<RawArchitecture>,
+    #[serde(default)]
+    owned_by: Option<String>,
+    #[serde(default)]
+    meta: Option<RawMeta>,
+}
+
+/// llama.cpp's `meta` block: what the server was started with. `n_ctx` is the context per slot
+/// (a server run with `--parallel 4` reports a quarter of its `-c`), so it is the number a single
+/// request is held to. `n_ctx_train` is the checkpoint's ceiling and is not the window.
+#[derive(Deserialize)]
+struct RawMeta {
+    #[serde(default)]
+    n_ctx: Option<u64>,
 }
 
 /// OpenRouter's `architecture` object.
@@ -253,10 +284,12 @@ pub fn parse(body: &str) -> Result<Vec<ModelInfo>, String> {
                 context: model
                     .context_length
                     .or(model.limit.and_then(|limit| limit.context))
+                    .or(model.meta.and_then(|meta| meta.n_ctx))
                     .filter(|context| *context > 0),
                 tools,
                 parallel_calls,
                 reasoning_effort,
+                owner: model.owned_by,
             }
         })
         .collect())
@@ -575,6 +608,60 @@ mod tests {
         assert_eq!(cache.vision_for("b/no"), Some(false));
         assert_eq!(cache.vision_for("c/silent"), None);
         assert_eq!(cache.vision_for("d/unknown"), None);
+    }
+
+    /// A local llama.cpp server, exactly as b12503 answers `GET /v1/models`: one entry whose id is a
+    /// path on the server's disk, the window it was started with in `meta.n_ctx`, and the
+    /// checkpoint's own ceiling beside it in `meta.n_ctx_train`.
+    const LLAMACPP: &str = r#"{"object":"list","data":[
+        {"id":"C:\\models\\LFM3-1.7B-Q4_K_M.gguf",
+         "object":"model",
+         "owned_by":"llamacpp",
+         "architecture":{"input_modalities":["text"],"output_modalities":["text"]},
+         "meta":{"n_vocab":128000,"n_ctx":16384,"n_ctx_train":262144,"n_embd":2048,
+                 "n_params":1728801600,"size":1091380480,"ftype":"Q4_K - Medium"}}
+    ]}"#;
+
+    /// The window a local server actually enforces is `meta.n_ctx`, not `n_ctx_train` and not the
+    /// 128000 fallback: the fallback would let kelir send 8x what the server accepts.
+    #[test]
+    fn a_llamacpp_entry_reports_the_window_it_was_started_with() {
+        let models = parse(LLAMACPP).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].context, Some(16384));
+        assert_eq!(models[0].owner.as_deref(), Some("llamacpp"));
+        assert_eq!(models[0].vision, Some(false), "text-only modalities");
+        assert_eq!(models[0].tools, None, "silence is not a refusal");
+    }
+
+    /// A local server serves the file it loaded and discards the id in the request, so a configured
+    /// `model = "lfm3-1.7b"` still has to find the one entry whose id is a server-side path.
+    #[test]
+    fn a_single_llamacpp_model_answers_any_id_the_session_names() {
+        let models = parse(LLAMACPP).unwrap();
+        let cache = Cache::new("opencode-go", "http://127.0.0.1:8098/v1", models, 0);
+        assert_eq!(cache.context_for("lfm3-1.7b"), Some(16384));
+        assert_eq!(
+            cache.context_for("C:\\models\\LFM3-1.7B-Q4_K_M.gguf"),
+            Some(16384),
+            "the exact id still wins"
+        );
+        // And the fallback does not fire for a provider that lists other things.
+        let openrouter = parse(OPENROUTER).unwrap();
+        let cache = Cache::new("openrouter", "https://openrouter.ai/api/v1", openrouter, 0);
+        assert_eq!(cache.context_for("anything/else"), None);
+    }
+
+    /// `--parallel N` splits `-c` across slots, and `meta.n_ctx` is the per-slot number, which is
+    /// the one a request is held to. Reading `n_ctx_train` here would overstate it 32x.
+    #[test]
+    fn the_per_slot_window_is_what_a_parallel_server_reports() {
+        let models = parse(
+            r#"{"data":[{"id":"m.gguf","owned_by":"llamacpp",
+                "meta":{"n_ctx":8192,"n_ctx_train":262144}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(models[0].context, Some(8192));
     }
 
     #[test]

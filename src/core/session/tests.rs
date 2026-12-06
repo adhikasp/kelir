@@ -376,6 +376,7 @@ fn a_window_that_changes_after_a_swap_is_announced_once() {
             vision: None,
             parallel_calls: None,
             reasoning_effort: None,
+            owner: None,
         }],
         0,
     );
