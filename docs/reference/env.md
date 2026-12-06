@@ -42,6 +42,9 @@ the value; `session_started.key_origin` records the same.
 | `PATH` | where `bash`, `rg`, `opencode` and other programs are looked for |
 | `COMSPEC` | the shell that runs a `.cmd`/`.bat` helper (`opencode`) on Windows |
 | `SHELL` | the login shell, when `bash` is not on `PATH` (Unix) |
+| `WAYLAND_DISPLAY` | passed to the clipboard reader only (Ctrl-V): the Wayland socket it must reach |
+| `DISPLAY` | passed to the clipboard reader only (Ctrl-V): the X11 display it must reach |
+| `XAUTHORITY` | passed to the clipboard reader only (Ctrl-V): the X11 cookie file `xclip` needs |
 | `KELIR_TRUST_PROJECT` | let this run start the project's own gates (`.kelir/config.toml` `[gates]`, project skills); the machine config's `trusted_projects` is the lasting form |
 
 ### Set by kelir for its children

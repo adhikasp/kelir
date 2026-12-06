@@ -641,41 +641,20 @@ pub fn clipboard_image() -> Result<Vec<u8>, String> {
 /// `None` means: not installed, no image, a failure, or too slow.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn run_bounded(program: &str, args: &[&str]) -> Option<Vec<u8>> {
-    use std::io::Read as _;
-    use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
-
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    // Drain stdout on its own thread: a 10 MB image would fill the pipe and
-    // block the child before it could exit, and a poll on `try_wait` would
-    // then time out a perfectly good read.
-    let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut bytes = Vec::new();
-        stdout.read_to_end(&mut bytes).ok().map(|_| bytes)
-    });
-    let deadline = Instant::now() + CLIPBOARD_TIMEOUT;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let bytes = reader.join().ok().flatten()?;
-                return (status.success() && !bytes.is_empty()).then_some(bytes);
-            }
-            Ok(None) if Instant::now() >= deadline => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(_) => return None,
-        }
-    }
+    // The reader prints an image, never a credential: the scrubbed allow-list, plus the display
+    // it has to reach (a clipboard read with no `DISPLAY` finds no clipboard).
+    let spec = crate::sys::runner::Spec {
+        env: crate::sys::runner::Env::Scrubbed {
+            extra: crate::sys::runner::display_env(),
+        },
+        timeout: Some(CLIPBOARD_TIMEOUT),
+        // Exactly the size a paste may weigh: one byte more and the read is refused, not stored.
+        output_cap: MAX_BYTES as usize,
+        ..crate::sys::runner::Spec::new(program, args.iter().map(ToString::to_string))
+    };
+    let finished = crate::sys::runner::run_blocking(&spec).ok()?;
+    let ok = finished.status.is_some_and(|status| status.success());
+    (ok && !finished.stdout_over && !finished.stdout.is_empty()).then_some(finished.stdout)
 }
 
 /// How long a clipboard reader may take before it is killed.
@@ -1009,6 +988,40 @@ mod tests {
         let refused = save(dir.path(), 1, &big, &mut seen);
         let message = refused.unwrap_err();
         assert!(message.contains("limit"), "{message}");
+    }
+
+    /// A clipboard reader is one of the helpers `src/sys/runner.rs` starts: it keeps its stdout,
+    /// it is capped, and a reader that never answers cannot hang the paste.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_clipboard_reader_is_bounded_and_its_output_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let png = dir.path().join("clip.png");
+        std::fs::write(&png, png_bytes(4, 3)).unwrap();
+        let path = png.display().to_string();
+        assert_eq!(
+            run_bounded("cat", &[path.as_str()]).as_deref(),
+            Some(png_bytes(4, 3).as_slice()),
+            "the bytes the reader printed are kept"
+        );
+
+        // A reader that says nothing is the same as no image; so is one that fails.
+        assert!(run_bounded("true", &[]).is_none());
+        assert!(run_bounded("false", &[]).is_none());
+        // A reader over the size cap is refused instead of filling memory.
+        let over = (MAX_BYTES + 1).to_string();
+        assert!(
+            run_bounded("head", &["-c", over.as_str(), "/dev/zero"]).is_none(),
+            "an over-cap read was accepted"
+        );
+        // A reader that hangs is stopped, and the paste is not held for longer than the bound.
+        let started = std::time::Instant::now();
+        assert!(run_bounded("sleep", &["30"]).is_none());
+        assert!(
+            started.elapsed() < CLIPBOARD_TIMEOUT + std::time::Duration::from_secs(5),
+            "a hung reader held the paste for {:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

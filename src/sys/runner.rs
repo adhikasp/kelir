@@ -423,6 +423,135 @@ pub fn tokio_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     Command::new(program)
 }
 
+/// The variables a helper needs to reach the person's desktop: a clipboard reader is useless
+/// without the display it should read, and those names are the one thing an allow-list cannot
+/// guess. Deliberately not in `INHERITED`: a gate or an MCP server has no business on the display.
+pub fn display_env() -> BTreeMap<String, String> {
+    const NAMES: &[&str] = &["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY"];
+    crate::envs::all_os()
+        .filter(|(key, _)| NAMES.contains(&key.to_string_lossy().as_ref()))
+        .map(|(key, value)| {
+            (
+                key.to_string_lossy().into_owned(),
+                value.to_string_lossy().into_owned(),
+            )
+        })
+        .collect()
+}
+
+/// Build a blocking command from a Spec: the same program, arguments, environment, stdio and
+/// tree discipline as [`command`], for a caller that cannot await (a clipboard read off the UI
+/// thread).
+pub fn std_spec_command(
+    spec: &Spec,
+) -> Result<(std::process::Command, crate::sys::proc::StdGroup), String> {
+    let mut command = std_command(std::path::Path::new(&spec.program));
+    command.args(&spec.args);
+    if let Some(cwd) = &spec.cwd {
+        command.current_dir(cwd);
+    }
+    match &spec.env {
+        Env::Scrubbed { extra } => {
+            command.env_clear();
+            for (key, value) in scrubbed_env(extra.iter().map(|(k, v)| (k.clone(), v.clone()))) {
+                command.env(key, value);
+            }
+        }
+        Env::Inherit => {}
+    }
+    match spec.stdin {
+        Stdin::Null => {
+            command.stdin(Stdio::null());
+        }
+        Stdin::Bytes(_) | Stdin::Piped => {
+            command.stdin(Stdio::piped());
+        }
+    }
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let group = crate::sys::proc::StdGroup::new()?;
+    group.configure(&mut command);
+    Ok((command, group))
+}
+
+/// Read to the end, keeping at most `max` bytes; the rest is read and thrown away so a chatty
+/// child never blocks on a full pipe. The synchronous twin of [`read_capped`].
+fn read_capped_std<R: std::io::Read>(mut reader: R, max: usize) -> (Vec<u8>, bool) {
+    let mut kept = Vec::new();
+    let mut over = false;
+    let mut chunk = [0u8; 8192];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if kept.len() < max {
+                    let room = (max - kept.len()).min(n);
+                    kept.extend_from_slice(&chunk[..room]);
+                    over |= room < n;
+                } else {
+                    over = true;
+                }
+            }
+        }
+    }
+    (kept, over)
+}
+
+/// [`run`] for a caller with no runtime: same Spec, same caps, same tree kill on timeout or
+/// overflow. It blocks, so call it from a thread that may wait.
+pub fn run_blocking(spec: &Spec) -> Result<Finished, String> {
+    let (mut command, group) = std_spec_command(spec)?;
+    let mut child = start_std(&mut command, &group)?;
+    if let Stdin::Bytes(bytes) = &spec.stdin
+        && let Some(mut pipe) = child.stdin.take()
+    {
+        let body = bytes.clone();
+        std::thread::spawn(move || {
+            use std::io::Write as _;
+            let _ = pipe.write_all(&body);
+        });
+    } else {
+        drop(child.stdin.take());
+    }
+    let stdout_pipe = child.stdout.take().ok_or("no stdout pipe")?;
+    let stderr_pipe = child.stderr.take().ok_or("no stderr pipe")?;
+    let cap = spec.output_cap;
+    let err_cap = spec.stderr_cap;
+    let out_reader = std::thread::spawn(move || read_capped_std(stdout_pipe, cap));
+    let err_reader = std::thread::spawn(move || read_capped_std(stderr_pipe, err_cap));
+    let started = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(error) => {
+                group.kill();
+                let _ = child.wait();
+                return Err(format!("cannot wait for the process: {error}"));
+            }
+        }
+        match spec.timeout {
+            Some(limit) if started.elapsed() >= limit => {
+                group.kill();
+                let _ = child.wait();
+                break None;
+            }
+            _ => std::thread::sleep(Duration::from_millis(5)),
+        }
+    };
+    // The tree dies with the child whatever happened, as in `run`.
+    group.kill();
+    let (stdout, stdout_over) = out_reader.join().unwrap_or_default();
+    let (stderr, stderr_over) = err_reader.join().unwrap_or_default();
+    Ok(Finished {
+        status,
+        stdout,
+        stderr,
+        stdout_over,
+        stderr_over,
+        timed_out: status.is_none(),
+    })
+}
+
 /// A fresh named job object for a child tree (Windows); a no-op elsewhere.
 pub fn job(name: &str) -> Result<ProcessGroup, String> {
     let group = ProcessGroup::new();
@@ -502,6 +631,77 @@ mod tests {
                 !env.contains_key(secret),
                 "{secret} reached a scrubbed child"
             );
+        }
+    }
+
+    /// `run_blocking` is the same runner as `run` without a runtime: it keeps output under the cap,
+    /// refuses to hold an over-cap read, and kills a tree on timeout.
+    #[test]
+    fn the_blocking_runner_keeps_its_bounds() {
+        #[cfg(unix)]
+        let (program, args, slow, over) = (
+            "sh",
+            vec!["-c".to_string(), "printf hello".to_string()],
+            "sleep 30",
+            "head -c 5000 /dev/zero",
+        );
+        #[cfg(windows)]
+        let (program, args, slow, over) = (
+            "cmd",
+            vec!["/C".to_string(), "echo hello".to_string()],
+            "ping -n 30 127.0.0.1 > NUL",
+            "powershell -NoProfile -Command 1..5000 | % { 'x' }",
+        );
+        let spec = Spec::new(program, args);
+        let finished = run_blocking(&spec).unwrap();
+        assert!(finished.status.unwrap().success());
+        assert!(String::from_utf8_lossy(&finished.stdout).contains("hello"));
+        assert!(!finished.stdout_over);
+
+        // Over the cap: refused by the flag, not buffered to the end.
+        #[cfg(unix)]
+        let over_spec = Spec::new(program, vec!["-c".to_string(), over.to_string()]);
+        #[cfg(windows)]
+        let over_spec = Spec {
+            job_name: Some(format!("kelir-blocking-cap-{}", std::process::id())),
+            ..Spec::new(program, vec!["/C".to_string(), over.to_string()])
+        };
+        let capped = Spec {
+            output_cap: 64,
+            ..over_spec
+        };
+        let finished = run_blocking(&capped).unwrap();
+        assert!(finished.stdout_over, "an over-cap read was not flagged");
+        assert_eq!(finished.stdout.len(), 64);
+
+        // A timeout kills the tree and says so.
+        #[cfg(unix)]
+        let slow_spec = Spec::new(program, vec!["-c".to_string(), slow.to_string()]);
+        #[cfg(windows)]
+        let slow_spec = Spec {
+            job_name: Some(format!("kelir-blocking-slow-{}", std::process::id())),
+            ..Spec::new(program, vec!["/C".to_string(), slow.to_string()])
+        };
+        let finished = run_blocking(&Spec {
+            timeout: Some(Duration::from_millis(200)),
+            ..slow_spec
+        })
+        .unwrap();
+        assert!(finished.timed_out, "the child did not time out");
+    }
+
+    /// The display variables are handed to a helper explicitly, never inherited by every child:
+    /// a gate or an MCP server has no business on the person's desktop.
+    #[test]
+    fn only_the_clipboard_reader_sees_the_display() {
+        let env = display_env();
+        assert!(
+            env.keys()
+                .all(|name| matches!(name.as_str(), "DISPLAY" | "WAYLAND_DISPLAY" | "XAUTHORITY")),
+            "a display helper only ever gets the display variables: {env:?}"
+        );
+        for name in env.keys() {
+            assert!(!allowed_env(name), "{name} must not be in the allow-list");
         }
     }
 

@@ -238,8 +238,12 @@ Four ingresses, one result:
    platform. A partial path stays text until it is a file.
 3. **`Ctrl-V`** for a clipboard that holds bytes rather than a path (a
    screenshot): the image is read through `wl-paste`, `xclip` or `pngpaste` off
-   the UI thread, bounded at 2 s, and saved as `<n>-clipboard.<ext>`. A
-   clipboard with no image leaves the state row saying so. Not on Windows yet.
+   the UI thread, bounded at 2 s, and saved as `<n>-clipboard.<ext>`. The reader
+   is an ordinary helper of `src/sys/runner.rs`: the scrubbed environment plus
+   only the display variables a clipboard tool needs (`DISPLAY`,
+   `WAYLAND_DISPLAY`, `XAUTHORITY`), stdout capped at the 10 MB paste limit, its
+   tree killed at the bound. A clipboard with no image leaves the state row
+   saying so. Not on Windows yet.
 4. **`kelir view <path>`** from any shell for an image the prompt did not name.
 
 The format is read from the bytes, not the name (`png`, `jpg`, `gif`, `webp`),

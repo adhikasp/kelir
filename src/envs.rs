@@ -153,6 +153,18 @@ pub const VARS: &[Var] = &[
         "SHELL",
         "the login shell, when `bash` is not on `PATH` (Unix)",
     ),
+    read(
+        "WAYLAND_DISPLAY",
+        "passed to the clipboard reader only (Ctrl-V): the Wayland socket it must reach",
+    ),
+    read(
+        "DISPLAY",
+        "passed to the clipboard reader only (Ctrl-V): the X11 display it must reach",
+    ),
+    read(
+        "XAUTHORITY",
+        "passed to the clipboard reader only (Ctrl-V): the X11 cookie file `xclip` needs",
+    ),
     // ------------------------------------------------------- set for children
     set(
         "KELIR_SOCK",
