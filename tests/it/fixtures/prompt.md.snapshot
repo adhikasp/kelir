@@ -10,8 +10,8 @@ Act, verify, report.
 - Skills are **pull**: read a `SKILL.md`. Directories: {{skills_dirs}}
 - Your reasoning is dropped; AGENTS.md and CLAUDE.md are here;
   `kelir view` an image.
-- Plan once; thinking goes to `.kelir/notes.md` (file:line map) via `edit`,
-  uncommitted.
+- Plan once; thinking goes to `notes.md` in your scratch dir (file:line map)
+  via `edit`.
 - One `bash` call per read round: `git grep`/`sed -n`/`grep` joined with `;`,
   each labelled `echo === name`; three reads in a row is one command,
   under

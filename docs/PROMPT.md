@@ -187,8 +187,8 @@ read round, plus a place for the plan:
 - Skills are **pull**: read a `SKILL.md`. Directories: {{skills_dirs}}
 - Your reasoning is dropped between steps, not your messages; AGENTS.md and
   CLAUDE.md are here; `kelir view` an image.
-- Plan once; real thinking goes to `.kelir/notes.md` (file:line map,
-  plan) via `edit`, uncommitted.
+- Plan once; thinking goes to `notes.md` in your scratch dir (file:line map)
+  via `edit`.
 - One `bash` call per read round: `git grep`/`sed -n`/`grep` joined with `;`,
   each labelled `echo === name`; three reads in a row is one command, under
   10 KB (`head`) or it spills; `grep -A/-B`, not `grep -n` then `sed -n`;
@@ -215,11 +215,11 @@ Four rules carry the change:
   the whole answer. An empty section (a `grep` with no match) is still indistinguishable from a
   cut one in the visible text, but the offsets show it (two labels at the same offset gap of a
   few bytes).
-- **Notes go to `.kelir/notes.md`.** The old text said "a notes file" and named no place, so the
-  default was the repo root, where `git add -A` would commit it. `.kelir/notes.md` is git-ignored
-  in this repository (`.gitignore`) and the prompt says "uncommitted", so a repository that does not
-  ignore it still gets a rule to leave it out of commits. (`.kelir/prompt.md` and `.kelir/skills/`
-  are tracked project files, so only the one file is ignored.)
+- **Notes go to the session's scratch dir.** The old text said "a notes file" and named no place, so the
+  default was the repo root, where `git add -A` would commit it; the next fix named `.kelir/notes.md`, which
+  every repository then had to ignore. The session already has a `scratch/` directory the `# Session`
+  block names (`scratch: <dir>`), outside the tree, so the notes go there and nothing needs ignoring or
+  "uncommitted" (2026-12-06, Adhika's ask).
 - **The guardrails kept from the old text:** never batch a build or a test with the reads, exit
   codes still checked, the proving command named. A batch's exit code is the last command's, so
   a failed read in the middle is visible only as text (`sed: can't read …`): the labels are what
