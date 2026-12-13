@@ -101,3 +101,23 @@ bash scripts/scrub-check.sh <pattern-file>
 ```
 
 For publication, the scrub must also cover all history; see `docs/PUBLISH.md`.
+
+## Releasing
+
+A release is the version in `Cargo.toml`, published once by
+`.github/workflows/release.yml`.
+
+1. `bash scripts/bump-version.sh X.Y.Z` sets the version in `Cargo.toml` and
+   `Cargo.lock` and dates the CHANGELOG's Unreleased section as `[X.Y.Z]`.
+2. Commit the three files and merge to `main`. The workflow sees a version with
+   no `vX.Y.Z` tag, builds Linux x86_64 and aarch64, macOS arm64 and Windows
+   x86_64 with `scripts/release-build.sh`, runs both installers against the
+   archives (including a refused tampered checksum), and publishes the release
+   with `SHA256SUMS`, build-provenance attestations and the CHANGELOG section
+   as notes.
+
+A `Cargo.toml` change that keeps the version releases nothing. Pushing a `vX.Y.Z`
+tag that matches `Cargo.toml` also releases, and *Run workflow* on the release
+workflow publishes the current version if it has no release yet (the first
+release, or a retry). A pull request that touches the workflow, the installers
+or `release-build.sh` runs the same builds and install tests without publishing.
