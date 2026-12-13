@@ -110,6 +110,7 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
                 reasoning_field: entry.reasoning_field,
                 reasoning_effort: effort,
                 reasoning_effort_explicit: effort_explicit,
+                send_reasoning: entry.send_reasoning.unwrap_or(kind == ProviderKind::Local),
                 session_header: entry.session_header,
                 max_concurrent_requests: entry.max_concurrent_requests.filter(|slots| *slots > 0),
             },

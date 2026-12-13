@@ -56,6 +56,11 @@ pub struct ProviderConfig {
     /// Whether [`ProviderConfig::reasoning_effort`] came from the config file rather than from kelir's own
     /// default (`medium`).
     pub reasoning_effort_explicit: bool,
+    /// Whether past assistant turns go back to the model with their reasoning (as `reasoning_content`,
+    /// or the configured [`ProviderConfig::reasoning_field`]). Chat templates that keep earlier thinking
+    /// (Qwen's, for one) otherwise see every past turn as an empty think block and copy that, so the
+    /// model thinks less with each step. On by default for `local`, off elsewhere.
+    pub send_reasoning: bool,
     pub session_header: Option<String>,
     /// Client-side concurrency governor: at most this many requests in flight
     /// per provider across every local kelir process (`0`/unset = off).
@@ -196,6 +201,7 @@ pub const KEYS: &[&str] = &[
     "extra_headers",
     "reasoning_field",
     "reasoning_effort",
+    "send_reasoning",
     "session_header",
     "max_concurrent_requests",
 ];

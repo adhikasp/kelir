@@ -199,6 +199,12 @@ keep = 0
         assert_eq!(local.kind, ProviderKind::Local);
         assert_eq!(local.base_url, LOCAL_DEFAULT_BASE_URL);
         assert_eq!(local.key_env, None);
+        // Past reasoning goes back to a local model by default, and to no hosted one.
+        assert!(local.send_reasoning);
+        assert!(!cfg.providers.get("openrouter").unwrap().send_reasoning);
+        let path = temp_config("[providers.local]\nsend_reasoning = false\n");
+        let off = load(Some(&path)).unwrap();
+        assert!(!off.providers.get(PROVIDER_LOCAL).unwrap().send_reasoning);
 
         let path = temp_config(
             "provider = \"local\"\nmodel = \"qwen4\"\n\

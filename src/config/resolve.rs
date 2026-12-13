@@ -218,6 +218,7 @@ pub(super) fn overlay(base: RawProvider, user: RawProvider) -> RawProvider {
         },
         reasoning_field: user.reasoning_field.or(base.reasoning_field),
         reasoning_effort: user.reasoning_effort.or(base.reasoning_effort),
+        send_reasoning: user.send_reasoning.or(base.send_reasoning),
         session_header: user.session_header.or(base.session_header),
         max_concurrent_requests: user
             .max_concurrent_requests

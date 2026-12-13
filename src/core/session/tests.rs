@@ -70,6 +70,7 @@ fn test_provider() -> crate::config::ProviderConfig {
         reasoning_field: None,
         reasoning_effort: None,
         reasoning_effort_explicit: false,
+        send_reasoning: false,
         session_header: None,
         max_concurrent_requests: None,
     }
@@ -319,6 +320,7 @@ fn a_model_target_splits_only_on_a_known_provider() {
                 reasoning_field: None,
                 reasoning_effort: None,
                 reasoning_effort_explicit: false,
+                send_reasoning: false,
                 session_header: None,
                 max_concurrent_requests: None,
             },

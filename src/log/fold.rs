@@ -295,9 +295,16 @@ fn render(
             )));
         }
         EventBody::Assistant {
-            text, tool_calls, ..
+            text,
+            reasoning,
+            tool_calls,
+            ..
         } => {
             let text = text.resolve_text(session_dir)?;
+            let reasoning = match reasoning {
+                Some(reasoning) => reasoning.resolve_text(session_dir)?,
+                None => String::new(),
+            };
             let mut calls = Vec::with_capacity(tool_calls.len());
             for call in tool_calls {
                 calls.push(ToolCall {
@@ -309,7 +316,9 @@ fn render(
             if text.is_empty() && calls.is_empty() {
                 return Ok(());
             }
-            folded.messages.push(ChatMessage::assistant(&text, &calls));
+            folded
+                .messages
+                .push(ChatMessage::assistant(&text, &calls).with_reasoning(&reasoning));
         }
         EventBody::CallSettled(settle) if settle.kind == "tool" && settle.result.is_some() => {
             folded.messages.push(ChatMessage::tool(
