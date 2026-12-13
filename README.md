@@ -128,10 +128,28 @@ retrospectives, read straight from session logs, are in
 
 ## Quick start
 
-You need Rust 1.88 or newer and `bash` (on Windows, Git for Windows provides it).
+Install a prebuilt binary from the latest [release](https://github.com/adhikasp/kelir/releases).
+The installer checks the archive against the release's `SHA256SUMS` and installs nothing
+if it does not match. You also need `bash` (on Windows, Git for Windows provides it).
 
 ```sh
-cargo install --git https://github.com/adhikasp/kelir --locked
+# Linux (x86_64, aarch64) and macOS (Apple silicon): installs to ~/.local/bin
+curl -fsSL https://raw.githubusercontent.com/adhikasp/kelir/main/scripts/install.sh | sh
+```
+
+```powershell
+# Windows (x86_64): installs to %LOCALAPPDATA%\Programs\kelir and adds it to PATH
+irm https://raw.githubusercontent.com/adhikasp/kelir/main/scripts/install.ps1 | iex
+```
+
+Pass `--version vX.Y.Z` / `--dir DIR` (`-Version` / `-Dir` in PowerShell) to pin a
+release or choose the directory. To check by hand, download the archive and
+`SHA256SUMS` from the release page and run `sha256sum --check --ignore-missing SHA256SUMS`;
+`gh attestation verify <archive> -R adhikasp/kelir` also checks that the archive was built
+by this repository's release workflow. Building from source needs the nightly pinned in
+`rust-toolchain.toml`: `cargo install --git https://github.com/adhikasp/kelir --locked`.
+
+```sh
 export OPENROUTER_API_KEY=sk-or-...
 kelir doctor        # which key each provider would use (never the key itself)
 kelir               # start the TUI in the current directory

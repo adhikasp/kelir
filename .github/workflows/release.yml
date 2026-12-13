@@ -1,0 +1,310 @@
+name: release
+
+# A release is the version in Cargo.toml, published once.
+#
+# - A push to main that changes Cargo.toml releases `v<version>` if that tag
+#   does not exist yet. Bumping the version (scripts/bump-version.sh) and
+#   merging is the whole release process; any other Cargo.toml edit is a no-op
+#   here because the tag already exists.
+# - Pushing a `v*` tag by hand releases that tag; it must equal Cargo.toml.
+# - `workflow_dispatch` releases the current version from main (first release,
+#   or a retry after a failed run).
+# - A pull request that touches the release machinery builds and packages every
+#   target and runs both installers against the result, but publishes nothing.
+on:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/release-build.sh
+      - scripts/install.sh
+      - scripts/install.ps1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Decide
+        id: plan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(awk -F'"' '/^\[package\]/{p=1} p && /^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
+          test -n "$version"
+          tag="v$version"
+          exists=false
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then exists=true; fi
+          publish=false
+          case "$EVENT" in
+            pull_request) ;;
+            push)
+              if [ "$REF_TYPE" = tag ]; then
+                if [ "$REF_NAME" != "$tag" ]; then
+                  echo "::error::tag $REF_NAME does not match Cargo.toml version $version"
+                  exit 1
+                fi
+                publish=true
+              elif [ "$exists" = false ]; then
+                publish=true
+              else
+                echo "$tag already exists; Cargo.toml changed without a version bump."
+              fi
+              ;;
+            workflow_dispatch)
+              if [ "$exists" = true ] && ! gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+                publish=true   # tag without a release: a failed run being retried
+              elif [ "$exists" = false ]; then
+                publish=true
+              else
+                echo "::error::release $tag already exists; bump the version first"
+                exit 1
+              fi
+              ;;
+          esac
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+          echo "version=$version tag=$tag publish=$publish"
+
+  build:
+    needs: plan
+    name: build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04 runners link against an older glibc (2.35), so the Linux
+          # binaries also run on hosts that are not on the newest Ubuntu.
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # rust-toolchain.toml is the only pin, read the same way ci.yml does.
+      - name: Toolchain
+        shell: bash
+        id: toolchain
+        run: |
+          pin="$(awk -F'"' '/^channel[[:space:]]*=/ {print $2; exit}' rust-toolchain.toml)"
+          test -n "$pin"
+          echo "pin=$pin" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.pin }}
+          targets: ${{ matrix.target }}
+          components: rust-src
+
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Build
+        shell: bash
+        run: bash scripts/release-build.sh --locked --target ${{ matrix.target }}
+
+      - name: Package
+        id: pkg
+        shell: bash
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          name="kelir-$TAG-$TARGET"
+          stage="dist/$name"
+          mkdir -p "$stage"
+          case "$TARGET" in
+            *windows*) bin=kelir.exe ;;
+            *) bin=kelir ;;
+          esac
+          cp "target/$TARGET/release/$bin" "$stage/"
+          cp README.md LICENSE-MIT CHANGELOG.md "$stage/"
+          "$stage/$bin" --version
+          ls -l "$stage/$bin"
+          cd dist
+          case "$TARGET" in
+            *windows*)
+              asset="$name.zip"
+              7z a -tzip "$asset" "$name" >/dev/null
+              ;;
+            *)
+              asset="$name.tar.gz"
+              tar -czf "$asset" "$name"
+              ;;
+          esac
+          rm -rf "$name"
+          echo "asset=$asset" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.pkg.outputs.asset }}
+          path: dist/${{ steps.pkg.outputs.asset }}
+          if-no-files-found: error
+
+  # Both installers, run against the archives this run built and a checksum
+  # file made the same way the release makes it, served over local HTTP. A
+  # tampered checksum must stop the install and leave nothing behind.
+  install-test:
+    needs: [plan, build]
+    name: install ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, windows-latest]
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      KELIR_INSTALL_BASE_URL: http://127.0.0.1:8765
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: serve/${{ needs.plan.outputs.tag }}
+          merge-multiple: true
+      - name: Checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "serve/$TAG"
+          if command -v sha256sum >/dev/null; then sha256sum kelir-* > SHA256SUMS; else shasum -a 256 kelir-* > SHA256SUMS; fi
+          cat SHA256SUMS
+          # The same list with every hash's first digit changed.
+          awk '{ c = substr($1, 1, 1); r = (c == "0") ? "1" : "0"; print r substr($0, 2) }' SHA256SUMS > SHA256SUMS.bad
+
+      - name: install.sh
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory serve > "$RUNNER_TEMP/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          for _ in $(seq 1 50); do curl -fsS -o /dev/null "$KELIR_INSTALL_BASE_URL/" && break; sleep 0.2; done
+          dir="$RUNNER_TEMP/bin"
+          sh scripts/install.sh --version "$TAG" --dir "$dir"
+          "$dir/kelir" --version
+          # Installing over an existing binary works.
+          sh scripts/install.sh --version "$TAG" --dir "$dir"
+          sums="serve/$TAG/SHA256SUMS"
+          mv "$sums" "$sums.good"
+          cp "$sums.bad" "$sums"
+          if sh scripts/install.sh --version "$TAG" --dir "$RUNNER_TEMP/bad"; then
+            echo "::error::install.sh accepted a bad checksum"; exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/bad/kelir"
+          mv -f "$sums.good" "$sums"
+
+      - name: install.ps1
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $server = Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1','--directory','serve' -PassThru -NoNewWindow
+          try {
+            foreach ($i in 1..50) {
+              try { Invoke-WebRequest -UseBasicParsing "$env:KELIR_INSTALL_BASE_URL/" | Out-Null; break } catch { Start-Sleep -Milliseconds 200 }
+            }
+            $dir = Join-Path $env:RUNNER_TEMP 'bin'
+            & ./scripts/install.ps1 -Version $env:TAG -Dir $dir
+            & (Join-Path $dir 'kelir.exe') --version
+            if ($LASTEXITCODE -ne 0) { throw 'kelir --version failed' }
+            & ./scripts/install.ps1 -Version $env:TAG -Dir $dir
+            $sums = "serve/$env:TAG/SHA256SUMS"
+            Move-Item $sums "$sums.good"
+            Copy-Item "$sums.bad" $sums
+            $bad = Join-Path $env:RUNNER_TEMP 'bad'
+            $failed = $false
+            try { & ./scripts/install.ps1 -Version $env:TAG -Dir $bad } catch { $failed = $true }
+            if (-not $failed) { throw 'install.ps1 accepted a bad checksum' }
+            if (Test-Path (Join-Path $bad 'kelir.exe')) { throw 'a refused install left a binary' }
+            Move-Item -Force "$sums.good" $sums
+          } finally {
+            Stop-Process -Id $server.Id -Force
+          }
+
+  publish:
+    needs: [plan, build, install-test]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum kelir-* > SHA256SUMS
+          cat SHA256SUMS
+      - name: Attest
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/kelir-*
+      - name: Release notes
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          # The CHANGELOG section for this version, if it has one.
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" {p=1; next}
+            p && /^## \[/ {exit}
+            p {print}
+          ' CHANGELOG.md > notes.md
+          {
+            echo
+            echo "Install (Linux, macOS): \`curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/scripts/install.sh | sh\`"
+            echo
+            echo "Install (Windows PowerShell): \`irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/scripts/install.ps1 | iex\`"
+            echo
+            echo "Every archive is listed in \`SHA256SUMS\`; both installers check it before installing."
+          } >> notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/kelir-* dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "kelir $TAG" \
+            --notes-file notes.md

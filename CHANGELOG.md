@@ -9,6 +9,12 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ### Added
 
+- **Prebuilt, checksummed releases.** A version bump merged to `main` publishes a GitHub
+  Release with binaries for Linux x86_64 and aarch64, macOS arm64 and Windows x86_64, a
+  `SHA256SUMS` file and build-provenance attestations. `scripts/install.sh` (Linux, macOS, Git
+  Bash) and `scripts/install.ps1` (Windows) download a release, refuse it unless its SHA-256
+  matches `SHA256SUMS`, and install it without a Rust toolchain. `scripts/bump-version.sh X.Y.Z`
+  prepares the bump; CONTRIBUTING.md has the steps.
 - **A local llama.cpp server's metadata is read like a provider's.** `GET /v1/models` on
   `llama-server` answers one entry whose id is a path on the server's disk and whose window sits in
   `meta.n_ctx`; kelir read neither, so a local model silently fell back to the 128000-token default
