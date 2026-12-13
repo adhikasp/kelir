@@ -155,6 +155,9 @@ pub(super) fn drive_pty_in_idle_or_turn(
     command.env("KELIR_HOME", state.join("home"));
     command.env("KELIR_BASE_URL", &base_url);
     command.env("OPENROUTER_API_KEY", "test-openrouter-key");
+    // A session that starts on `opencode-go` needs a Go key too; without one, kelir falls back to
+    // opencode's credential store, which only exists where opencode is installed.
+    command.env("KELIR_GO_API_KEY", "test-go-key");
     command.env("TERM", "xterm-256color");
     let mut child = pair.slave.spawn_command(command).expect("spawn kelir");
     // The slave handle must go, or the pty never reports EOF.

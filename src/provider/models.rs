@@ -44,6 +44,11 @@ pub struct ModelInfo {
     /// `supported_parameters`: OpenRouter advertises it for the families that take it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<bool>,
+    /// The effort values the model takes, when the provider lists them (the Go provider's
+    /// `capabilities.reasoning.effort`, e.g. `["low", "high", "max"]`). A value outside the list is
+    /// refused with a 400, so the request is moved to the nearest listed one ([`effort_for`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<String>>,
     /// Who serves the model, when the endpoint says. `llamacpp` marks a local single-model server,
     /// which runs the file it was loaded with whatever id a request names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,6 +203,10 @@ struct RawCapabilities {
     tools: Option<RawTools>,
     #[serde(default)]
     vision: Option<RawFlag>,
+    /// `{"supported": true, "effort": ["low", "high", "max"]}` on the Go provider; read loosely, since
+    /// only the effort list is used.
+    #[serde(default)]
+    reasoning: Option<serde_json::Value>,
 }
 
 /// A capability gate that is either a flag or an object with `supported`.
@@ -278,6 +287,19 @@ pub fn parse(body: &str) -> Result<Vec<ModelInfo>, String> {
                     .iter()
                     .any(|name| name == "reasoning_effort" || name == "reasoning")
             });
+            let efforts = model
+                .capabilities
+                .as_ref()
+                .and_then(|capabilities| capabilities.reasoning.as_ref())
+                .and_then(|reasoning| reasoning.get("effort"))
+                .and_then(|effort| effort.as_array())
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(|name| name.as_str().map(str::to_ascii_lowercase))
+                        .collect::<Vec<_>>()
+                })
+                .filter(|names| !names.is_empty());
             ModelInfo {
                 id: model.id,
                 vision,
@@ -289,6 +311,7 @@ pub fn parse(body: &str) -> Result<Vec<ModelInfo>, String> {
                 tools,
                 parallel_calls,
                 reasoning_effort,
+                efforts,
                 owner: model.owned_by,
             }
         })
@@ -449,6 +472,47 @@ pub fn reasoning_effort_allowed(list: Option<&[ModelInfo]>, model: &str, explici
     }
 }
 
+/// Effort levels from least to most. A value kelir does not know sorts as `medium`.
+const EFFORT_ORDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+fn effort_rank(effort: &str) -> usize {
+    EFFORT_ORDER
+        .iter()
+        .position(|known| known.eq_ignore_ascii_case(effort))
+        .unwrap_or(3)
+}
+
+/// The effort to send for `wanted`: unchanged unless the provider lists the model's efforts and
+/// `wanted` is not among them; then the nearest listed effort above it, or failing that the highest
+/// below (glm-5.4 takes `low`, `high` and `max`, so `medium` goes out as `high`).
+pub fn effort_for(list: Option<&[ModelInfo]>, model: &str, wanted: &str) -> String {
+    let Some(efforts) = list
+        .and_then(|models| lookup(models, model))
+        .and_then(|info| info.efforts.as_ref())
+    else {
+        return wanted.to_string();
+    };
+    if efforts
+        .iter()
+        .any(|effort| effort.eq_ignore_ascii_case(wanted))
+    {
+        return wanted.to_string();
+    }
+    let rank = effort_rank(wanted);
+    let above = efforts
+        .iter()
+        .filter(|effort| effort_rank(effort) > rank)
+        .min_by_key(|effort| effort_rank(effort));
+    let below = efforts
+        .iter()
+        .filter(|effort| effort_rank(effort) < rank)
+        .max_by_key(|effort| effort_rank(effort));
+    above
+        .or(below)
+        .cloned()
+        .unwrap_or_else(|| wanted.to_string())
+}
+
 /// The window to compact against, and where it came from, for the session log.
 pub fn resolve(
     over: Option<u64>,
@@ -545,6 +609,38 @@ mod tests {
         // A model outside the list but inside a known family.
         assert!(parallel_calls(Some(&models), "openai/gpt-5-mini"));
         assert!(!parallel_calls(Some(&models), "unknown/thing"));
+    }
+
+    /// The Go provider lists each model's efforts; one outside the list moves to the nearest listed.
+    #[test]
+    fn an_effort_the_model_does_not_list_moves_to_the_nearest_one() {
+        let models = parse(
+            r#"{"data":[
+                {"id":"glm-5.4","capabilities":{"reasoning":{"supported":true,"effort":["low","high","max"]}}},
+                {"id":"kimi","capabilities":{"reasoning":true}},
+                {"id":"plain"}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            models[0].efforts.as_deref(),
+            Some(&["low".to_string(), "high".to_string(), "max".to_string()][..])
+        );
+        assert_eq!(models[1].efforts, None);
+        let list = Some(models.as_slice());
+        // glm-5.4 refuses `medium` with a 400 that reads as "disabling thinking".
+        assert_eq!(effort_for(list, "glm-5.4", "medium"), "high");
+        assert_eq!(effort_for(list, "glm-5.4", "low"), "low");
+        assert_eq!(effort_for(list, "glm-5.4", "none"), "low");
+        assert_eq!(effort_for(list, "glm-5.4", "xhigh"), "max");
+        // No list, or a model without one: unchanged.
+        assert_eq!(effort_for(list, "kimi", "medium"), "medium");
+        assert_eq!(effort_for(list, "plain", "medium"), "medium");
+        assert_eq!(effort_for(None, "glm-5.4", "medium"), "medium");
+        let only_low =
+            parse(r#"{"data":[{"id":"m","capabilities":{"reasoning":{"effort":["low"]}}}]}"#)
+                .unwrap();
+        assert_eq!(effort_for(Some(only_low.as_slice()), "m", "high"), "low");
     }
 
     /// the effort gate, in the three cases the provider's list can be in.

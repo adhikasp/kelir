@@ -70,6 +70,24 @@ impl Session {
         let mut request = request;
         if !self.effort_allowed() {
             request = request.without_field("reasoning_effort");
+        } else if let Some(wanted) = request
+            .body
+            .get("reasoning_effort")
+            .and_then(|effort| effort.as_str())
+            .map(str::to_string)
+        {
+            let effort = crate::provider::models::effort_for(
+                self.features
+                    .models
+                    .models
+                    .as_ref()
+                    .map(|cache| cache.models.as_slice()),
+                &self.provider.model,
+                &wanted,
+            );
+            if effort != wanted {
+                request.body["reasoning_effort"] = serde_json::Value::String(effort);
+            }
         }
         for field in &self.provider.refused_fields {
             request = request.without_field(field);
