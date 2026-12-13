@@ -282,12 +282,18 @@ async fn b3_an_unpromoted_call_whose_shim_is_killed_settles_and_its_tree_goes() 
 #[tokio::test]
 async fn b4_cancel_does_not_kill_a_pid_recycled_within_the_tolerance() {
     let sandbox = Sandbox::new("");
-    let mut victim = std::process::Command::new("ping")
-        .args(if cfg!(windows) {
-            vec!["-n", "120", "127.0.0.1"]
-        } else {
-            vec!["-c", "120", "127.0.0.1"]
-        })
+    // Any long-lived process will do. `ping -n` is Windows' stock way to wait; on Unix `sleep` is
+    // always there, while `ping` is missing from minimal images and containers.
+    let mut victim = if cfg!(windows) {
+        let mut ping = std::process::Command::new("ping");
+        ping.args(["-n", "120", "127.0.0.1"]);
+        ping
+    } else {
+        let mut sleep = std::process::Command::new("sleep");
+        sleep.arg("120");
+        sleep
+    };
+    let mut victim = victim
         .stdout(std::process::Stdio::null())
         .spawn()
         .expect("spawn the victim");
