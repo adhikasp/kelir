@@ -59,7 +59,8 @@ pub struct ProviderConfig {
     /// Whether past assistant turns go back to the model with their reasoning (as `reasoning_content`,
     /// or the configured [`ProviderConfig::reasoning_field`]). Chat templates that keep earlier thinking
     /// (Qwen's, for one) otherwise see every past turn as an empty think block and copy that, so the
-    /// model thinks less with each step. On by default for `local`, off elsewhere.
+    /// model thinks less with each step, and DeepSeek's API refuses a tool-calling request without it. On by
+    /// default for every provider; `send_reasoning = false` turns it off for one.
     pub send_reasoning: bool,
     pub session_header: Option<String>,
     /// Client-side concurrency governor: at most this many requests in flight

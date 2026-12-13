@@ -57,7 +57,7 @@ and `mcp`; their keys are nested, never flat aliases.
 | `extra_headers` | table of strings | empty | — | headers added to every request | `src/config.rs:load` |
 | `reasoning_field` | string | provider default | — | request field for reasoning effort | `src/config.rs:load` |
 | `reasoning_effort` | `low`, `medium`, `high`, `none` | `medium` | — | `none` sends no field; an explicit value overrides provider model metadata | `src/config.rs:load` |
-| `send_reasoning` | bool | `true` on `local` | — | resend past reasoning as `reasoning_content` | `src/config/load.rs:load` |
+| `send_reasoning` | bool | `true` | — | resend past reasoning as `reasoning_content` | `src/config/load.rs:load` |
 | `session_header` | string | `x-opencode-session` for Go | — | header carrying the session id | `src/config.rs:load` |
 | `max_concurrent_requests` | integer | unset: no limit | — | concurrency cap across local kelir processes | `src/config.rs:load` |
 
