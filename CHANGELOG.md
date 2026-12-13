@@ -7,6 +7,29 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-13
+
+### Changed
+
+- **Past reasoning goes back to the model, on every provider.** kelir dropped each assistant turn's
+  reasoning from the history it resends. Templates that keep earlier thinking (Qwen's) then showed
+  every past turn as an empty think block, and the model copied it: on a local Qwen 35B-A3B, 407 of
+  532 Terminal-Bench replies had no reasoning. Past turns now carry it as `reasoning_content`
+  (or the configured `reasoning_field`). DeepSeek's thinking mode requires it on tool-calling
+  requests, and OpenRouter reads it as `reasoning`. `[providers.X] send_reasoning = false` turns it
+  off for a provider.
+
+### Fixed
+
+- **An effort the model doesn't take moves to the nearest one it does.** opencode-go's glm-5.4
+  takes `low`, `high` or `max` and answered the default `medium` with http 400 ("does not support
+  disabling thinking"). The Go provider's model list publishes each model's efforts, and kelir now
+  sends the nearest listed one (`medium` → `high`).
+- Two integration tests no longer depend on the host: the TUI provider-swap test set no Go key and
+  needed opencode installed, and the pid-recycle cancel test needed `ping`.
+
+## [0.1.0] - 2026-12-13
+
 ### Added
 
 - **Prebuilt, checksummed releases.** A version bump merged to `main` publishes a GitHub
@@ -330,7 +353,7 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
   other users and duplicate reports out. `bg_started` no longer carries
   `pubkey`; status files are plain JSON.
 
-## [0.1.0] — pending release
+## 0.1.0 development history
 
 The first published version. It corresponds to the state of `main` at the
 publication commit recorded in `docs/PUBLISH.md`. The changelog above is the
