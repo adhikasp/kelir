@@ -221,7 +221,20 @@ pub fn build_request(
 
     // A message that carries images puts them in `content` as a list of parts; every other message
     // serialises exactly as before, so a request without images is byte-identical to what it was
-    let wire: Vec<Value> = messages.iter().map(|message| message.to_wire()).collect();
+    let reasoning_key = cfg
+        .reasoning_field
+        .as_deref()
+        .unwrap_or("reasoning_content");
+    let wire: Vec<Value> = messages
+        .iter()
+        .map(|message| {
+            let mut value = message.to_wire();
+            if let Some(reasoning) = message.reasoning.as_ref().filter(|_| cfg.send_reasoning) {
+                value[reasoning_key] = Value::String(reasoning.clone());
+            }
+            value
+        })
+        .collect();
     let mut body = json!({
         "model": model,
         "messages": wire,
@@ -496,6 +509,7 @@ mod tests {
             reasoning_field: None,
             reasoning_effort: None,
             reasoning_effort_explicit: false,
+            send_reasoning: false,
             session_header: None,
             max_concurrent_requests: None,
         }
@@ -515,6 +529,7 @@ mod tests {
             reasoning_field: None,
             reasoning_effort: None,
             reasoning_effort_explicit: false,
+            send_reasoning: false,
             session_header: Some("x-opencode-session".into()),
             max_concurrent_requests: None,
         }
@@ -530,6 +545,29 @@ mod tests {
 
     fn conversation() -> Vec<ChatMessage> {
         vec![ChatMessage::system("sys"), ChatMessage::user("task")]
+    }
+
+    #[test]
+    fn past_reasoning_goes_back_only_where_the_provider_takes_it() {
+        let call = ToolCall {
+            id: "c1".into(),
+            name: "bash".into(),
+            args: json!({"command": "ls"}),
+        };
+        let mut messages = conversation();
+        messages.push(ChatMessage::assistant("", &[call]).with_reasoning("look first"));
+        messages.push(ChatMessage::tool("c1", "a.txt"));
+        let mut cfg = openrouter();
+        let off = build_request(&cfg, "s", "m", &messages, &[], None, false);
+        assert!(off.body["messages"][2].get("reasoning_content").is_none());
+        cfg.send_reasoning = true;
+        let on = build_request(&cfg, "s", "m", &messages, &[], None, false);
+        assert_eq!(on.body["messages"][2]["reasoning_content"], "look first");
+        // Only the turn that had reasoning carries it.
+        assert!(on.body["messages"][3].get("reasoning_content").is_none());
+        cfg.reasoning_field = Some("reasoning".into());
+        let named = build_request(&cfg, "s", "m", &messages, &[], None, false);
+        assert_eq!(named.body["messages"][2]["reasoning"], "look first");
     }
 
     #[test]

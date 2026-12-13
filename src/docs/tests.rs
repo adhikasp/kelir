@@ -205,8 +205,9 @@ fn the_embedded_reference_fits_its_size_budget() {
     // steering paragraph in `channels.md` put the 19 topics at 147,833 bytes
     // (2026-11-29), 377 over the old 144 KB. 152 KB since the Decisions-call
     // timebox section in `gates.md` (2026-12-01) took them to 152,946. 156 KB since the
-    // request-body-too-big section in `troubleshooting.md` (2026-12-02) took them to 155,655.
-    assert!(total <= 156 * 1024, "the reference is {total} bytes");
+    // request-body-too-big section in `troubleshooting.md` (2026-12-02) took them to 155,655. 157 KB
+    // since the `send_reasoning` row in `config.md` (2026-12-13) took them to 159,866.
+    assert!(total <= 157 * 1024, "the reference is {total} bytes");
 }
 
 // ------------------------------------------------------------- the base prompt

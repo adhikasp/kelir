@@ -525,7 +525,7 @@ One OpenAI Chat Completions client, and exactly three providers: `openrouter`, `
 `KELIR_CONFIG`, `--provider`) accepts only those three; anything else is a usage error that names them. There are no ad-hoc
 provider names and no `kind = …`: the name *is* the provider. An optional
 `[providers.openrouter]` / `[providers.opencode-go]` / `[providers.local]` table only overrides that provider's settings
-(`base_url`, extra headers, key source, `refresh_cmd`, `reasoning_field`, `reasoning_effort`,
+(`base_url`, extra headers, key source, `refresh_cmd`, `reasoning_field`, `reasoning_effort`, `send_reasoning`,
 `session_header`, `max_concurrent_requests`), and a table for any other name is the same usage error.
 
 Go needs `x-opencode-session` and a `kelir/<version>` User-Agent. Go's `allowance` comes

@@ -14,6 +14,10 @@ use serde::{Deserialize, Serialize};
 
 /// How long a fetched list is trusted before it is fetched again.
 pub const CACHE_TTL_MS: u64 = 24 * 60 * 60 * 1000;
+/// The cache's shape. A file written by an older kelir (a lower or missing number) lacks fields this one
+/// reads, such as each model's efforts, so it is never fresh: the next start fetches the list again
+/// instead of trusting it for a day.
+pub const CACHE_FORMAT: u32 = 2;
 /// After a failed fetch, wait this long before trying again, so an offline box
 /// pays the fetch timeout once an hour instead of on every start.
 pub const RETRY_AFTER_MS: u64 = 60 * 60 * 1000;
@@ -44,6 +48,11 @@ pub struct ModelInfo {
     /// `supported_parameters`: OpenRouter advertises it for the families that take it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<bool>,
+    /// The effort values the model takes, when the provider lists them (the Go provider's
+    /// `capabilities.reasoning.effort`, e.g. `["low", "high", "max"]`). A value outside the list is
+    /// refused with a 400, so the request is moved to the nearest listed one ([`effort_for`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub efforts: Option<Vec<String>>,
     /// Who serves the model, when the endpoint says. `llamacpp` marks a local single-model server,
     /// which runs the file it was loaded with whatever id a request names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,6 +69,9 @@ pub struct Cache {
     #[serde(default)]
     pub endpoint: String,
     pub fetched_at_ms: u64,
+    /// [`CACHE_FORMAT`] when written; 0 for a file from before the number existed.
+    #[serde(default)]
+    pub format: u32,
     /// When the last fetch failed, so the next start does not retry at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_at_ms: Option<u64>,
@@ -77,6 +89,7 @@ impl Cache {
             provider: provider.to_string(),
             endpoint: endpoint_id(provider, base_url),
             fetched_at_ms: now_ms,
+            format: CACHE_FORMAT,
             failed_at_ms: None,
             error: None,
             models,
@@ -85,7 +98,9 @@ impl Cache {
 
     /// A list fetched less than [`CACHE_TTL_MS`] ago.
     pub fn is_fresh(&self, now_ms: u64) -> bool {
-        self.fetched_at_ms <= now_ms && now_ms - self.fetched_at_ms < CACHE_TTL_MS
+        self.format >= CACHE_FORMAT
+            && self.fetched_at_ms <= now_ms
+            && now_ms - self.fetched_at_ms < CACHE_TTL_MS
     }
 
     /// A fetch failed less than [`RETRY_AFTER_MS`] ago, so asking again now would only pay the timeout once
@@ -198,6 +213,10 @@ struct RawCapabilities {
     tools: Option<RawTools>,
     #[serde(default)]
     vision: Option<RawFlag>,
+    /// `{"supported": true, "effort": ["low", "high", "max"]}` on the Go provider; read loosely, since
+    /// only the effort list is used.
+    #[serde(default)]
+    reasoning: Option<serde_json::Value>,
 }
 
 /// A capability gate that is either a flag or an object with `supported`.
@@ -278,6 +297,19 @@ pub fn parse(body: &str) -> Result<Vec<ModelInfo>, String> {
                     .iter()
                     .any(|name| name == "reasoning_effort" || name == "reasoning")
             });
+            let efforts = model
+                .capabilities
+                .as_ref()
+                .and_then(|capabilities| capabilities.reasoning.as_ref())
+                .and_then(|reasoning| reasoning.get("effort"))
+                .and_then(|effort| effort.as_array())
+                .map(|names| {
+                    names
+                        .iter()
+                        .filter_map(|name| name.as_str().map(str::to_ascii_lowercase))
+                        .collect::<Vec<_>>()
+                })
+                .filter(|names| !names.is_empty());
             ModelInfo {
                 id: model.id,
                 vision,
@@ -289,6 +321,7 @@ pub fn parse(body: &str) -> Result<Vec<ModelInfo>, String> {
                 tools,
                 parallel_calls,
                 reasoning_effort,
+                efforts,
                 owner: model.owned_by,
             }
         })
@@ -449,6 +482,47 @@ pub fn reasoning_effort_allowed(list: Option<&[ModelInfo]>, model: &str, explici
     }
 }
 
+/// Effort levels from least to most. A value kelir does not know sorts as `medium`.
+const EFFORT_ORDER: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+fn effort_rank(effort: &str) -> usize {
+    EFFORT_ORDER
+        .iter()
+        .position(|known| known.eq_ignore_ascii_case(effort))
+        .unwrap_or(3)
+}
+
+/// The effort to send for `wanted`: unchanged unless the provider lists the model's efforts and
+/// `wanted` is not among them; then the nearest listed effort above it, or failing that the highest
+/// below (glm-5.4 takes `low`, `high` and `max`, so `medium` goes out as `high`).
+pub fn effort_for(list: Option<&[ModelInfo]>, model: &str, wanted: &str) -> String {
+    let Some(efforts) = list
+        .and_then(|models| lookup(models, model))
+        .and_then(|info| info.efforts.as_ref())
+    else {
+        return wanted.to_string();
+    };
+    if efforts
+        .iter()
+        .any(|effort| effort.eq_ignore_ascii_case(wanted))
+    {
+        return wanted.to_string();
+    }
+    let rank = effort_rank(wanted);
+    let above = efforts
+        .iter()
+        .filter(|effort| effort_rank(effort) > rank)
+        .min_by_key(|effort| effort_rank(effort));
+    let below = efforts
+        .iter()
+        .filter(|effort| effort_rank(effort) < rank)
+        .max_by_key(|effort| effort_rank(effort));
+    above
+        .or(below)
+        .cloned()
+        .unwrap_or_else(|| wanted.to_string())
+}
+
 /// The window to compact against, and where it came from, for the session log.
 pub fn resolve(
     over: Option<u64>,
@@ -545,6 +619,52 @@ mod tests {
         // A model outside the list but inside a known family.
         assert!(parallel_calls(Some(&models), "openai/gpt-5-mini"));
         assert!(!parallel_calls(Some(&models), "unknown/thing"));
+    }
+
+    /// A cache written before the efforts were read is stale however young it is, so the first run of a
+    /// new kelir fetches the list instead of sending glm-5.4 an effort it refuses for a day.
+    #[test]
+    fn a_cache_from_an_older_format_is_never_fresh() {
+        let now = now_ms();
+        let old: Cache = serde_json::from_str(&format!(
+            r#"{{"provider":"opencode-go","endpoint":"e","fetched_at_ms":{now},"models":[]}}"#
+        ))
+        .unwrap();
+        assert_eq!(old.format, 0);
+        assert!(!old.is_fresh(now));
+        assert!(Cache::new("opencode-go", "https://x/v1", Vec::new(), now).is_fresh(now));
+    }
+
+    /// The Go provider lists each model's efforts; one outside the list moves to the nearest listed.
+    #[test]
+    fn an_effort_the_model_does_not_list_moves_to_the_nearest_one() {
+        let models = parse(
+            r#"{"data":[
+                {"id":"glm-5.4","capabilities":{"reasoning":{"supported":true,"effort":["low","high","max"]}}},
+                {"id":"kimi","capabilities":{"reasoning":true}},
+                {"id":"plain"}
+            ]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            models[0].efforts.as_deref(),
+            Some(&["low".to_string(), "high".to_string(), "max".to_string()][..])
+        );
+        assert_eq!(models[1].efforts, None);
+        let list = Some(models.as_slice());
+        // glm-5.4 refuses `medium` with a 400 that reads as "disabling thinking".
+        assert_eq!(effort_for(list, "glm-5.4", "medium"), "high");
+        assert_eq!(effort_for(list, "glm-5.4", "low"), "low");
+        assert_eq!(effort_for(list, "glm-5.4", "none"), "low");
+        assert_eq!(effort_for(list, "glm-5.4", "xhigh"), "max");
+        // No list, or a model without one: unchanged.
+        assert_eq!(effort_for(list, "kimi", "medium"), "medium");
+        assert_eq!(effort_for(list, "plain", "medium"), "medium");
+        assert_eq!(effort_for(None, "glm-5.4", "medium"), "medium");
+        let only_low =
+            parse(r#"{"data":[{"id":"m","capabilities":{"reasoning":{"effort":["low"]}}}]}"#)
+                .unwrap();
+        assert_eq!(effort_for(Some(only_low.as_slice()), "m", "high"), "low");
     }
 
     /// the effort gate, in the three cases the provider's list can be in.

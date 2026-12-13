@@ -40,6 +40,10 @@ pub struct ChatMessage {
     /// Image parts, when this message carries any.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ImagePart>,
+    /// An assistant turn's reasoning, kept off the wire unless the provider asks for it back
+    /// ([`crate::provider::build_request`] adds it then).
+    #[serde(skip)]
+    pub reasoning: Option<String>,
 }
 
 /// One image in a message: a `data:` URL and its MIME type.
@@ -66,6 +70,7 @@ impl ChatMessage {
             tool_calls: None,
             tool_call_id: None,
             images: Vec::new(),
+            reasoning: None,
         }
     }
 
@@ -76,6 +81,7 @@ impl ChatMessage {
             tool_calls: None,
             tool_call_id: None,
             images: Vec::new(),
+            reasoning: None,
         }
     }
 
@@ -88,6 +94,7 @@ impl ChatMessage {
             tool_calls: None,
             tool_call_id: None,
             images,
+            reasoning: None,
         }
     }
 
@@ -135,7 +142,14 @@ impl ChatMessage {
             tool_calls,
             tool_call_id: None,
             images: Vec::new(),
+            reasoning: None,
         }
+    }
+
+    /// An assistant turn with the reasoning that preceded it (empty reasoning is dropped).
+    pub fn with_reasoning(mut self, reasoning: &str) -> Self {
+        self.reasoning = (!reasoning.is_empty()).then(|| reasoning.to_string());
+        self
     }
 
     pub fn tool(call_id: &str, content: &str) -> Self {
@@ -145,6 +159,7 @@ impl ChatMessage {
             tool_calls: None,
             tool_call_id: Some(call_id.to_string()),
             images: Vec::new(),
+            reasoning: None,
         }
     }
 }

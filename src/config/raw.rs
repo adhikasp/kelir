@@ -124,6 +124,7 @@ pub(super) struct RawProvider {
     pub(super) extra_headers: BTreeMap<String, String>,
     pub(super) reasoning_field: Option<String>,
     pub(super) reasoning_effort: Option<String>,
+    pub(super) send_reasoning: Option<bool>,
     pub(super) session_header: Option<String>,
     pub(super) max_concurrent_requests: Option<u32>,
 }

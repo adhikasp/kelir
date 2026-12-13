@@ -70,6 +70,7 @@ fn test_provider() -> crate::config::ProviderConfig {
         reasoning_field: None,
         reasoning_effort: None,
         reasoning_effort_explicit: false,
+        send_reasoning: false,
         session_header: None,
         max_concurrent_requests: None,
     }
@@ -319,6 +320,7 @@ fn a_model_target_splits_only_on_a_known_provider() {
                 reasoning_field: None,
                 reasoning_effort: None,
                 reasoning_effort_explicit: false,
+                send_reasoning: false,
                 session_header: None,
                 max_concurrent_requests: None,
             },
@@ -376,6 +378,7 @@ fn a_window_that_changes_after_a_swap_is_announced_once() {
             vision: None,
             parallel_calls: None,
             reasoning_effort: None,
+            efforts: None,
             owner: None,
         }],
         0,

@@ -596,6 +596,7 @@ mod tests {
                     reasoning_field: None,
                     reasoning_effort: None,
                     reasoning_effort_explicit: false,
+                    send_reasoning: false,
                     session_header: None,
                     max_concurrent_requests: None,
                 },
