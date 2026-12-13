@@ -14,6 +14,10 @@ use serde::{Deserialize, Serialize};
 
 /// How long a fetched list is trusted before it is fetched again.
 pub const CACHE_TTL_MS: u64 = 24 * 60 * 60 * 1000;
+/// The cache's shape. A file written by an older kelir (a lower or missing number) lacks fields this one
+/// reads, such as each model's efforts, so it is never fresh: the next start fetches the list again
+/// instead of trusting it for a day.
+pub const CACHE_FORMAT: u32 = 2;
 /// After a failed fetch, wait this long before trying again, so an offline box
 /// pays the fetch timeout once an hour instead of on every start.
 pub const RETRY_AFTER_MS: u64 = 60 * 60 * 1000;
@@ -65,6 +69,9 @@ pub struct Cache {
     #[serde(default)]
     pub endpoint: String,
     pub fetched_at_ms: u64,
+    /// [`CACHE_FORMAT`] when written; 0 for a file from before the number existed.
+    #[serde(default)]
+    pub format: u32,
     /// When the last fetch failed, so the next start does not retry at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed_at_ms: Option<u64>,
@@ -82,6 +89,7 @@ impl Cache {
             provider: provider.to_string(),
             endpoint: endpoint_id(provider, base_url),
             fetched_at_ms: now_ms,
+            format: CACHE_FORMAT,
             failed_at_ms: None,
             error: None,
             models,
@@ -90,7 +98,9 @@ impl Cache {
 
     /// A list fetched less than [`CACHE_TTL_MS`] ago.
     pub fn is_fresh(&self, now_ms: u64) -> bool {
-        self.fetched_at_ms <= now_ms && now_ms - self.fetched_at_ms < CACHE_TTL_MS
+        self.format >= CACHE_FORMAT
+            && self.fetched_at_ms <= now_ms
+            && now_ms - self.fetched_at_ms < CACHE_TTL_MS
     }
 
     /// A fetch failed less than [`RETRY_AFTER_MS`] ago, so asking again now would only pay the timeout once
@@ -609,6 +619,20 @@ mod tests {
         // A model outside the list but inside a known family.
         assert!(parallel_calls(Some(&models), "openai/gpt-5-mini"));
         assert!(!parallel_calls(Some(&models), "unknown/thing"));
+    }
+
+    /// A cache written before the efforts were read is stale however young it is, so the first run of a
+    /// new kelir fetches the list instead of sending glm-5.4 an effort it refuses for a day.
+    #[test]
+    fn a_cache_from_an_older_format_is_never_fresh() {
+        let now = now_ms();
+        let old: Cache = serde_json::from_str(&format!(
+            r#"{{"provider":"opencode-go","endpoint":"e","fetched_at_ms":{now},"models":[]}}"#
+        ))
+        .unwrap();
+        assert_eq!(old.format, 0);
+        assert!(!old.is_fresh(now));
+        assert!(Cache::new("opencode-go", "https://x/v1", Vec::new(), now).is_fresh(now));
     }
 
     /// The Go provider lists each model's efforts; one outside the list moves to the nearest listed.
