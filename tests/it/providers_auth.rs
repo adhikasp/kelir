@@ -1,4 +1,4 @@
-//! STEER-2 end-to-end: exactly two providers, and OpenCode Go's credential read
+//! STEER-2 end-to-end: exactly three providers, and OpenCode Go's credential read
 //! from opencode's own store through the real binary.
 //!
 //! Every test here puts a fake `opencode` on the child's `PATH` (a `.cmd` shim on
@@ -443,10 +443,10 @@ async fn an_openrouter_key_cmd_supplies_the_key() {
     assert!(!everything_written(&run).contains("or_from_cmd_4455"));
 }
 
-/// A third provider name is refused, and the error names the two that exist —
+/// A fourth provider name is refused, and the error names the three that exist —
 /// for the flag and for the config file alike.
 #[tokio::test]
-async fn a_third_provider_name_is_refused_naming_the_two() {
+async fn a_fourth_provider_name_is_refused_naming_the_three() {
     let mock = Mock::start(vec![]).await;
     for args in [
         vec!["run", "--json", "--provider", "kelir", "hi"],
@@ -455,9 +455,10 @@ async fn a_third_provider_name_is_refused_naming_the_two() {
         let run = run_task(&mock, &args, &[], None, "").await;
         assert_eq!(run.code, 2, "{:?}: {}", args, run.stderr);
         assert!(
-            run.stderr.contains("exactly two")
+            run.stderr.contains("exactly three")
                 && run.stderr.contains("openrouter")
-                && run.stderr.contains("opencode-go"),
+                && run.stderr.contains("opencode-go")
+                && run.stderr.contains("`local`"),
             "{:?}: {}",
             args,
             run.stderr
@@ -467,8 +468,66 @@ async fn a_third_provider_name_is_refused_naming_the_two() {
     let config = "[providers.kelir]\nbase_url = \"http://example.invalid/v1\"\n";
     let run = run_task(&mock, &["run", "--json", "hi"], &[], None, config).await;
     assert_eq!(run.code, 2, "{}", run.stderr);
-    assert!(run.stderr.contains("exactly two"), "{}", run.stderr);
+    assert!(run.stderr.contains("exactly three"), "{}", run.stderr);
     assert_eq!(mock.request_count(), 0);
+}
+
+/// `local` is a self-hosted server: with no `key_env`/`key_cmd` it sends no
+/// `authorization` at all, even with the other providers' keys in the env, and the
+/// log records that no key was used.
+#[tokio::test]
+async fn the_local_provider_sends_no_key_unless_one_is_configured() {
+    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
+    let run = run_task(
+        &mock,
+        &[
+            "run",
+            "--json",
+            "--provider",
+            "local",
+            "--model",
+            "qwen4",
+            "hi",
+        ],
+        &[("OPENROUTER_API_KEY", "or_must_not_leak")],
+        None,
+        "[providers.local]\nbase_url = \"http://127.0.0.1:9/v1\"\n",
+    )
+    .await;
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    let request = &mock.requests()[0];
+    assert_eq!(request.header("authorization"), None);
+    assert_eq!(request.body["model"], "qwen4");
+    let started = of_type(&run.events, "session_started");
+    assert_eq!(started[0]["provider"], "local");
+    assert_eq!(started[0]["key_origin"], "none (no key configured)");
+
+    // A named key_env is used when set and is a usage error when unset.
+    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
+    let config = "[providers.local]\nkey_env = \"LOCAL_LLM_KEY\"\n";
+    let run = run_task(
+        &mock,
+        &["run", "--json", "--provider", "local", "hi"],
+        &[("LOCAL_LLM_KEY", "sk-local-1")],
+        None,
+        config,
+    )
+    .await;
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert_eq!(
+        mock.requests()[0].header("authorization"),
+        Some("Bearer sk-local-1")
+    );
+    let run = run_task(
+        &mock,
+        &["run", "--json", "--provider", "local", "hi"],
+        &[("LOCAL_LLM_KEY", "")],
+        None,
+        config,
+    )
+    .await;
+    assert_eq!(run.code, 2, "stderr: {}", run.stderr);
+    assert!(run.stderr.contains("LOCAL_LLM_KEY"), "{}", run.stderr);
 }
 
 /// OpenRouter's key sources are `OPENROUTER_API_KEY` first, then `key_env`, then
@@ -534,7 +593,8 @@ async fn doctor_reports_the_source_and_never_the_key() {
         .iter()
         .map(|provider| provider["provider"].as_str().unwrap_or(""))
         .collect();
-    assert_eq!(names, vec!["openrouter", "opencode-go"]);
+    assert_eq!(names, vec!["openrouter", "opencode-go", "local"]);
+    assert_eq!(providers[2]["key_origin"], "none (no key configured)");
     let go = &providers[1];
     assert_eq!(go["key_origin"], "opencode auth export opencode");
     assert_eq!(go["ok"], true);

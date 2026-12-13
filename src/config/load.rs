@@ -76,10 +76,10 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
             builtin_provider(name).unwrap_or_default(),
             raw.providers.get(name).cloned().unwrap_or_default(),
         );
-        let kind = if name == PROVIDER_OPENROUTER {
-            ProviderKind::OpenRouter
-        } else {
-            ProviderKind::OpencodeGo
+        let kind = match name {
+            PROVIDER_OPENROUTER => ProviderKind::OpenRouter,
+            PROVIDER_LOCAL => ProviderKind::Local,
+            _ => ProviderKind::OpencodeGo,
         };
         let base_url = entry
             .base_url
@@ -87,8 +87,8 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
             .ok_or_else(|| ConfigError(format!("provider `{name}`: base_url is required")))?;
         let (effort, effort_explicit) = reasoning_effort(entry.reasoning_effort, name)?;
         // Only opencode-go reads a credential that can lapse behind kelir's back; a refresh command
-        // on the other table would be silently dead, so it is refused instead.
-        if kind == ProviderKind::OpenRouter && entry.refresh_cmd.is_some() {
+        // on another table would be silently dead, so it is refused instead.
+        if kind != ProviderKind::OpencodeGo && entry.refresh_cmd.is_some() {
             return Err(ConfigError(format!(
                 "`[providers.{name}] refresh_cmd` has no effect: only `{PROVIDER_GO}` reads a \
                  stored credential an expiry applies to"

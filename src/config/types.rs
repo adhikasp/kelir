@@ -10,6 +10,8 @@ pub const DEFAULT_PROMPT: &str = include_str!("../prompt.md");
 pub enum ProviderKind {
     OpenRouter,
     OpencodeGo,
+    /// A self-hosted OpenAI-compatible server: a key only when the config names one.
+    Local,
 }
 
 impl ProviderKind {
@@ -18,6 +20,7 @@ impl ProviderKind {
         match self {
             ProviderKind::OpenRouter => PROVIDER_OPENROUTER,
             ProviderKind::OpencodeGo => PROVIDER_GO,
+            ProviderKind::Local => PROVIDER_LOCAL,
         }
     }
 }

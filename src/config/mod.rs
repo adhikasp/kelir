@@ -193,6 +193,41 @@ keep = 0
     }
 
     #[test]
+    fn the_local_provider_defaults_to_llama_server_and_takes_a_base_url() {
+        let cfg = load(Some(&temp_config(""))).unwrap();
+        let local = cfg.providers.get(PROVIDER_LOCAL).unwrap();
+        assert_eq!(local.kind, ProviderKind::Local);
+        assert_eq!(local.base_url, LOCAL_DEFAULT_BASE_URL);
+        assert_eq!(local.key_env, None);
+
+        let path = temp_config(
+            "provider = \"local\"\nmodel = \"qwen4\"\n\
+             [providers.local]\nbase_url = \"http://127.0.0.1:18084/v1\"\nreasoning_effort = \"low\"\n",
+        );
+        let cfg = load(Some(&path)).unwrap();
+        assert_eq!(cfg.provider, PROVIDER_LOCAL);
+        assert_eq!(
+            cfg.providers.get(PROVIDER_LOCAL).unwrap().base_url,
+            "http://127.0.0.1:18084/v1"
+        );
+        assert_eq!(cfg.reasoning_effort("local").as_deref(), Some("low"));
+
+        // Only opencode-go has a stored credential to refresh.
+        let path = temp_config("[providers.local]\nrefresh_cmd = [\"x\"]\n");
+        assert!(
+            load(Some(&path))
+                .unwrap_err()
+                .to_string()
+                .contains("refresh_cmd")
+        );
+        // A fourth name is still a usage error, and it names all three.
+        let error = load(Some(&temp_config("provider = \"ollama\"\n")))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("`local`"), "{error}");
+    }
+
+    #[test]
     fn the_retry_schedule_defaults_and_reads_every_knob() {
         let path = temp_config("");
         let cfg = load(Some(&path)).unwrap();
