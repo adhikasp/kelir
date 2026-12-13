@@ -1,5 +1,6 @@
 //! Where each provider's key comes from.
-//! Exactly two providers, and each one has its own first-match-wins list.
+//! Exactly three providers, and each one has its own first-match-wins list. `local` is the one
+//! that may have no key at all: a self-hosted server usually wants none.
 //!
 //! opencode's stored credential is the one source kelir cannot rotate itself: opencode owns the
 //! refresh grant, and a second refresher would log it out of the account they share. A provider's
@@ -61,6 +62,8 @@ pub enum Origin {
     KeyCmd(Vec<String>),
     /// opencode's own credential store, through `opencode auth export opencode`.
     OpencodeStore,
+    /// No key: a `local` server that names no `key_env`/`key_cmd` is sent no `authorization`.
+    NoKey,
 }
 
 impl Origin {
@@ -70,6 +73,7 @@ impl Origin {
             Origin::Env(name) => format!("env {name}"),
             Origin::KeyCmd(argv) => format!("key_cmd {}", program_name(argv)),
             Origin::OpencodeStore => "opencode auth export opencode".to_string(),
+            Origin::NoKey => "none (no key configured)".to_string(),
         }
     }
 }
@@ -187,16 +191,17 @@ pub fn resolve_with(
     // The default variable first, then the one `key_env` names (when that is a different name), then
     // `key_cmd`: SPEC.md, "first match wins".
     let default_env = match provider.kind {
-        ProviderKind::OpenRouter => OPENROUTER_ENV,
-        ProviderKind::OpencodeGo => GO_ENV,
+        ProviderKind::OpenRouter => Some(OPENROUTER_ENV),
+        ProviderKind::OpencodeGo => Some(GO_ENV),
+        ProviderKind::Local => None,
     };
     let named_env = provider
         .key_env
         .clone()
         .filter(|name| !name.trim().is_empty());
-    let mut candidates: Vec<String> = vec![default_env.to_string()];
+    let mut candidates: Vec<String> = default_env.map(str::to_string).into_iter().collect();
     if let Some(name) = named_env
-        && name != default_env
+        && Some(name.as_str()) != default_env
     {
         candidates.push(name);
     }
@@ -241,6 +246,13 @@ pub fn resolve_with(
         ProviderKind::OpenRouter => Err(format!(
             "provider `openrouter`: missing API key: set {OPENROUTER_ENV} (or `key_env`), or `[providers.openrouter] key_cmd = [\"…\"]`"
         )),
+        // A named `key_env` that is unset is a missing key, not "no key": the config asked for one.
+        ProviderKind::Local => match provider.key_env.as_deref().filter(|n| !n.trim().is_empty()) {
+            Some(name) => Err(format!(
+                "provider `local`: missing API key: set {name}, or drop `key_env` for a server that needs none"
+            )),
+            None => Ok(Credential::new(String::new(), Origin::NoKey)),
+        },
     }
 }
 
@@ -1014,6 +1026,35 @@ mod tests {
                 started.elapsed()
             );
         }
+    }
+
+    /// `local` needs no key: with nothing configured it resolves to an empty key that sends no
+    /// `authorization`, never reads another provider's variable, and a named `key_env` that is unset
+    /// is a missing key rather than silently none.
+    #[test]
+    fn local_resolves_to_no_key_unless_the_config_names_one() {
+        let bare = provider(ProviderKind::Local, None, None);
+        let credential = resolve_with(
+            &bare,
+            &env_of(&[(OPENROUTER_ENV, "sk-or"), (GO_ENV, "oc_sk")]),
+            &|_| panic!("no command may run for a bare local provider"),
+        )
+        .unwrap();
+        assert_eq!(credential.key(), "");
+        assert_eq!(credential.origin, Origin::NoKey);
+
+        let named = provider(ProviderKind::Local, Some("LOCAL_KEY"), None);
+        let credential = resolve_with(&named, &env_of(&[("LOCAL_KEY", "sk-local")]), &|_| {
+            Err("unused".into())
+        })
+        .unwrap();
+        assert_eq!(credential.key(), "sk-local");
+        let error = resolve_with(&named, &env_of(&[]), &|_| Err("unused".into())).unwrap_err();
+        assert!(error.contains("LOCAL_KEY"), "{error}");
+
+        let cmd = provider(ProviderKind::Local, None, Some(&["local-key"]));
+        let credential = resolve_with(&cmd, &env_of(&[]), &|_| Ok("sk-cmd\n".into())).unwrap();
+        assert_eq!(credential.key(), "sk-cmd");
     }
 
     /// A key helper gets the one allow-list: a provider key or a session token set in the

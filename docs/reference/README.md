@@ -29,7 +29,7 @@ else has to move with it.
 | `gates` | `[gates]`, skill-bound gates, the six events, allow/deny/rewrite, fail-open, the example gates |
 | `jobs` | named sessions, `kelir run --name --single-flight`, the name lock, STATUS, scheduler recipes |
 | `children` | `kelir run --child`, `brief`, `ls`, `kill`: children, caps, the tree, the trust model |
-| `providers` | the two providers: key sources, retries, limits, model metadata |
+| `providers` | the three providers: key sources, retries, limits, model metadata |
 | `sources-and-skills` | instruction files, skills, hints, memory, attachments |
 | `files` | the state dir, a session dir, the event log, blobs, bg, locks, config search |
 | `events` | every event type in `events.jsonl` and the fields to count on |

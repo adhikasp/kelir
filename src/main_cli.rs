@@ -66,7 +66,7 @@ pub struct CommonArgs {
     /// Model id for this run (overrides the config).
     #[arg(long)]
     pub model: Option<String>,
-    /// Provider name: `openrouter` or `opencode-go` (there are exactly two).
+    /// Provider name: `openrouter`, `opencode-go` or `local` (there are exactly three).
     #[arg(long)]
     pub provider: Option<String>,
     /// Working directory for the session (defaults to the current directory).

@@ -137,12 +137,15 @@ kelir doctor        # which key each provider would use (never the key itself)
 kelir               # start the TUI in the current directory
 ```
 
-That is the whole setup. kelir talks to exactly two providers:
+That is the whole setup. kelir talks to exactly three providers:
 
 - **OpenRouter** (the default): any model it serves. Set `model` in config or pass
   `--model`.
 - **OpenCode Go**: if you are signed in to opencode, kelir reads its credential
   directly, so there is nothing to copy or keep fresh.
+- **local**: your own OpenAI-compatible server (llama.cpp's `llama-server`, or any
+  engine with a `/v1/chat/completions`). Set `[providers.local] base_url`; no key
+  unless you name one.
 
 ```toml
 # ~/.config/kelir/config.toml

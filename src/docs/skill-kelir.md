@@ -40,7 +40,8 @@ Topics: `README`, `config`, `cli`, `env`, `verbs`, `mcp`, `channels`, `gates`, `
 - **Config is two files**: `<config>/config.toml` (machine) then the nearest
   `.kelir/config.toml` (project, wins per key). `KELIR_*` variables cover paths
   and a few knobs; the two provider keys are the only secrets.
-- **There are two providers** (`openrouter`, `opencode-go`) and the model's
+- **There are three providers** (`openrouter`, `opencode-go`, `local` = your own
+  OpenAI-compatible server) and the model's
   window, vision and effort support come from the provider's model list, not
   from a table in the source.
 

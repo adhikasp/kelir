@@ -1,6 +1,6 @@
 # Providers
 
-**Summary:** exactly two providers — `openrouter` and `opencode-go` — with where
+**Summary:** exactly three providers — `openrouter`, `opencode-go` and `local` — with where
 each key comes from, what is retried and for how long, the concurrency governor,
 and where a model's context window, vision and effort support come from.
 **Read this when:** a request failed, a key is "missing", a retry waits too long,
@@ -8,8 +8,11 @@ a model's window looks wrong, or you are adding a provider (`src/config.rs`,
 `src/credentials.rs`, `src/provider.rs`, `src/retry.rs`, `src/models.rs`,
 `src/governor.rs`).
 
-There are exactly two, and a config naming a third is a usage error that says so.
-`--provider` and `provider = "…"` take the same two names.
+There are exactly three, and a config naming a fourth is a usage error that says so.
+`--provider` and `provider = "…"` take the same three names. `local` is a self-hosted
+OpenAI-compatible server (`llama-server`, an engine's own `/v1`); set its
+`[providers.local] base_url` (default `http://127.0.0.1:8080/v1`) and switch with
+`--provider local` or `/model local/<id>`.
 
 ## Keys, in the order each provider tries
 
@@ -17,6 +20,7 @@ There are exactly two, and a config naming a third is a usage error that says so
 |---|---|---|---|
 | `openrouter` | `OPENROUTER_API_KEY` | `key_env` from the config, when it names another variable | `key_cmd` (a command's trimmed stdout) |
 | `opencode-go` | `KELIR_GO_API_KEY` or a configured `key_env`/`key_cmd` (an *override*) | `opencode auth export opencode`, read directly | — |
+| `local` | `key_env` from the config, when set (unset is a missing-key error) | `key_cmd` | no key: no `authorization` header is sent |
 
 The store read is the point: nobody has to copy a token into a
 variable that goes stale. It is one `opencode` invocation, bounded at 5 s, and it
@@ -98,7 +102,8 @@ recorded per step in the `usage` event, so a session's totals are the sum of its
 
 ## Adding a provider
 
-There are two on purpose; a third is a product decision, not a config change.
+There are three on purpose (`local` is one name for every self-hosted server, so
+there are no ad-hoc names); a fourth is a product decision, not a config change.
 The places a name reaches are `config::PROVIDERS`, `builtin_provider`, the
 `ProviderKind` enum, `provider::build_request` (headers, cache control) and
 `credentials::resolve_with` (the precedence above).

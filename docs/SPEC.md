@@ -519,11 +519,12 @@ a systemd timer, Task Scheduler, any trigger) calls `kelir run --name <n>
 
 ## Providers
 
-One OpenAI Chat Completions client, and exactly two providers: `openrouter` and `opencode-go`
-(`https://opencode.ai/inference/go`). `provider = "…"` (config, `KELIR_CONFIG`, `--provider`)
-accepts only those two; anything else is a usage error that names them. There are no ad-hoc
+One OpenAI Chat Completions client, and exactly three providers: `openrouter`, `opencode-go`
+(`https://opencode.ai/inference/go`) and `local` (a self-hosted OpenAI-compatible server, default
+`http://127.0.0.1:8080/v1`, no key unless `key_env`/`key_cmd` names one). `provider = "…"` (config,
+`KELIR_CONFIG`, `--provider`) accepts only those three; anything else is a usage error that names them. There are no ad-hoc
 provider names and no `kind = …`: the name *is* the provider. An optional
-`[providers.openrouter]` / `[providers.opencode-go]` table only overrides that provider's settings
+`[providers.openrouter]` / `[providers.opencode-go]` / `[providers.local]` table only overrides that provider's settings
 (`base_url`, extra headers, key source, `refresh_cmd`, `reasoning_field`, `reasoning_effort`,
 `session_header`, `max_concurrent_requests`), and a table for any other name is the same usage error.
 

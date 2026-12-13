@@ -130,19 +130,25 @@ pub(super) struct RawProvider {
 
 pub const PROVIDER_OPENROUTER: &str = "openrouter";
 pub const PROVIDER_GO: &str = "opencode-go";
+/// A self-hosted OpenAI-compatible server (llama.cpp's `llama-server`, an engine's own `/v1`): no
+/// account, usually no key, and a `base_url` that is the only thing a config has to say.
+pub const PROVIDER_LOCAL: &str = "local";
 
-pub const PROVIDERS: [&str; 2] = [PROVIDER_OPENROUTER, PROVIDER_GO];
+pub const PROVIDERS: [&str; 3] = [PROVIDER_OPENROUTER, PROVIDER_GO, PROVIDER_LOCAL];
 
-/// The error `provider = "..."` and `--provider` give for anything else: it names both providers,
-/// because a maintainer's old config said `kelir` and the only useful answer is what the two real ones
+/// Where `local` points when a config says nothing: `llama-server`'s own default port.
+pub const LOCAL_DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080/v1";
+
+/// The error `provider = "..."` and `--provider` give for anything else: it names every provider,
+/// because a maintainer's old config said `kelir` and the only useful answer is what the real ones are.
 pub fn unknown_provider(name: &str) -> ConfigError {
     ConfigError(format!(
-        "unknown provider `{name}`: kelir has exactly two, `{PROVIDER_OPENROUTER}` and `{PROVIDER_GO}`"
+        "unknown provider `{name}`: kelir has exactly three, `{PROVIDER_OPENROUTER}`, `{PROVIDER_GO}` and `{PROVIDER_LOCAL}`"
     ))
 }
 
 /// An unknown `[providers.<name>]` table is the same error as an unknown
-/// `provider = "…"`: exactly two names exist, and neither is special.
+/// `provider = "…"`: exactly three names exist, and none is special.
 pub fn unknown_provider_table(name: &str) -> ConfigError {
     unknown_provider(name)
 }
@@ -159,6 +165,10 @@ pub(super) fn builtin_provider(name: &str) -> Option<RawProvider> {
             // `KELIR_GO_API_KEY` is the *override*; the default source is opencode's own store.
             key_env: Some(crate::provider::keys::GO_ENV.into()),
             session_header: Some("x-opencode-session".into()),
+            ..RawProvider::default()
+        }),
+        PROVIDER_LOCAL => Some(RawProvider {
+            base_url: Some(LOCAL_DEFAULT_BASE_URL.into()),
             ..RawProvider::default()
         }),
         _ => None,
