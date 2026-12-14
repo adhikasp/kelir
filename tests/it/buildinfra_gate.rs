@@ -131,8 +131,8 @@ fn the_nextest_profile_matches_the_gate_rules() {
         "the TUI suite is assigned to that group"
     );
     assert!(
-        config.contains("test(/^tui::/)"),
-        "the TUI tests are assigned by feature"
+        config.contains("test(/^tui::tui_pty/)"),
+        "the PTY tests are assigned by module"
     );
     // The process-heavy suites (they kill sessions and scan for surviving pids)
     // get the same treatment, at the measured cap.
@@ -151,6 +151,7 @@ fn the_nextest_profile_matches_the_gate_rules() {
         "resume::resume_jobs::",
         "resume::resume_edges::",
         "gates::",
+        "resume::gates_adversarial::",
     ] {
         assert!(
             config.contains(&format!("test(/^{module}/)")),
@@ -163,13 +164,16 @@ fn the_nextest_profile_matches_the_gate_rules() {
     // tests, so nextest will see that prefix.
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     for (module, filter) in [
-        ("tui_pty_cases", "test(/^tui::/)"),
+        ("tui_pty_cases", "test(/^tui::tui_pty/)"),
+        ("tui_scroll", "test(/^tui::tui_scroll::full_screen/)"),
+        ("cli_status", "test(/^cli::cli_status::/)"),
         ("bg_promotion", "test(/^bg::/)"),
         ("tools_process", "test(/^tools::tools_process::/)"),
         ("tools_bg", "test(/^tools::tools_bg::/)"),
         ("resume_jobs", "test(/^resume::resume_jobs::/)"),
         ("resume_edges", "test(/^resume::resume_edges::/)"),
         ("gates_core", "test(/^gates::/)"),
+        ("gates_adversarial", "test(/^resume::gates_adversarial::/)"),
     ] {
         assert!(config.contains(filter), "{filter} is in a test group");
         let source = root.join("tests/it").join(format!("{module}.rs"));

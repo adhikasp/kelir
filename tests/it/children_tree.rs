@@ -85,6 +85,19 @@ impl Family {
             .await
     }
 
+    /// Run a root session whose command starts ten or sixteen children: on a
+    /// loaded CI runner that is minutes of process spawning, not the shared 90 s.
+    pub(super) async fn run_heavy(&self, mock: &Mock, task: &str) -> Output {
+        self.sandbox
+            .kelir_with_ceiling(
+                &mock.base_url(),
+                &["run", "--json", task],
+                &[],
+                Duration::from_secs(240),
+            )
+            .await
+    }
+
     /// Every session's events, keyed by the task that opened it.
     pub(super) fn by_task(&self) -> Vec<(String, String, Vec<Value>)> {
         self.sandbox
@@ -412,7 +425,7 @@ async fn the_eleventh_live_child_of_one_agent_is_refused_and_nothing_outlives_th
     })
     .await;
     let family = Family::new("");
-    let out = family.run(&mock, "ROOT").await;
+    let out = family.run_heavy(&mock, "ROOT").await;
     assert_eq!(out.code, 0, "stderr: {}", out.stderr);
     let (_, root) = family.session_for("ROOT");
     let lines = result_of_call(&root, "call_loop");
@@ -471,7 +484,7 @@ async fn the_seventeenth_live_descendant_is_refused() {
     })
     .await;
     let family = Family::new("");
-    let out = family.run(&mock, "ROOT").await;
+    let out = family.run_heavy(&mock, "ROOT").await;
     assert_eq!(out.code, 0, "stderr: {}", out.stderr);
     let (_, nest) = family.session_for("NEST");
     let lines = result_of_call(&nest, "call_nest");

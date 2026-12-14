@@ -234,6 +234,27 @@ pub(super) fn drive_pty_in_idle_or_turn(
         }
         false
     };
+    // The composer shows its first letter capitalised (`hello` is painted as
+    // `Hello`) and ConPTY inserts cursor moves between runs, so compare the
+    // visible text with case and whitespace removed.
+    let wait_for_echo = |screen: &Arc<Mutex<Vec<u8>>>, needle: &str, limit: Duration| -> bool {
+        let compact = |text: &str| -> String {
+            text.chars()
+                .filter(|c| !c.is_whitespace())
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        let needle = compact(needle);
+        let deadline = Instant::now() + limit;
+        while Instant::now() < deadline {
+            let raw = text(screen);
+            if compact(&plain(&raw)).contains(&needle) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    };
 
     let send = |bytes: &[u8]| {
         let mut out = writer.lock().unwrap();
@@ -297,7 +318,7 @@ pub(super) fn drive_pty_in_idle_or_turn(
         }
         if let Some(message) = message {
             send(message);
-            let _ = wait_for(&screen, input.message_echo, Duration::from_secs(20));
+            let _ = wait_for_echo(&screen, input.message_echo, Duration::from_secs(20));
             send(input.submit);
         }
         typed = true;

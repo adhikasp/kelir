@@ -7,6 +7,12 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # CI compiles from a restored cache and never benefits from incremental
+  # fragments; full debug info is most of the compile and link time on the
+  # 4-core runners (tests keep line tables locally via Cargo.toml).
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
   test:
@@ -72,5 +78,5 @@ jobs:
         # test; bash -e fails the step on either.
         shell: bash
         run: |
-          cargo nextest run --no-fail-fast -j 4
+          cargo nextest run --no-fail-fast --profile ci
           cargo test --doc

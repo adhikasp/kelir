@@ -385,34 +385,43 @@ async fn r10_a_very_long_command_still_runs() {
 /// of durations around the promotion edge and check every request.
 #[tokio::test]
 async fn r13_a_wake_never_lands_between_the_results_of_one_batch() {
-    let mut worst: Option<String> = None;
+    let mut probes = tokio::task::JoinSet::new();
     for millis in [
         1000u64, 1010, 1020, 1030, 1040, 1050, 1060, 1080, 1100, 1130,
     ] {
-        let command = format!("sleep {}.{:03}", millis / 1000, millis % 1000);
-        let mock = Mock::start(vec![
-            Reply::Sse(sse(&two_tool_turn(
-                ("call_a", "bash", json!({"command": command})),
-                ("call_b", "bash", json!({"command": "echo second"})),
-            ))),
-            Reply::Sse(sse(&text_turn("done", 0))),
-        ])
-        .await;
-        let sandbox = Sandbox::new("promote_after = 1\n");
-        let run = sandbox
-            .kelir(&mock.base_url(), &["run", "--json", "go"], &[])
+        probes.spawn(async move {
+            let command = format!("sleep {}.{:03}", millis / 1000, millis % 1000);
+            let mock = Mock::start(vec![
+                Reply::Sse(sse(&two_tool_turn(
+                    ("call_a", "bash", json!({"command": command})),
+                    ("call_b", "bash", json!({"command": "echo second"})),
+                ))),
+                Reply::Sse(sse(&text_turn("done", 0))),
+            ])
             .await;
-        assert_eq!(run.code, 0, "{}", run.stderr);
-        let requests = mock.requests();
-        let last = requests.last().expect("a second request");
-        let roles = last.roles();
-        // After the assistant's tool_calls message, the next two must be tool.
-        if let Some(position) = roles.iter().position(|role| *role == "assistant") {
-            let next: Vec<&str> = roles.iter().skip(position + 1).take(2).copied().collect();
-            if next != ["tool", "tool"] {
-                worst = Some(format!("sleep {millis} ms: roles {roles:?}"));
-                break;
+            let sandbox = Sandbox::new("promote_after = 1\n");
+            let run = sandbox
+                .kelir(&mock.base_url(), &["run", "--json", "go"], &[])
+                .await;
+            assert_eq!(run.code, 0, "{}", run.stderr);
+            let requests = mock.requests();
+            let last = requests.last().expect("a second request");
+            let roles = last.roles();
+            // After the assistant's tool_calls message, the next two must be tool.
+            if let Some(position) = roles.iter().position(|role| *role == "assistant") {
+                let next: Vec<&str> = roles.iter().skip(position + 1).take(2).copied().collect();
+                if next != ["tool", "tool"] {
+                    return Some(format!("sleep {millis} ms: roles {roles:?}"));
+                }
             }
+            None
+        });
+    }
+    let mut worst: Option<String> = None;
+    while let Some(probe) = probes.join_next().await {
+        if let Some(found) = probe.expect("wake probe") {
+            worst = Some(found);
+            break;
         }
     }
     assert!(worst.is_none(), "{}", worst.unwrap_or_default());

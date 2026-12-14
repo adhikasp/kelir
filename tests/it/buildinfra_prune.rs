@@ -243,7 +243,7 @@ KELIR_GATE_LOCK="$L" bash '{gate_lock}' --timeout 40 -- echo WAITER-RAN > "$OUT"
 W=$!
 # Wait for the gate to announce that it is waiting, not for a clock: under load
 # the old fixed 30 s both wasted time and could still be too short. The message
-# is the gate's own first "waiting ... for the gate" line (it waits every 2 s).
+# is the gate's own first "waiting ... for the gate" line (it polls every 0.25 s).
 for _ in $(seq 1 100); do grep -q 'waiting .* for the gate' "$OUT" 2>/dev/null && break; sleep 0.1; done
 grep -q 'waiting .* for the gate' "$OUT" || {{ echo NO-WAIT; cat "$OUT"; exit 1; }}
 # A new holder takes the lock ... (the old owner record goes and the directory
@@ -251,8 +251,8 @@ grep -q 'waiting .* for the gate' "$OUT" || {{ echo NO-WAIT; cat "$OUT"; exit 1;
 # waiter, polling, legitimately took the free lock and the test mistook that for
 # a steal on a loaded box, STEER-9)
 rm -f "$L/owner"; touch "$L"
-# Give the waiter one full poll (the script naps 2 s between looks) plus slack.
-sleep 5                               # ... and has not written its owner file yet
+# Give the waiter one full poll (the script naps 0.25 s between looks) plus slack.
+sleep 1                               # ... and has not written its owner file yet
 if grep -q WAITER-RAN "$OUT"; then echo STOLEN; else echo KEPT; fi
 kill "$LIVE" 2>/dev/null; kill "$W" 2>/dev/null
 wait "$LIVE" 2>/dev/null; wait "$W" 2>/dev/null; true
@@ -283,7 +283,7 @@ fn a_killed_wrapper_does_not_hand_its_lock_to_the_next_gate() {
         r#"
 L='{lock}'; LOG='{log}'; : > "$LOG"
 KELIR_GATE_LOCK="$L" bash '{gate_lock}' --timeout 120 -- \
-  bash -c 'echo E-HOLD >> "$0"; sleep 6; echo X-HOLD >> "$0"' "$LOG" &
+  bash -c 'echo E-HOLD >> "$0"; sleep 3; echo X-HOLD >> "$0"' "$LOG" &
 H=$!
 for _ in $(seq 1 100); do [ -f "$L" ] && break; sleep 0.1; done
 gra=$(grep -l . "$L".grp.* 2>/dev/null | head -1)   # the command's grp record
@@ -386,7 +386,7 @@ fn a_live_holder_is_never_taken_over() {
 L='{base}/r.lock'
 read -r -a F <<< "$(cat /proc/$$/stat)"
 printf 'token live\npid %s\nstart %s\ncmd shell\nstarted x\n' "$$" "${{F[21]}}" > "$L"
-KELIR_GATE_LOCK="$L" bash '{gate_lock}' --timeout 4 -- echo NOT-RUN
+KELIR_GATE_LOCK="$L" bash '{gate_lock}' --timeout 1 -- echo NOT-RUN
 echo "exit=$?"
 "#
     );
@@ -409,7 +409,7 @@ fn an_outside_drivers_mkdir_lock_is_respected() {
     let script = format!(
         r#"
 L='{base}/d.lock'; mkdir "$L"
-KELIR_GATE_LOCK="$L" bash '{gate_lock}' --timeout 4 -- echo NOT-RUN
+KELIR_GATE_LOCK="$L" bash '{gate_lock}' --timeout 1 -- echo NOT-RUN
 echo "exit=$?"
 [ -d "$L" ] && echo STILL-THERE
 "#

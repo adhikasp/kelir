@@ -45,7 +45,9 @@ async fn hc_printing_a_huge_answer_fails_open_without_stalling_or_blowing_up() {
 
 #[tokio::test]
 async fn hc_valid_json_with_huge_labels_stays_one_bounded_line() {
-    let huge = "w".repeat(5_000_000);
+    // Still huge for a label, but small enough that a Windows `.cmd` fake
+    // prints it well inside the probe's 1 s budget on a loaded runner.
+    let huge = "w".repeat(100_000);
     let json = format!(
         r#"{{"address":"t9","labels":{{"herdr.space":"{huge}","herdr.tab":"b","where":"c"}}}}"#
     );

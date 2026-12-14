@@ -279,7 +279,7 @@ takeover() { # <reason>
 }
 
 wait_for_lock() {
-  local waited=0 noted=0 stale foreign foreign_noted=0
+  local waited_ms=0 noted=0 stale foreign foreign_noted=0 pause_ms=250
   while :; do
     if try_publish; then
       verdict_pending=0
@@ -301,8 +301,10 @@ wait_for_lock() {
         verdict_pending=0
       else
         # First look: a child may still be starting (it publishes its group
-        # before it execs). One more poll decides.
+        # before it execs). The confirmation look waits the old two seconds,
+        # so a slow prologue cannot be mistaken for a dead holder.
         verdict_pending=1
+        pause_ms=2000
       fi
     else
       foreign="1"
@@ -316,16 +318,21 @@ wait_for_lock() {
         echo "gate-lock: $lock holds no record this script wrote (an outside driver's lock?)." >&2
         echo "gate-lock: waiting for it; if no gate holds it, remove that path by hand (only then)." >&2
       }
-    elif [ "$noted" = 0 ] || { [ $((waited % 30)) -eq 0 ] && [ "$waited" -gt 0 ]; }; then
+    elif [ "$noted" = 0 ] || { [ $((waited_ms % 30000)) -eq 0 ] && [ "$waited_ms" -gt 0 ]; }; then
       noted=1 foreign_noted=0
-      echo "gate-lock: waiting ${waited}s for the gate (held by pid ${rec_pid:-unknown})" >&2
+      echo "gate-lock: waiting $((waited_ms / 1000))s for the gate (held by pid ${rec_pid:-unknown})" >&2
     fi
-    if [ "$timeout_s" != 0 ] && [ "$waited" -ge "$timeout_s" ]; then
-      echo "gate-lock: gave up after ${waited}s waiting for $lock" >&2
+    if [ "$timeout_s" != 0 ] && [ "$waited_ms" -ge $((timeout_s * 1000)) ]; then
+      echo "gate-lock: gave up after ${timeout_s}s waiting for $lock" >&2
       exit 75
     fi
-    nap 2
-    waited=$((waited + 2))
+    if [ "$pause_ms" = 2000 ]; then
+      nap 2
+    else
+      nap 0.25
+    fi
+    waited_ms=$((waited_ms + pause_ms))
+    pause_ms=250
   done
 }
 

@@ -114,7 +114,14 @@ fn drive(
         out.write_all(bytes).unwrap();
         out.flush().unwrap();
     };
+    let count = |needle: &str| -> usize {
+        String::from_utf8_lossy(&screen.lock().unwrap())
+            .matches(needle)
+            .count()
+    };
     assert!(has("kelir", crate::support::CEILING), "the TUI never drew");
+    let done = "\u{1b}]7501;state=done";
+    let mut done_seen = count(done);
     std::thread::sleep(Duration::from_millis(300));
     for i in 0..turns {
         if resize && i == 1 {
@@ -133,11 +140,22 @@ fn drive(
         send(format!("m{i}").as_bytes());
         std::thread::sleep(Duration::from_millis(30));
         send(b"\r");
-        // The answer is the unique token ANS<i>; the done record follows it.
-        assert!(
-            has(&format!("ANS{i}"), crate::support::CEILING),
-            "turn {i} never answered"
-        );
+        // Wait for the turn's done status record, not the answer token: the
+        // screen diff only writes the cells that changed, so a repainted
+        // answer is not contiguous in the raw byte stream.
+        let deadline = Instant::now() + crate::support::CEILING;
+        loop {
+            let seen = count(done);
+            if seen > done_seen {
+                done_seen = seen;
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "turn {i} never finished: no done status record"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     send(b"/quit");
     std::thread::sleep(Duration::from_millis(100));

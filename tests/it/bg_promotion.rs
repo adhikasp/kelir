@@ -30,7 +30,7 @@ fn pid_alive(pid: u32) -> bool {
             .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
             .output();
         match output {
-            Ok(output) => String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()),
+            Ok(output) => String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\"")),
             // No tasklist on this box: fall back to "assume it died", the
             // behavioural checks below are the real proof.
             Err(_) => false,
@@ -43,6 +43,16 @@ fn pid_alive(pid: u32) -> bool {
             .output()
             .map(|output| output.status.success())
             .unwrap_or(false)
+    }
+}
+
+/// Is `pid` still the process that started at `started`? A pid recycled by
+/// another process reports a different start time and is not the job's.
+#[cfg(windows)]
+fn same_process(pid: u32, started: Option<&str>) -> bool {
+    match started {
+        Some(started) => kelir::sys::proc::start_time_text(pid).as_deref() == Some(started),
+        None => pid_alive(pid),
     }
 }
 
@@ -789,7 +799,25 @@ async fn a_job_started_from_a_console_less_parent_runs_and_leaves_nothing_behind
         );
         let pid = status["pid"].as_u64().expect("the command's pid") as u32;
         let shim = status["shim"].as_u64().expect("the shim's pid") as u32;
-        assert!(!pid_alive(pid), "the command outlived its job (pid {pid})");
-        assert!(!pid_alive(shim), "the shim outlived its job (pid {shim})");
+        let pid_started = status["pid_started"].as_str();
+        let shim_started = status["shim_started"].as_str();
+        // The status file says `exited` when the shim observes the exit; the
+        // process objects can still be winding down on a loaded Windows box.
+        // Compare the recorded start time so a recycled pid is not mistaken
+        // for the job's own process.
+        wait_until(
+            "the job's pids to exit after its status says exited",
+            Duration::from_secs(10),
+            || !same_process(pid, pid_started) && !same_process(shim, shim_started),
+        )
+        .await;
+        assert!(
+            !same_process(pid, pid_started),
+            "the command outlived its job (pid {pid})"
+        );
+        assert!(
+            !same_process(shim, shim_started),
+            "the shim outlived its job (pid {shim})"
+        );
     }
 }

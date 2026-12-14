@@ -25,8 +25,14 @@ events = os.environ.get("MCP_CHAN_EVENTS", "")
 offset = 0
 last_check = 0.0
 # The poller thread and the request loop both write to stdout; one line must
-# never interleave with another.
+# never interleave with another. They both call poll(), so the offset read and
+# advance needs its own lock too.
 write_lock = threading.Lock()
+poll_lock = threading.Lock()
+# Channel notifications are user traffic: an MCP client is only listening for
+# them after the initialize handshake. The poller starts then, so an injected
+# message cannot race ahead of the initialize response and get dropped.
+ready = threading.Event()
 
 
 def send(message):
@@ -62,36 +68,50 @@ def tools():
 
 def poll():
     global offset, last_check
+    if not ready.is_set():
+        return
     now = time.monotonic()
     if now - last_check < 0.05:
         return
-    last_check = now
-    if not inbox:
+    if not poll_lock.acquire(blocking=False):
         return
     try:
-        with open(inbox, "r", encoding="utf-8") as handle:
-            handle.seek(offset)
-            chunk = handle.read()
-            offset = handle.tell()
-    except OSError:
-        return
-    for line in chunk.splitlines():
-        line = line.strip()
-        if not line:
-            continue
+        last_check = now
+        if not inbox:
+            return
         try:
-            message = json.loads(line)
-        except ValueError:
-            continue
-        send({
-            "jsonrpc": "2.0",
-            "method": "notifications/claude/channel",
-            "params": message,
-        })
-        note("inbound", message_id=message.get("message_id", ""))
+            with open(inbox, "rb") as handle:
+                handle.seek(offset)
+                chunk = handle.read()
+        except OSError:
+            return
+        # Only consume complete lines: a concurrent write can leave half a
+        # JSON line in the file, and advancing past it would drop the message.
+        end = chunk.rfind(b"\n")
+        if end < 0:
+            return
+        complete = chunk[:end + 1]
+        offset += len(complete)
+        for line in complete.decode("utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            send({
+                "jsonrpc": "2.0",
+                "method": "notifications/claude/channel",
+                "params": message,
+            })
+            note("inbound", message_id=message.get("message_id", ""))
+    finally:
+        poll_lock.release()
 
 
 def tick():
+    ready.wait()
     while True:
         time.sleep(0.05)
         poll()
@@ -127,6 +147,7 @@ def main():
                 },
             })
         elif method == "notifications/initialized":
+            ready.set()
             poll()
         elif method == "tools/list":
             send({"jsonrpc": "2.0", "id": mid, "result": {"tools": tools()}})

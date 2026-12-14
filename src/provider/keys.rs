@@ -23,6 +23,15 @@ pub const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 /// can take several seconds to start even when the local store is healthy.
 pub const OPENCODE_STORE_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The store read timeout: [`OPENCODE_STORE_TIMEOUT`], unless a test shortened it.
+pub fn opencode_store_timeout() -> Duration {
+    crate::envs::var("KELIR_TEST_STORE_TIMEOUT_MS")
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or(OPENCODE_STORE_TIMEOUT)
+}
+
 /// How long a provider's `refresh_cmd` may take. It is a real model call (`opencode run` on a free
 /// model), not a store read, so the 5 s `AUTH_TIMEOUT` is too tight; this is still a bound, not an
 /// expectation. Past it the tree is killed and the store is read anyway: an expired entry then
@@ -176,7 +185,7 @@ pub fn resolve(provider: &mut ProviderConfig) -> Result<Credential, String> {
             .map(String::as_str)
             .eq(["opencode", "auth", "export", "opencode"]);
         let timeout = if is_store_read {
-            OPENCODE_STORE_TIMEOUT
+            opencode_store_timeout()
         } else {
             AUTH_TIMEOUT
         };

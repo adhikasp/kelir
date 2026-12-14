@@ -70,8 +70,10 @@ the value; `session_started.key_origin` records the same.
 | variable | effect |
 |---|---|
 | `KELIR_TEST_NOTIFY_TIMEOUT_MS` | shorten the 30 s notify-hook timeout (the job tests) |
+| `KELIR_TEST_STORE_TIMEOUT_MS` | shorten the 30 s opencode credential-store read timeout (the provider tests) |
 | `KELIR_TEST_TODAY` | `YYYY-MM-DD` replaces today's UTC date: a new session's system prompt and the date-change source of a resume (the job tests) |
 | `KELIR_TEST_GATE_TIMEOUT_MS` | shorten the 30 s gate timeout (the gate tests; a timed-out gate fails open) |
+| `KELIR_TEST_IPC_TIMEOUT_MS` | shorten the 10 s session IPC round-trip timeout (the kill fallback tests) |
 | `KELIR_TEST_CRASH_AT` | abort at a named point (`before_append`, …): the crash tests |
 | `KELIR_TEST_PANIC` | panic once the TUI owns the terminal, to prove the restore path |
 | `KELIR_TEST_SHELL_RAW` | `cr`: send a POSIX script raw, keeping CRLF terminators |

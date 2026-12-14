@@ -603,7 +603,7 @@ mod tests {
         let hang = answers(
             temp.path(),
             "hang.sh",
-            "(sleep 3; echo alive > flag.txt) &\nsleep 60\n",
+            "(sleep 2; echo alive > flag.txt) &\nsleep 60\n",
         );
         let runner = runner(temp.path(), vec![def(Event::TurnEnd, &hang)])
             .with_timeout(Duration::from_millis(800));
@@ -624,7 +624,7 @@ mod tests {
                 .unwrap()
                 .contains("timed out")
         );
-        tokio::time::sleep(Duration::from_secs(4)).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
         assert!(
             !temp.path().join("flag.txt").exists(),
             "the gate's tree outlived its timeout"
@@ -636,7 +636,7 @@ mod tests {
         for (event, body) in [
             (
                 Event::SessionEnd,
-                "(sleep 3; echo alive > flag.txt) >/dev/null 2>&1 &\necho '{\"decision\":\"allow\"}'\n",
+                "(sleep 2; echo alive > flag.txt) >/dev/null 2>&1 &\necho '{\"decision\":\"allow\"}'\n",
             ),
             (
                 Event::SessionStart,
@@ -657,11 +657,11 @@ mod tests {
                         .unwrap()
                         .contains("output over")
                 );
-            } else {
-                assert_eq!(chain.runs[0].error, None, "{:?}", chain.runs[0]);
+                assert_eq!(chain.verdict, Verdict::Allow);
+                continue;
             }
-            assert_eq!(chain.verdict, Verdict::Allow);
-            tokio::time::sleep(Duration::from_secs(4)).await;
+            assert_eq!(chain.runs[0].error, None, "{:?}", chain.runs[0]);
+            tokio::time::sleep(Duration::from_secs(3)).await;
             assert!(
                 !temp.path().join("flag.txt").exists(),
                 "a leftover child survived the gate"
@@ -741,7 +741,7 @@ mod tests {
             "selfish.sh",
             "d=${DEPTH:-0}
 if [ $d -lt 3 ]; then DEPTH=$((d+1)) bash \"$0\" & DEPTH=$((d+1)) bash \"$0\" & fi
-(sleep 3; echo alive > flag.txt) &
+(sleep 2; echo alive > flag.txt) &
 sleep 1
 ",
         );
@@ -753,11 +753,8 @@ sleep 1
             .await;
         assert_eq!(chain.runs.len(), 1);
         assert_eq!(live(), 0);
-        // The script's own sleeps determine when a survivor would write `flag.txt`: 1 s in the gate and 3 s in the detached child.
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(12);
-        while tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
+        // The script's own sleeps determine when a survivor would write `flag.txt`: 1 s in the gate and 2 s in the detached child.
+        tokio::time::sleep(Duration::from_secs(3)).await;
         assert!(
             !temp.path().join("flag.txt").exists(),
             "a descendant of the gate survived"

@@ -199,11 +199,11 @@ async fn a_hanging_store_read_is_stopped_within_its_longer_timeout() {
     let fake = Fake::new("[]", "[]", true);
     let mock = Mock::start(vec![]).await;
     let t = Instant::now();
-    let run = go(&mock, &fake, &[]).await;
+    let run = go(&mock, &fake, &[("KELIR_TEST_STORE_TIMEOUT_MS", "1000")]).await;
     let took = t.elapsed();
     assert_eq!(run.code, 2, "{}", run.stderr);
     assert!(
-        took < kelir::provider::keys::OPENCODE_STORE_TIMEOUT + Duration::from_secs(7),
+        took < Duration::from_millis(1000) + Duration::from_secs(7),
         "took {took:?}"
     );
     assert!(run.stderr.contains("did not answer"), "{}", run.stderr);
