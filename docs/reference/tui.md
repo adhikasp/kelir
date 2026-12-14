@@ -1,7 +1,7 @@
 # The TUI (keys, commands, states)
 
-Run `kelir` to open the terminal workspace. Its transcript stays in the
-application, not the terminal's scrollback.
+**Summary:** Run `kelir` to open a workspace with a transcript, composer, and status.
+**Read this when:** Using or changing the interactive terminal experience.
 
 ## Areas
 
