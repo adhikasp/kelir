@@ -104,9 +104,24 @@ impl Viewer {
         std::mem::take(&mut self.plain)
     }
 
-    /// The viewer's one-line state, from the same status the TUI uses.
+    /// Keep the explicit attach report's usage information without putting
+    /// that telemetry back on the interactive conversation screen.
     pub fn status_line(&self) -> String {
-        crate::tui::status_text(&self.app.status)
+        let status = &self.app.status;
+        let mut line = crate::tui::status_text(status);
+        if status.retrying.is_none() {
+            let count = status.last_prompt_tokens;
+            let count = if count < 1_000 {
+                count.to_string()
+            } else {
+                format!("{:.1}k", count as f64 / 1_000.0)
+            };
+            if !line.is_empty() {
+                line.push_str(" · ");
+            }
+            line.push_str(&format!("{count} tok in"));
+        }
+        line
     }
 }
 
@@ -449,7 +464,7 @@ mod tests {
             let _ = viewer.apply(&event(body));
         }
         assert_eq!(viewer.applied, 6);
-        assert!(viewer.status_line().contains("tok in"));
+        assert_eq!(viewer.status_line(), "a title · m · 10 tok in");
         assert!(!viewer.plain_lines().is_empty());
     }
 }

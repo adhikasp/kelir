@@ -398,10 +398,16 @@ fn every_tool_call_commits_its_line_without_a_fold() {
         });
     }
     let committed: Vec<String> = app.take_scroll().iter().map(line_text).collect();
-    assert_eq!(committed.len(), 3, "{committed:?}");
-    assert!(committed[0].contains("git --version"), "{committed:?}");
-    assert!(committed[1].contains("python --version"), "{committed:?}");
-    assert!(committed[2].contains("cargo fmt"), "{committed:?}");
+    assert_eq!(
+        committed,
+        [
+            "Kelir",
+            "  $ git --version",
+            "  $ python --version",
+            "  $ cargo fmt"
+        ],
+        "{committed:?}"
+    );
     assert!(
         !committed.iter().any(|row| row.contains("calls")),
         "{committed:?}"

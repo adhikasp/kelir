@@ -262,7 +262,7 @@ fn kelir_owns_tool_work_before_prose_and_after_a_follow_up() {
     app.push(Ev::Assistant {
         text: "Everything passed.".into(),
     });
-    let text = snap(&mut app, 80, 25);
+    let text = super::tui_output::render_into(&mut app, 80, 25);
     let rows: Vec<_> = text
         .lines()
         .map(str::trim)
