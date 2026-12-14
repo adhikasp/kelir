@@ -49,7 +49,10 @@ fn find_visits_matches_without_sending_or_editing_the_draft() {
     assert!(screen.contains("second match:"), "{screen}");
     key(&mut app, Key::Up);
     let screen = snap(&mut app, 48, 14);
-    assert!(screen.contains("1 of 2 matches"), "{screen}");
+    assert!(
+        screen.contains("1/2") && screen.contains("Up/Down"),
+        "{screen}"
+    );
     assert!(screen.contains("first match:"), "{screen}");
     // Enter moves the transcript, not the original draft.
     key(&mut app, Key::Enter);
