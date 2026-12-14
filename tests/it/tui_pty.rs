@@ -234,6 +234,21 @@ pub(super) fn drive_pty_in_idle_or_turn(
         }
         false
     };
+    // The composer shows its first letter capitalised (`hello` is painted as
+    // `Hello`), so the echo check cannot be case-sensitive.
+    let wait_for_echo = |screen: &Arc<Mutex<Vec<u8>>>, needle: &str, limit: Duration| -> bool {
+        let needle = needle.to_lowercase();
+        let deadline = Instant::now() + limit;
+        while Instant::now() < deadline {
+            let raw = text(screen);
+            if raw.to_lowercase().contains(&needle) || plain(&raw).to_lowercase().contains(&needle)
+            {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    };
 
     let send = |bytes: &[u8]| {
         let mut out = writer.lock().unwrap();
@@ -297,7 +312,7 @@ pub(super) fn drive_pty_in_idle_or_turn(
         }
         if let Some(message) = message {
             send(message);
-            let _ = wait_for(&screen, input.message_echo, Duration::from_secs(20));
+            let _ = wait_for_echo(&screen, input.message_echo, Duration::from_secs(20));
             send(input.submit);
         }
         typed = true;

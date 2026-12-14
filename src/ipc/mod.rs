@@ -46,6 +46,15 @@ pub const SOCKET_POINTER_FILE: &str = "sock.path";
 const PIPE_PREFIX: &str = "kelir-";
 /// How long a client waits for a connection or an answer.
 pub const IO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The IPC round-trip timeout: [`IO_TIMEOUT`], unless a test shortened it.
+pub fn io_timeout() -> Duration {
+    crate::envs::var("KELIR_TEST_IPC_TIMEOUT_MS")
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .filter(|ms| *ms > 0)
+        .map(Duration::from_millis)
+        .unwrap_or(IO_TIMEOUT)
+}
 pub const MAX_LINE: usize = 64 * 1024;
 /// How long a connection may sit without sending its request.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -513,7 +522,7 @@ where
     W: tokio::io::AsyncWrite + Unpin,
 {
     use tokio::io::AsyncWriteExt as _;
-    let sent = tokio::time::timeout(IO_TIMEOUT, async {
+    let sent = tokio::time::timeout(io_timeout(), async {
         write.write_all(out.as_bytes()).await?;
         write.flush().await
     })
@@ -572,7 +581,7 @@ pub async fn connect(dir: &Path, id: &str) -> Result<LocalStream, String> {
     let address = name(dir, id)?;
     let options = ConnectOptions::new().name(address);
     let connect = options.connect_tokio();
-    match tokio::time::timeout(IO_TIMEOUT, connect).await {
+    match tokio::time::timeout(io_timeout(), connect).await {
         Ok(Ok(stream)) => Ok(stream),
         Ok(Err(error)) => Err(error.to_string()),
         Err(_) => Err("connecting timed out".to_string()),
@@ -622,7 +631,7 @@ pub async fn request_with_token_file_within(
 /// cannot call it without shadowing their own `request` argument).
 async fn connect_and_send(dir: &Path, id: &str, request: &Request) -> Result<Response, String> {
     let stream = connect(dir, id).await?;
-    round_trip(stream, request, IO_TIMEOUT).await
+    round_trip(stream, request, io_timeout()).await
 }
 
 /// The same round trip to an address taken from `KELIR_SOCK`, so a process that only inherited the
@@ -634,7 +643,7 @@ pub async fn request_value(address: &str, request: &Request) -> Result<Response,
             .clone()
             .with_token(crate::sys::trust::token_from_env()),
     };
-    request_value_within(address, &sent, IO_TIMEOUT)
+    request_value_within(address, &sent, io_timeout())
         .await
         .map_err(|error| error.message().to_string())
 }
@@ -745,7 +754,7 @@ pub async fn connect_value(address: &str) -> Result<LocalStream, String> {
         ConnectOptions::new().name(name)
     };
     let connect = options.connect_tokio();
-    match tokio::time::timeout(IO_TIMEOUT, connect).await {
+    match tokio::time::timeout(io_timeout(), connect).await {
         Ok(Ok(stream)) => Ok(stream),
         Ok(Err(error)) => Err(error.to_string()),
         Err(_) => Err("connecting timed out".to_string()),

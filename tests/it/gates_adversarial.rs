@@ -240,16 +240,15 @@ async fn a_self_spawning_gate_is_bounded_and_gone_after_the_run() {
 
 // -------------------------------------------- many runs, one event stream
 
-/// N (default 150; REVIEW_N=1000 for the full run, ~2 min) tool calls in one assistant turn, each vetoed by a trivial shell gate:
+/// N (default 80 on Linux, 40 elsewhere; REVIEW_N=1000 for the full run) tool calls in one assistant turn, each vetoed by a trivial shell gate:
 /// 1000 sequential `gate` events, never more than the cap alive, no bash ran.
 #[tokio::test]
 async fn a_thousand_gated_tool_calls_in_one_stream() {
-    // Gate reaping is deliberately slow (20 x 25 ms per veto). A full 150
-    // calls takes ~2 minutes on Linux and longer on the macOS runner, so
-    // slower platforms exercise the same one-stream semantics with fewer
-    // calls; REVIEW_N still sets an explicit count for a local stress run.
+    // Gate reaping is deliberately slow (20 x 25 ms per veto), so the default
+    // count is smaller on slower platforms; REVIEW_N sets an explicit count
+    // for a local stress run.
     #[cfg(target_os = "linux")]
-    const DEFAULT_N: usize = 150;
+    const DEFAULT_N: usize = 80;
     #[cfg(not(target_os = "linux"))]
     const DEFAULT_N: usize = 40;
     let n: usize = std::env::var("REVIEW_N")

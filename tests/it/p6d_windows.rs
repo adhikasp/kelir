@@ -13,7 +13,7 @@ use serde_json::json;
 /// external `kelir kill` cannot get an answer from it.
 #[cfg(target_os = "linux")]
 fn slow_gate() -> &'static str {
-    "[gates]\nprompt_submit = 'python3 -c \"import time; time.sleep(12)\"'\n"
+    "[gates]\nprompt_submit = 'python3 -c \"import time; time.sleep(4)\"'\n"
 }
 
 #[cfg(target_os = "linux")]
@@ -32,7 +32,7 @@ async fn kill_a_session_stuck_in_a_slow_gate_from_a_terminal() {
         .kelir_with_ceiling(
             &mock.base_url(),
             &["kill", &live.id],
-            &[],
+            &[("KELIR_TEST_IPC_TIMEOUT_MS", "1000")],
             Duration::from_secs(25),
         )
         .await;
@@ -79,7 +79,7 @@ async fn kill_a_session_stuck_in_a_slow_gate_from_a_terminal() {
         "session {root} survived the external kill: {:?}",
         std::fs::read_to_string(format!("/proc/{root}/stat"))
     );
-    // The gate child sleeps 12 s: if the tree kill did not reach it, it
+    // The gate child sleeps 4 s: if the tree kill did not reach it, it
     // is still listed as a child of the session (or reparented to init)
     // well after the external kill returned. Unlike the root, the child
     // may need a short grace period to settle after SIGKILL.
@@ -122,7 +122,7 @@ async fn external_kill_refuses_a_pid_that_is_not_the_owner() {
         .kelir_with_ceiling(
             &mock.base_url(),
             &["kill", &live.id],
-            &[],
+            &[("KELIR_TEST_IPC_TIMEOUT_MS", "1000")],
             Duration::from_secs(25),
         )
         .await;

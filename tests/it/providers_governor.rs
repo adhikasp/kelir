@@ -80,7 +80,9 @@ async fn retry_after_zero_is_not_a_hot_loop() {
         &["run", "--json", "go"],
         &[],
         None,
-        "retry_max_wait = 600\nretry_max_attempts = 0\n",
+        // Eight attempts still prove the 250 ms floor (the run takes ~1.8 s,
+        // not milliseconds); the default 60 would spend 15 s on the clock.
+        "retry_max_wait = 600\nretry_max_attempts = 8\n",
     )
     .await;
     let elapsed = started.elapsed();

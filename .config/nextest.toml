@@ -20,17 +20,15 @@ slow-timeout = { period = "90s", terminate-after = 4 }
 # (buildinfra-review S5). The short period only has to notice, not to wait.
 leak-timeout = { period = "100ms", result = "fail" }
 
-# The TUI suite drives a real PTY, one process per test. Four of those at once
-# alongside the other suites is more load than the assertions expect: under it
-# e2e_tui::a_ctrl_c_before_the_first_message_does_not_stop_the_turn retried
-# (and that test also fails 1-in-6 on its own at -j1, so it is STEER-9's to fix;
-# this only keeps the gate from turning an existing flake into a red gate).
+# PTY tests drive a real terminal, one process per test, and the two cli_status
+# tests are the same kind (they fork the TUI in a pty). Four of those at once
+# alongside the other suites is more load than the assertions expect.
 # PTY tests get a group of their own, at most 2 at a time.
 [test-groups.pty]
 max-threads = 2
 
 [[profile.default.overrides]]
-filter = 'test(/^tui::/)'
+filter = 'test(/^tui::tui_pty/) | test(/^tui::tui_scroll::full_screen/) | test(/^cli::cli_status::/)'
 test-group = 'pty'
 
 # The three process-heavy suites whose *existing* flakes (STEER-9) are the ones
@@ -43,7 +41,7 @@ test-group = 'pty'
 max-threads = 2
 
 [[profile.default.overrides]]
-filter = 'test(/^bg::/) | test(/^tools::tools_bg::/) | test(/^tools::tools_process::/) | test(/^resume::resume_jobs::/) | test(/^resume::resume_edges::/) | test(/^gates::/)'
+filter = 'test(/^bg::/) | test(/^tools::tools_bg::/) | test(/^tools::tools_process::/) | test(/^resume::resume_jobs::/) | test(/^resume::resume_edges::/) | test(/^resume::gates_adversarial::/) | test(/^gates::/)'
 test-group = 'process-heavy'
 
 # CI runners are 4-core but the suite mostly waits on sleeps, pipes and child
@@ -53,7 +51,7 @@ test-group = 'process-heavy'
 # Windows CI).
 [profile.ci]
 inherits = "default"
-test-threads = 12
+test-threads = 16
 
 [test-groups.pty-ci]
 max-threads = 2
@@ -62,9 +60,9 @@ max-threads = 2
 max-threads = 4
 
 [[profile.ci.overrides]]
-filter = 'test(/^tui::/)'
+filter = 'test(/^tui::tui_pty/) | test(/^tui::tui_scroll::full_screen/) | test(/^cli::cli_status::/)'
 test-group = 'pty-ci'
 
 [[profile.ci.overrides]]
-filter = 'test(/^bg::/) | test(/^tools::tools_bg::/) | test(/^tools::tools_process::/) | test(/^resume::resume_jobs::/) | test(/^resume::resume_edges::/) | test(/^gates::/)'
+filter = 'test(/^bg::/) | test(/^tools::tools_bg::/) | test(/^tools::tools_process::/) | test(/^resume::resume_jobs::/) | test(/^resume::resume_edges::/) | test(/^resume::gates_adversarial::/) | test(/^gates::/)'
 test-group = 'process-heavy-ci'
