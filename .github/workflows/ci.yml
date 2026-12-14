@@ -47,6 +47,12 @@ jobs:
           test -n "$pin"
           echo "pin=$pin" >> "$GITHUB_OUTPUT"
 
+      - name: Cache Rust toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.rustup/toolchains/${{ steps.toolchain.outputs.pin }}*
+          key: rustup-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.pin }}
+
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ steps.toolchain.outputs.pin }}
@@ -76,7 +82,7 @@ jobs:
   # Intel macOS image: `macos-latest` is arm64, whose hosted capacity backlog
   # has been cancelling queued jobs after 15 minutes.
   test:
-    name: ${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }}
+    name: ${{ matrix.os }}${{ matrix.label || '' }} ${{ matrix.shard }}/${{ matrix.shards }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -86,8 +92,11 @@ jobs:
           - { os: ubuntu-latest, shard: 2, shards: 4, threads: 16 }
           - { os: ubuntu-latest, shard: 3, shards: 4, threads: 16 }
           - { os: ubuntu-latest, shard: 4, shards: 4, threads: 16 }
-          - { os: macos-15-intel, shard: 1, shards: 2, threads: 8 }
-          - { os: macos-15-intel, shard: 2, shards: 2, threads: 8 }
+          - { os: macos-15-intel, label: " it", target: "--test it", shard: 1, shards: 4, threads: 8 }
+          - { os: macos-15-intel, label: " it", target: "--test it", shard: 2, shards: 4, threads: 8 }
+          - { os: macos-15-intel, label: " it", target: "--test it", shard: 3, shards: 4, threads: 8 }
+          - { os: macos-15-intel, label: " it", target: "--test it", shard: 4, shards: 4, threads: 8 }
+          - { os: macos-15-intel, label: " lib", target: "--lib", shard: 1, shards: 1, threads: 8 }
           - { os: windows-latest, shard: 1, shards: 4, threads: 16 }
           - { os: windows-latest, shard: 2, shards: 4, threads: 16 }
           - { os: windows-latest, shard: 3, shards: 4, threads: 16 }
@@ -104,6 +113,12 @@ jobs:
           pin="$(awk -F'"' '/^channel[[:space:]]*=/ {print $2; exit}' rust-toolchain.toml)"
           test -n "$pin"
           echo "pin=$pin" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Rust toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.rustup/toolchains/${{ steps.toolchain.outputs.pin }}*
+          key: rustup-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.pin }}
 
       - uses: dtolnay/rust-toolchain@master
         with:
@@ -122,4 +137,4 @@ jobs:
           # The Intel macOS runner is the slowest box and flaked under 16
           # concurrent test processes; 8 keeps it busy without starving IPC.
           NEXTEST_TEST_THREADS: ${{ matrix.threads }}
-        run: cargo nextest run --no-fail-fast --profile ci --partition count:${{ matrix.shard }}/${{ matrix.shards }}
+        run: cargo nextest run --no-fail-fast --profile ci ${{ matrix.target }} --partition count:${{ matrix.shard }}/${{ matrix.shards }}
