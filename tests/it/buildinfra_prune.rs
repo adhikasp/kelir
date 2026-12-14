@@ -287,7 +287,7 @@ L='{lock}'; LOG='{log}'; OUT='{out_file}'; GO='{go}'; : > "$LOG"; : > "$OUT"
 KELIR_GATE_LOCK="$L" bash '{gate_lock}' --timeout 120 -- \
   bash -c 'echo E-HOLD >> "$0"; while [ ! -f "$1" ]; do sleep 0.05; done; echo X-HOLD >> "$0"' "$LOG" "$GO" &
 H=$!
-for _ in $(seq 1 100); do [ -f "$L" ] && break; sleep 0.1; done
+for _ in $(seq 1 100); do grep -q E-HOLD "$LOG" 2>/dev/null && break; sleep 0.1; done
 gra=$(grep -l . "$L".grp.* 2>/dev/null | head -1)   # the command's grp record
 pg=$(sed -n 's/^pgid //p' "$gra" 2>/dev/null | head -1)
 kill -9 "$H"                                        # wrapper dies, command lives
