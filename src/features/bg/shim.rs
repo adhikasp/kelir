@@ -295,7 +295,12 @@ pub async fn shim_main(args: BgShimArgs) -> u8 {
             kill_tree(std::process::id(), &args.job);
             return 1;
         }
-        tokio::time::sleep(POLL).await;
+        // Wake on exit without waiting a full poll. Tokio caches the exit
+        // status for try_wait above. Keep polling for promotion and owner death.
+        tokio::select! {
+            Ok(_) = child.wait() => {}
+            _ = tokio::time::sleep(POLL) => {}
+        }
     }
 }
 
