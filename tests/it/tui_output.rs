@@ -162,12 +162,13 @@ fn snapshot_the_idle_viewport() {
     let rows: Vec<&str> = screen.lines().collect();
     assert_eq!(rows.len(), SCREEN as usize, "a full screen: {screen:?}");
     assert!(
-        rows.iter().any(|r| r.starts_with(" ● idle · ready")),
+        rows.iter().any(|r| r.starts_with(" ● idle")),
         "state row: {screen:?}"
     );
     assert!(rows.contains(&"› Message Kelir"));
     assert!(rows[0].contains("kelir / Session"));
-    assert!(facts_row(&screen).starts_with("0 tok in"));
+    assert_eq!(facts_row(&screen), "");
+    assert!(!screen.contains("tok in"));
     assert!(rows.last().unwrap().contains("/ commands"));
     assert!(rows.last().unwrap().contains("F1 help"));
 }
@@ -247,7 +248,7 @@ fn snapshot_an_error() {
     assert!(state.contains("error"), "{screen:?}");
     assert!(state.contains("provider said no"), "{screen:?}");
     let facts = facts_row(&screen);
-    assert_eq!(facts.trim(), "test/model · 0 tok in", "{facts:?}");
+    assert_eq!(facts.trim(), "test/model", "{facts:?}");
 }
 
 /// Ctrl-O: an identified, read-only output panel with its own close hint.
@@ -314,7 +315,7 @@ fn snapshot_a_long_editor_line_wraps_across_its_rows() {
         "{}",
         rows[prompt + 1]
     );
-    assert_eq!(rows[prompt + 2], "0 tok in", "{}", rows[prompt + 2]);
+    assert_eq!(rows[prompt + 2], "", "{}", rows[prompt + 2]);
     assert!(rows.iter().any(|r| r.contains("idle")), "{screen:?}");
 }
 

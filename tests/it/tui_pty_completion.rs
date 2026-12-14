@@ -283,7 +283,7 @@ fn composer_and_facts(screen: &str, draft: &str) -> bool {
         .map(str::trim_end)
         .collect::<Vec<_>>()
         .get(1..)
-        == Some(&["0 tok in", draft])
+        == Some(&["test/model", draft])
 }
 
 #[test]

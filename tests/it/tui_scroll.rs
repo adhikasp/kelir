@@ -341,14 +341,14 @@ fn drive_full_screen_pty(
     send(b"\x1b[6~");
     let down_one = wait_screen(0, 30, 90, "SECOND_ANSWER");
     assert!(
-        down_one.contains("SECOND_PROMPT"),
-        "second prompt not visible: {down_one:?}"
+        !down_one.contains("FIRST_ANSWER"),
+        "PageDown did not leave the first turn: {down_one:?}"
     );
     send(b"\x1b[6~");
     let down_two = wait_screen(0, 30, 90, "THIRD_ANSWER");
     assert!(
-        down_two.contains("THIRD_PROMPT"),
-        "last prompt not visible: {down_two:?}"
+        !down_two.contains("FIRST_ANSWER"),
+        "PageDown did not advance to the last turn: {down_two:?}"
     );
 
     // Resize the real pty: the app reflows the owned transcript and keeps the

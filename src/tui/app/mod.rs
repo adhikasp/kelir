@@ -126,8 +126,6 @@ pub struct App {
     /// Matched by text, not by position: a gate or child message between the
     /// echo and its log event must not swallow the wrong row.
     own_user_echoes: Vec<String>,
-    turn_steps: u32,
-    turn_tokens: u64,
     /// Index of the paused/error summary row; it belongs to one turn only.
     summary_entry: Option<usize>,
     pub frame: u64,
@@ -202,8 +200,6 @@ impl App {
             calls: HashMap::new(),
             call_starts: HashMap::new(),
             own_user_echoes: Vec::new(),
-            turn_steps: 0,
-            turn_tokens: 0,
             summary_entry: None,
             frame: 0,
             seen_images: HashMap::new(),

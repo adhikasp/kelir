@@ -181,15 +181,22 @@ async fn the_idle_status_line_stays_calm_even_with_a_cap() {
     let state = temp.path().join("state");
     let base_url = mock.base_url();
     let run = tokio::task::spawn_blocking(move || {
-        drive_in_a_pty(cwd, config, state, base_url, b"", vec!["0 tok in".into()])
+        drive_in_a_pty(
+            cwd,
+            config,
+            state,
+            base_url,
+            b"",
+            vec!["Message Kelir".into(), "test/model".into()],
+        )
     })
     .await
     .expect("the pty driver");
 
     assert_eq!(run.code, 0, "screen: {:?}", run.screen);
     assert!(
-        run.screen.contains("0 tok in"),
-        "the idle line is phase, model and tokens: {:?}",
+        !run.screen.contains("tok in"),
+        "the idle line does not show token counts: {:?}",
         run.screen
     );
     // And the banner names the cap too, so the two never disagree.

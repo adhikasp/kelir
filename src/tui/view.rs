@@ -33,15 +33,6 @@ pub const FRAME_MIN: Duration = Duration::from_millis(33);
 /// Editor rows never exceed this, even for a pasted paragraph.
 pub const MAX_EDITOR_ROWS: u16 = 12;
 
-/// Token counts as humans read them: `999`, `1.5k`, `12.1k`.
-pub fn tokens(count: u64) -> String {
-    if count < 1000 {
-        count.to_string()
-    } else {
-        format!("{:.1}k", count as f64 / 1000.0)
-    }
-}
-
 pub fn status_text(status: &Status) -> String {
     let word = status_word(status);
     if let Some((line, until)) = &status.retrying {
@@ -69,45 +60,25 @@ fn status_word(status: &Status) -> &'static str {
     }
 }
 
-/// The facts row when nothing is waiting: the session's own words, the model
-/// and the input tokens of the last request (not the running sum).
+/// Identity, not telemetry. Show the full model when there's room, but
+/// keep the session title in view when the two don't fit side by side.
 fn facts_text(status: &Status) -> String {
-    let mut parts = Vec::new();
-    if !status.title.is_empty() {
-        parts.push(status.title.clone());
-    }
-    if !status.model.is_empty() {
-        parts.push(status.model.clone());
-    }
-    parts.push(format!("{} tok in", tokens(status.last_prompt_tokens)));
-    parts.join(" · ")
+    [status.title.as_str(), status.model.as_str()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
-/// The facts row trimmed for a narrow pane.
 pub fn facts_for_width(status: &Status, width: usize) -> String {
     let full = status_text(status);
-    if scrollback::display_width(&full) <= width {
-        return full;
+    if status.retrying.is_none()
+        && !status.title.is_empty()
+        && scrollback::display_width(&full) > width
+    {
+        return fit(&status.title, width);
     }
-    let shorter = status_text(&Status {
-        model: String::new(),
-        ..status.clone()
-    });
-    if scrollback::display_width(&shorter) <= width {
-        return shorter;
-    }
-    fit(
-        &format!(
-            "{} · {} tok in",
-            if status.title.is_empty() {
-                "kelir".to_string()
-            } else {
-                status.title.clone()
-            },
-            tokens(status.last_prompt_tokens)
-        ),
-        width,
-    )
+    fit(&full, width)
 }
 
 /// The wait line as the pane shows it: typing `stop` into this prompt sends a

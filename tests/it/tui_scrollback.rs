@@ -183,10 +183,14 @@ fn every_failure_in_a_fold_keeps_its_line_and_tail() {
         "no fold: {scroll:?}"
     );
     assert_eq!(
-        scroll.iter().filter(|r| r.contains("4 B")).count(),
+        scroll
+            .iter()
+            .filter(|r| r.trim_start().starts_with("$ "))
+            .count(),
         6,
         "one line per call: {scroll:?}"
     );
+    assert!(!scroll.iter().any(|r| r.contains("4 B")), "{scroll:?}");
     for (cmd, code) in [("first-fail", "exit 2"), ("second-fail", "exit 7")] {
         let at = scroll
             .iter()
@@ -244,7 +248,13 @@ fn an_edit_inside_a_fold_keeps_its_own_line() {
         "the file change is named in the transcript (F-edit): {scroll:?}"
     );
     assert_eq!(
-        scroll.iter().filter(|r| r.contains("4 B")).count(),
+        scroll
+            .iter()
+            .filter(|r| {
+                let line = r.trim_start();
+                line.starts_with("$ ") || line.starts_with("edit ")
+            })
+            .count(),
         3,
         "one line per call: {scroll:?}"
     );
@@ -304,7 +314,7 @@ fn a_streaming_delta_commits_the_fold_before_its_own_rows() {
     scroll.extend(live);
     let last_call = scroll
         .iter()
-        .rposition(|r| r.contains("4 B"))
+        .rposition(|r| r.trim_start().starts_with("$ "))
         .expect("call lines");
     let first = scroll
         .iter()
@@ -348,10 +358,16 @@ fn outcome_lines_exist_only_for_turns_that_need_a_human() {
             final_text: "answer".into(),
         });
         let scroll = rows(&mut app);
-        let has = scroll.iter().any(|r| r.contains("1 step"));
+        let has = scroll.iter().any(|r| {
+            ["Run paused", "Run stopped", "Run failed"]
+                .iter()
+                .any(|label| r.contains(label))
+        });
         assert_eq!(has, expect_line, "{outcome}: {scroll:?}");
         assert!(
-            !scroll.iter().any(|r| r.contains('$') || r.contains('%')),
+            !scroll
+                .iter()
+                .any(|r| r.contains('$') || r.contains('%') || r.contains(" tok")),
             "{outcome}: {scroll:?}"
         );
         if outcome == "done" {
@@ -363,13 +379,15 @@ fn outcome_lines_exist_only_for_turns_that_need_a_human() {
 
 /// The facts row never grows a step/cache part and never exceeds its width.
 #[test]
-fn the_facts_row_is_phase_model_tokens_at_every_width() {
+fn the_facts_row_is_identity_not_telemetry_at_every_width() {
     let status = Status {
         provider: "openrouter".into(),
         model: "deepseek/deepseek-v4.1-flash-1017".into(),
         step: 9,
         turn_steps: 4,
         limit: Some(5),
+        title: "Investigate the build".into(),
+        last_prompt_tokens: 12_000,
         prompt_tokens: 12_000,
         completion_tokens: 500,
         cached_tokens: 9_000,
@@ -377,7 +395,12 @@ fn the_facts_row_is_phase_model_tokens_at_every_width() {
         ..Status::default()
     };
     let full = status_text(&status);
-    for banned in ["step", "cache", "$", "%"] {
+    assert_eq!(
+        full,
+        "Investigate the build · deepseek/deepseek-v4.1-flash-1017"
+    );
+    assert_eq!(facts_for_width(&status, 24), "Investigate the build");
+    for banned in ["step", "cache", "$", "%", "tok"] {
         assert!(!full.contains(banned), "{full}");
     }
     for width in [120usize, 80, 60, 40, 30, 20, 12, 8] {

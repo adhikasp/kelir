@@ -63,7 +63,7 @@ pub fn error_event(message: impl Into<String>) -> crate::log::event::LogEvent {
 
 pub use view::{
     COMPLETION_MARK, POPUP_ROWS, PROMPT_WIDTH, call_head, call_label, facts_for_width, fit,
-    last_line, read_tail, render, status_text, tokens, tui_wait_line,
+    last_line, read_tail, render, status_text, tui_wait_line,
 };
 
 /// The one channel from the session to the view. Log events are the source of

@@ -112,13 +112,16 @@ fn a_folded_group_precedes_multi_block_prose() {
     let scroll: Vec<String> = app.take_scroll().iter().map(line_text).collect();
     let last_call = scroll
         .iter()
-        .rposition(|l| l.contains("4 B"))
+        .rposition(|l| l.trim_start().starts_with("$ "))
         .expect("four call lines");
     let first = scroll.iter().position(|l| l.contains("First paragraph"));
     assert!(first.is_some(), "{scroll:?}");
     assert!(last_call < first.unwrap(), "{scroll:?}");
     assert_eq!(
-        scroll.iter().filter(|l| l.contains("4 B")).count(),
+        scroll
+            .iter()
+            .filter(|l| l.trim_start().starts_with("$ "))
+            .count(),
         4,
         "{scroll:?}"
     );

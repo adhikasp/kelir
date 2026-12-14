@@ -149,7 +149,7 @@ impl App {
         match live {
             Live::Delta(text) => {
                 self.status.phase = Phase::Working;
-                self.activity.text(now, text.chars().count());
+                self.activity.text(now);
                 self.clear_draft();
                 for closed in self.stream.push_blocks(&text) {
                     self.commit_closed(closed);
@@ -256,7 +256,6 @@ impl App {
                 self.status.provider = provider.clone();
                 self.status.model = model.clone();
                 self.status.turn_steps += 1;
-                self.turn_steps = self.status.turn_steps;
                 if let Some(index) = self.summary_entry.take()
                     && index < self.entries.len()
                 {
