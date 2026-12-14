@@ -6,7 +6,7 @@
 #![allow(clippy::pedantic, clippy::nursery)]
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::support::*;
 
@@ -71,7 +71,7 @@ fn write_shim(dir: &Path, hang: bool) {
     {
         let store = dir.to_string_lossy().into_owned();
         let sleep = if hang {
-            "ping -n 31 127.0.0.1 >nul\r\n"
+            "ping -n 61 127.0.0.1 >nul\r\n"
         } else {
             ""
         };
@@ -87,7 +87,7 @@ fn write_shim(dir: &Path, hang: bool) {
     #[cfg(not(windows))]
     {
         let store = dir.to_string_lossy().replace('\\', "/");
-        let sleep = if hang { "sleep 30\n" } else { "" };
+        let sleep = if hang { "sleep 60\n" } else { "" };
         let body = format!(
             "#!/bin/sh\necho x >> '{store}/count.txt'\n{sleep}\
              if [ -e '{store}/ran' ]; then cat '{store}/second.json'; \
@@ -195,15 +195,24 @@ async fn an_env_key_echoed_by_the_provider_is_redacted() {
 }
 
 #[tokio::test]
-async fn hanging_helper_is_stopped_within_the_timeout() {
+async fn a_hanging_store_read_is_stopped_within_its_longer_timeout() {
     let fake = Fake::new("[]", "[]", true);
     let mock = Mock::start(vec![]).await;
     let t = Instant::now();
     let run = go(&mock, &fake, &[]).await;
     let took = t.elapsed();
     assert_eq!(run.code, 2, "{}", run.stderr);
-    assert!(took.as_secs() < 12, "took {took:?}");
+    assert!(
+        took < kelir::provider::keys::OPENCODE_STORE_TIMEOUT + Duration::from_secs(7),
+        "took {took:?}"
+    );
     assert!(run.stderr.contains("did not answer"), "{}", run.stderr);
+    assert!(
+        run.stderr.contains("credential state is unknown"),
+        "{}",
+        run.stderr
+    );
+    assert!(!run.stderr.contains("auth login"), "{}", run.stderr);
     assert_eq!(mock.request_count(), 0);
 }
 
