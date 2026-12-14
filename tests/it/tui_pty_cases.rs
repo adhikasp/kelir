@@ -454,6 +454,13 @@ async fn shortcut_sheet_keeps_the_draft_and_ignores_keys_until_closed() {
     .unwrap();
     let state = temp.path().join("state");
     let base = mock.base_url();
+    // Windows ConPTY + crossterm reads Win32 key records, not CSI-u bytes;
+    // a bare ESC closes the panel there.
+    let close: &[u8] = if cfg!(windows) {
+        b"do not send\r\x1b".as_slice()
+    } else {
+        b"do not send\r\x1b[27u".as_slice()
+    };
     let run = tokio::task::spawn_blocking(move || {
         drive_pty_in_idle_or_turn(
             cwd,
@@ -466,7 +473,7 @@ async fn shortcut_sheet_keeps_the_draft_and_ignores_keys_until_closed() {
             PtyInput {
                 submit: b"\r",
                 message_echo: "hello there",
-                panel: Some(("Write & steer", b"do not send\r\x1b[27u", "› draft:")),
+                panel: Some(("Write & steer", close, "› draft:")),
             },
         )
     })
