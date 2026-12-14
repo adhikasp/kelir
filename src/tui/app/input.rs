@@ -42,10 +42,8 @@ impl App {
     }
 
     fn press_composer(&mut self, press: Press) {
-        // The popup owns three keys while it is open: Tab accepts the
-        // highlighted row, Up/Down walk the list (instead of the history), and
-        // Esc closes it instead of stopping the turn. Everything else edits the
-        // line and re-ranks the list afterwards.
+        // Tab fills, arrows browse instead of walking history, and Esc closes
+        // the popup. Enter in the model picker can submit a browsed row.
         match press {
             Press::Complete => {
                 self.accept_completion();
@@ -71,6 +69,14 @@ impl App {
                 return;
             }
             _ => {}
+        }
+        if matches!(press, Press::Edit(Key::Enter))
+            && self
+                .completion
+                .as_ref()
+                .is_some_and(Completion::enter_picks_model)
+        {
+            self.accept_completion();
         }
         self.press_editor(press);
         self.refresh_completion();
@@ -238,6 +244,11 @@ impl App {
             crate::tui::complete::context(&buffer, cursor)
                 .map(|context| Completion::new(&self.catalogue, context))
         };
+        let browsed_query = self
+            .completion
+            .as_ref()
+            .filter(|prior| prior.browsed)
+            .map(|prior| prior.context.query.clone());
         self.completion = next.and_then(|mut completion| {
             // Nothing matches: no popup. An empty box would still eat Tab,
             // Up and Esc, and say nothing.
@@ -253,6 +264,7 @@ impl App {
                 })
             {
                 completion.selected = at;
+                completion.browsed = browsed_query.as_ref() == Some(&completion.context.query);
             }
             Some(completion)
         });

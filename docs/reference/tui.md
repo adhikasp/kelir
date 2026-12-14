@@ -132,7 +132,7 @@ paused → `blocked`, error → `error`, done → `done`, idle → `idle`.
 | `/stop [reason]` | stop the turn now |
 | `/say-now <text>` (`/say_now`, `/now`) | stop the running calls, then send the message |
 | `/later <text>` | queue a message for the end of the turn |
-| `/model <p/m>` | swap provider/model for the rest of the session (Tab completes to any model the providers list). A bare `<model>` moves to the provider whose cached list names it: `/model tinsel-alpha` from a Go session runs `stealth/tinsel-alpha` on `openrouter`, and one `»` line says so |
+| `/model <p/m>` | swap provider/model for the rest of the session (Tab completes to any model the providers list). A bare `<model>` moves to the provider whose cached list names it: `/model tinsel-alpha` from a Go session runs `stealth/tinsel-alpha` on `openrouter`, and Kelir confirms once applied |
 | `/tools off\|on <name>` | disable or enable `bash`/`edit` |
 | `/compact [focus]` | summarise the earlier context |
 | `/expand n\|last` | append call `n`'s output here |
@@ -148,8 +148,8 @@ A call always prints one line, so there is no `/collapse`. A command with an inv
 Type `/` for commands and skills. `/skill ` and `/model ` narrow the list.
 Use ↑/↓ to browse, Tab to fill, and Esc to keep the draft and close the list.
 Matching accepts names or subsequences (`/cmp` finds `/compact`). Model rows show
-cached provider metadata such as context length and vision support; Tab fills
-a runnable `provider/model` target.
+the active model and provider details. Enter chooses the highlighted model
+when browsing; Tab fills its exact ID without applying it.
 
 ## Spacing
 

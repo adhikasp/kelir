@@ -348,6 +348,7 @@ pub struct Completion {
     pub rows: Vec<usize>,
     /// The highlighted row's position in `rows`.
     pub selected: usize,
+    pub browsed: bool,
 }
 
 impl Completion {
@@ -357,6 +358,7 @@ impl Completion {
             context,
             rows,
             selected: 0,
+            browsed: false,
         }
     }
 
@@ -366,8 +368,14 @@ impl Completion {
         if self.rows.is_empty() {
             return;
         }
+        self.browsed = true;
         let len = self.rows.len() as isize;
         self.selected = (self.selected as isize + step).rem_euclid(len) as usize;
+    }
+
+    /// An explicit model pick, rather than silently substituting a typed ID.
+    pub fn enter_picks_model(&self) -> bool {
+        self.context.argument == Argument::Model && (self.browsed || self.context.query.is_empty())
     }
 
     /// The catalogue index of the highlighted row.

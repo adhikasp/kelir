@@ -575,3 +575,36 @@ async fn a_builtin_skill_is_sent_as_its_text() {
         posted.request.args
     );
 }
+
+#[test]
+fn enter_picks_a_browsed_model_but_keeps_a_manually_typed_id() {
+    let (to_tui, _events) = tokio::sync::mpsc::unbounded_channel();
+    let (verbs, mut incoming) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App::new(60, 20, to_tui, verbs, String::new());
+    app.set_models(vec![
+        ModelRow {
+            provider: "local".into(),
+            id: "a".into(),
+            ..ModelRow::default()
+        },
+        ModelRow {
+            provider: "local".into(),
+            id: "b".into(),
+            ..ModelRow::default()
+        },
+    ]);
+    type_text(&mut app, "/model ");
+    app.press(Press::Edit(Key::Down));
+    assert!(snapshot(&mut app).contains("Enter choose"));
+    app.press(Press::Edit(Key::Enter));
+    let picked = incoming.try_recv().expect("the selected model is sent");
+    assert_eq!(picked.request.args["model"], "local/b");
+
+    type_text(&mut app, "/model loc/b");
+    assert!(snapshot(&mut app).contains("Enter apply"));
+    app.press(Press::Edit(Key::Enter));
+    let typed = incoming
+        .try_recv()
+        .expect("the manually typed model is sent");
+    assert_eq!(typed.request.args["model"], "loc/b");
+}

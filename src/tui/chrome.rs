@@ -73,7 +73,11 @@ pub(super) fn guide(app: &App, frame: &mut Frame, area: Rect) {
         (
             label,
             if completion.context.argument == super::complete::Argument::Model && width >= 43 {
-                "Up/Down   Tab fill   Enter apply"
+                if completion.enter_picks_model() {
+                    "Up/Down   Tab fill   Enter choose"
+                } else {
+                    "Up/Down   Tab fill   Enter apply"
+                }
             } else if width >= 52 {
                 "Up/Down browse   Tab fill   Esc close"
             } else {
