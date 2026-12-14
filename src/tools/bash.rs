@@ -177,7 +177,12 @@ pub async fn run(command: &str, ctx: &Ctx, dir: &str, call_id: &str) -> ToolOutc
             // normally — and the marker goes, so a shim that looks later cannot promote a call the model has
             let _ = std::fs::remove_file(bg::promote_path(&bg_dir, dir));
         }
-        tokio::time::sleep(bg::POLL).await;
+        // Wake on exit without waiting a full poll. Tokio caches the exit
+        // status for try_wait above. Keep polling for a lingering shim.
+        tokio::select! {
+            Ok(_) = child.wait() => {}
+            _ = tokio::time::sleep(bg::POLL) => {}
+        }
     }
     tail.drain_into(&mut capture).await;
 

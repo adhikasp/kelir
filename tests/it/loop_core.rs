@@ -576,3 +576,40 @@ async fn a_missing_key_is_a_usage_error() {
     assert!(run.stderr.contains("missing API key"), "{}", run.stderr);
     assert_eq!(mock.request_count(), 0);
 }
+
+/// Measure the real shell path without provider latency. No timing threshold:
+/// scheduler load and process startup vary widely across CI hosts.
+#[tokio::test]
+#[ignore = "manual shell latency measurement"]
+async fn short_shell_latency() {
+    use time::OffsetDateTime;
+    use time::format_description::well_known::Rfc3339;
+
+    const COUNT: usize = 20;
+    let mut replies = Vec::new();
+    for i in 0..COUNT {
+        replies.push(Reply::Sse(sse(&tool_turn(
+            &format!("call_{i}"),
+            "bash",
+            &json!({"command": "echo ok"}),
+        ))));
+    }
+    replies.push(Reply::Sse(sse(&text_turn("done", 120))));
+    let mock = Mock::start(replies).await;
+    let run = run_task(&mock, &["run", "--json", "measure"], &[], None, "").await;
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let starts = run.events_of("call_started");
+    let ends = run.events_of("call_settled");
+    assert_eq!(starts.len(), COUNT);
+    assert_eq!(ends.len(), COUNT);
+    let timestamp = |e: &Value| OffsetDateTime::parse(e["ts"].as_str().unwrap(), &Rfc3339).unwrap();
+    let mut micros = Vec::new();
+    for (start, end) in starts.into_iter().zip(ends) {
+        assert_eq!(start["id"], end["id"]);
+        assert_eq!(end["exit_code"], 0);
+        assert_eq!(end["result"].as_str().unwrap().trim(), "ok");
+        micros.push((timestamp(end) - timestamp(start)).whole_microseconds());
+    }
+    micros.sort_unstable();
+    eprintln!("shell call latency (microseconds, sorted): {micros:?}");
+}
