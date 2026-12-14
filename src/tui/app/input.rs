@@ -4,6 +4,39 @@ use crate::tui::*;
 
 impl App {
     pub fn press(&mut self, press: Press) {
+        if let Some(top) = self.help_top {
+            let page = self.height.saturating_sub(3).max(1);
+            let last = super::super::chrome::help_lines(self.theme, self.width)
+                .len()
+                .saturating_sub(page);
+            self.help_top = match press {
+                Press::Stop | Press::Help | Press::CtrlC => None,
+                Press::Top => Some(0),
+                Press::Bottom => Some(last),
+                Press::PageUp => Some(top.saturating_sub(page)),
+                Press::PageDown => Some(top.saturating_add(page).min(last)),
+                Press::ScrollUp | Press::Edit(Key::Up) => Some(top.saturating_sub(1)),
+                Press::ScrollDown | Press::Edit(Key::Down) => Some(top.saturating_add(1).min(last)),
+                _ => Some(top.min(last)),
+            };
+            return;
+        }
+        if self.show_tail {
+            match press {
+                Press::Stop | Press::ToggleTail | Press::CtrlC => self.show_tail = false,
+                Press::Help => {
+                    self.show_tail = false;
+                    self.help_top = Some(0);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if press == Press::Help {
+            self.help_top = Some(0);
+            return;
+        }
+
         // The popup owns three keys while it is open: Tab accepts the
         // highlighted row, Up/Down walk the list (instead of the history), and
         // Esc closes it instead of stopping the turn. Everything else edits the
@@ -41,6 +74,19 @@ impl App {
     fn press_editor(&mut self, press: Press) {
         match press {
             Press::Edit(key) => {
+                if key == Key::Enter {
+                    let draft = self.editor.text();
+                    if draft.starts_with('/')
+                        && let Err(message) = commands::parse(&draft)
+                    {
+                        // Don't make the user retype a command to correct its arguments.
+                        self.note = message;
+                        return;
+                    }
+                    self.note.clear();
+                } else if matches!(key, Key::Char(_) | Key::Paste(_) | Key::Clear) {
+                    self.note.clear();
+                }
                 let typed = matches!(key, Key::Char(c) if !c.is_control());
                 match self.editor.handle(key) {
                     Outcome::Submitted(text) => self.submit(&text),
@@ -61,7 +107,7 @@ impl App {
                 },
             },
             // Handled above: Tab never reaches the editor.
-            Press::Complete => {}
+            Press::Complete | Press::Help => {}
             Press::CtrlC => self.ctrl_c(),
             Press::ToggleTail => self.toggle_tail(),
             Press::Stop => {
@@ -251,6 +297,9 @@ impl App {
     }
 
     pub fn paste(&mut self, text: &str) {
+        if self.help_top.is_some() || self.show_tail {
+            return;
+        }
         if let Some(paste) = attachments::pasted_image(text)
             && let Some(saved) = self.save_image(&paste.path)
         {
@@ -374,6 +423,7 @@ impl App {
             Ok(Parsed::Note(note)) => self.push_text(&note),
             Ok(Parsed::View(view)) => match view {
                 commands::View::Expand(ordinal) => self.expand(ordinal),
+                commands::View::Help => self.help_top = Some(0),
             },
             Err(message) => {
                 if !message.is_empty() {
@@ -469,7 +519,7 @@ impl App {
             },
             None => "no tool output yet".to_string(),
         };
-        self.tail = crate::tui::scrollback::wrap(&text, self.width).into();
+        self.tail = text;
         self.show_tail = true;
     }
 

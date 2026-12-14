@@ -421,3 +421,49 @@ async fn a_panic_in_the_tui_restores_the_terminal() {
         "the teardown did not run before the panic message: {screen:?}"
     );
 }
+
+/// Opening the help panel must not leave a hidden composer taking input.
+#[tokio::test]
+async fn shortcut_sheet_keeps_the_draft_and_ignores_keys_until_closed() {
+    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("PARROT", 0)))]).await;
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let config = temp.path().join("config.toml");
+    std::fs::write(
+        &config,
+        "provider = \"openrouter\"\nmodel = \"test/model\"\n",
+    )
+    .unwrap();
+    let state = temp.path().join("state");
+    let base = mock.base_url();
+    let run = tokio::task::spawn_blocking(move || {
+        drive_in_a_pty(
+            cwd,
+            config,
+            state,
+            base,
+            b"draft: \x1bOPdo not send\r\x1b[27u",
+            vec!["Write & steer".into(), "PARROT".into()],
+        )
+    })
+    .await
+    .unwrap();
+    let text = plain(&run.screen);
+    assert!(
+        text.contains("Write & steer"),
+        "F1 did not open shortcuts: {text:?}"
+    );
+    let log = std::fs::read_to_string(run.session_dir.join("events.jsonl")).unwrap();
+    let prompts: Vec<_> = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|event| event["type"] == "user")
+        .collect();
+    assert_eq!(
+        prompts.len(),
+        1,
+        "the panel must not submit a second prompt"
+    );
+    assert_eq!(prompts[0]["text"], "draft: hello there");
+}

@@ -18,6 +18,7 @@ pub enum Press {
     /// character otherwise.
     Backspace,
     CtrlC,
+    Help,
     ToggleTail,
     /// Esc: close the completion popup when one is open, otherwise stop the
     /// turn (and only while working).
@@ -114,6 +115,7 @@ pub fn translate(key: KeyEvent) -> Option<Press> {
             'd' => Some(Press::Edit(Key::KillNextWord)),
             _ => None,
         },
+        KeyCode::F(1) => Some(Press::Help),
         KeyCode::Esc => Some(Press::Stop),
         // Enter sends; Shift-Enter / Alt-Enter (and Ctrl-J) start a new line.
         KeyCode::Enter if alt || shift => Some(Press::Edit(Key::Newline)),

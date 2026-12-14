@@ -131,6 +131,7 @@ pub enum View {
     /// `/expand n|last`: append call `n`'s output to the scrollback (the
     /// default is the last call). It cannot unfold a committed line.
     Expand(Option<u64>),
+    Help,
 }
 
 /// A parsed line: a session action, or something only the TUI shows.
@@ -218,7 +219,7 @@ pub fn parse(line: &str) -> Result<Parsed, String> {
         },
         "new" => Action::New,
         "quit" | "exit" => Action::Quit,
-        "help" | "?" => return Ok(Parsed::Note(help())),
+        "help" | "?" => return Ok(Parsed::View(View::Help)),
         "" => return Err("no command after `/` (try `/help`)".to_string()),
         other => {
             return Err(format!("unknown command `/{other}` (try `/help`)"));

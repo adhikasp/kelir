@@ -1,8 +1,8 @@
 # The TUI (keys, commands, states)
 
 **Summary:** the interactive session (`kelir`, no subcommand) owns the
-terminal's alternate screen: a four-area full-screen view with an owned
-transcript, a state row, an editor and a facts row. Finished turns stay in the
+terminal's alternate screen: a full-screen workspace with an owned transcript, status, a composer and
+context-sensitive key hints. Finished turns stay in the
 app, every prompt and answer is reachable by scrolling, and the terminal's own
 scrollback is left untouched.
 **Read this when:** you are driving kelir by hand, or changing
@@ -19,10 +19,12 @@ buffer and its image chips).
 
 | area | what it holds |
 |---|---|
+| header (when space allows) | identifies the session or open panel |
 | transcript (remaining rows) | the owned, reflowed transcript; `PageUp`/`PageDown` and `Home`/`End` move through it, and a `N new lines` marker appears when output lands while the reader is away from the tail |
 | state (1) | `● idle · ready`, `⠹ thinking 12s · waiting for the provider · esc stops`, … |
-| editor (3+) | `› your message` in the user colour (cyan); the prompt dims while the agent works. Long prompts wrap onto the next editor row (prompt only on the first row) and the editor **grows** with the wrapped text (up to a cap) so the whole message is visible; the window scrolls to keep the cursor visible |
+| editor (1+) | `› your message` in the user colour (cyan); the prompt dims while the agent works. Long prompts wrap onto the next editor row (prompt only on the first row) and the editor **grows** with the wrapped text (up to a cap) so the whole message is visible; the window scrolls to keep the cursor visible |
 | facts (1) | the session title (from the first prompt), `model · 1.5k tok` — steps and cache are not ambient |
+| key hints (when space allows) | shows what Enter, Tab, Esc or End will do in the current context |
 | completion (0–8) | the `/` popup, above the editor, taking its rows from the transcript |
 
 The view reflows from its source entries on resize and keeps the reader's
@@ -45,7 +47,7 @@ named after the session; before a first prompt, facts shows only model + tokens.
 ## The banner
 
 The banner is `kelir · provider · model`, `session <id>`, `cwd <path>`, the
-help line (`Enter sends · /help shows the commands`), the step cap when set, and
+first-run hint (type `/` to browse commands or use `F1` for shortcuts), the step cap when set, and
 a `resumed …` line after a resume. It carries **no** window line — that is not
 ambient — and `state` reports `window`, `window_source` and `window_note` for
 whoever asks. The one exception is a window that is **not** the provider's,
@@ -93,9 +95,10 @@ paused → `blocked`, error → `error`, done → `done`, idle → `idle`.
 |---|---|
 | Enter | send; while working it is a `say` (the prompt dims to say so) |
 | Alt-Enter, Shift-Enter, Ctrl-J | newline (the kitty protocol makes Shift-Enter survive nested terminals such as Herdr) |
-| Esc | stop the turn (only while working) |
+| Esc | dismiss the command list or close the active panel before it can stop the turn |
+| F1 | open/close the shortcut sheet without sending or clearing your draft |
 | Ctrl-C once | stop the turn; twice within 1 s quits |
-| Ctrl-O | the last call's output tail (`Esc`/`Ctrl-O` closes) |
+| Ctrl-O | preview the last call’s output (`Esc`/`Ctrl-O` closes, without sending or changing the draft) |
 | Ctrl-L | redraw |
 | Ctrl-K / Ctrl-U | cut to end of line / clear |
 | Ctrl-Backspace | delete the word before the cursor (a chip is one element) |
@@ -126,15 +129,15 @@ paused → `blocked`, error → `error`, done → `done`, idle → `idle`.
 | `/expand n\|last` | append call `n`'s output here |
 | `/new` | end this session cleanly and start a fresh one in the same place |
 | `/skill <name> [path]` | load a skill's instructions into the context now (a discovered name, or a file the discovery missed) |
-| `/help` (`/?`) | the list |
+| `/help` (`/?`) | open the same scrollable shortcut sheet as F1; Esc returns to the composer |
 | `/quit` (`/exit`) | end the session |
 
-A call always prints one line, so there is no `/collapse`.
+A call always prints one line, so there is no `/collapse`. A command with an invalid name or missing required argument stays in the composer so it can be corrected.
 
 ## Completion
 
 A `/` in the first column opens a list above the editor: every command, then
-every discovered skill, with its description; at most eight rows, windowed
+every discovered skill, with its description; up to eight rows (fewer in a short pane), windowed
 around the highlight (`▸`). `/skill ` narrows it to skills and `/model ` to the
 provider's models, and Tab types just the name (for `/model`, the whole
 `provider/model` target); any other argument (`/stop `) opens nothing. A model

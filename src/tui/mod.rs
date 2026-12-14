@@ -4,6 +4,7 @@
 
 pub mod activity;
 mod app;
+mod chrome;
 pub mod commands;
 pub mod complete;
 pub mod editor;

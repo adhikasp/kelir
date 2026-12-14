@@ -794,3 +794,39 @@ fn only_wheel_mouse_events_are_used() {
         assert_eq!(translate_mouse(at(ignored)), None, "{ignored:?}");
     }
 }
+
+#[test]
+fn tui_help_and_output_never_type_into_the_hidden_draft() {
+    use kelir::tui::{Press, editor::Key};
+    let mut app = app(60);
+    app.paste("draft");
+    app.press(Press::Help);
+    app.press(Press::Edit(Key::Char('x')));
+    app.paste(" hidden");
+    app.press(Press::Stop);
+    assert_eq!(app.editor.text(), "draft");
+    app.press(Press::ToggleTail);
+    app.paste(" hidden");
+    app.press(Press::Stop);
+    app.paste(" stays");
+    assert_eq!(app.editor.text(), "draft stays");
+}
+
+#[test]
+fn tui_keeps_a_mistyped_command_and_explains_what_went_wrong() {
+    use kelir::tui::{Press, editor::Key};
+    let mut app = app(60);
+    app.paste("/model");
+    app.press(Press::Edit(Key::Enter));
+    assert_eq!(app.editor.text(), "/model");
+    assert!(app.note.contains("needs something"), "{}", app.note);
+}
+
+#[test]
+fn tui_follows_the_latest_row_even_after_sixty_five_thousand_lines() {
+    let mut app = app(60);
+    for _ in 0..66_000 {
+        app.cached_rows.push(ratatui::text::Line::from("line"));
+    }
+    assert_eq!(app.scroll_top(66_000, 10), 65_990);
+}

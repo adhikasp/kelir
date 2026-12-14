@@ -233,12 +233,6 @@ pub fn entry_style(app: &App, entry: &Entry) -> ratatui::style::Style {
     }
 }
 
-/// Render every transcript row at the current width. The streaming draft is
-/// already an entry in the transcript (updated in place), so it appears once.
-pub fn rows(app: &App) -> Vec<Line<'static>> {
-    app.cached_rows.clone()
-}
-
 /// Markdown text as styled lines at a given width.
 pub fn markdown_rows(text: &str, width: usize, theme: Theme) -> Vec<Line<'static>> {
     let layout = Layout::with_glyphs(width, theme.glyphs);
@@ -281,10 +275,12 @@ pub fn entry_lines(app: &App, entry: &Entry, width: usize) -> Vec<Line<'static>>
 /// completion popup (empty when none is open).
 #[derive(Debug, Clone, Copy)]
 pub struct Areas {
+    pub header: Rect,
     pub transcript: Rect,
     pub state: Rect,
     pub editor: Rect,
     pub facts: Rect,
+    pub guide: Rect,
     pub popup: Rect,
 }
 
@@ -302,36 +298,38 @@ pub const COMPLETION_MARK: &str = "▸ ";
 /// them from the transcript, directly above the editor, so the fixed rows keep
 /// their height and the line never moves under the cursor.
 pub fn layout_with(area: Rect, editor_rows: u16, popup: u16) -> Areas {
-    if area.height == 0 {
-        return Areas {
-            transcript: area,
-            state: area,
-            editor: area,
-            facts: area,
-            popup: Rect::new(area.x, area.y, area.width, 0),
-        };
-    }
+    let chrome = u16::from(area.height >= 8);
     let facts_h = u16::from(area.height >= 4);
     let state_h = u16::from(area.height >= 3);
-    let editor_h = if area.height > 2 {
-        (area.height - 2).min(editor_rows.clamp(1, MAX_EDITOR_ROWS))
-    } else {
-        1.min(area.height)
+    let guide_h = chrome;
+    // Retain room for the composer and at least a sliver of transcript on
+    // small panes; a large paste can't take over the whole viewport.
+    let reserved = chrome + facts_h + state_h + guide_h;
+    let max_editor = area.height.saturating_sub(reserved).div_ceil(2);
+    let editor_h = editor_rows.clamp(1, MAX_EDITOR_ROWS).min(max_editor);
+    let available = area.height.saturating_sub(reserved + editor_h);
+    let popup_h = popup.min(available.saturating_sub(2));
+    let transcript_h = available - popup_h;
+    let mut y = area.y;
+    let mut take = |height| {
+        let rect = Rect::new(area.x, y, area.width, height);
+        y += height;
+        rect
     };
-    let fixed = facts_h + state_h + editor_h;
-    let below = area.height.saturating_sub(fixed);
-    let popup_h = popup.min(below);
-    let transcript_h = below.saturating_sub(popup_h);
-    let transcript = Rect::new(area.x, area.y, area.width, transcript_h);
-    let popup = Rect::new(area.x, transcript.y + transcript_h, area.width, popup_h);
-    let state = Rect::new(area.x, popup.y + popup_h, area.width, state_h);
-    let editor = Rect::new(area.x, state.y + state_h, area.width, editor_h);
-    let facts = Rect::new(area.x, editor.y + editor_h, area.width, facts_h);
+    let header = take(chrome);
+    let transcript = take(transcript_h);
+    let popup = take(popup_h);
+    let state = take(state_h);
+    let editor = take(editor_h);
+    let facts = take(facts_h);
+    let guide = take(guide_h);
     Areas {
+        header,
         transcript,
         state,
         editor,
         facts,
+        guide,
         popup,
     }
 }
@@ -341,33 +339,36 @@ pub fn layout_with(area: Rect, editor_rows: u16, popup: u16) -> Areas {
 pub fn render(app: &mut App, frame: &mut Frame) {
     let area = frame.area();
     app.set_size(area.width as usize, area.height as usize);
-    let rows = rows(app);
-    let editor_rows = app.editor.visual_rows().len() as u16;
-    let popup = popup_rows(app);
-    // The popup sits directly above the editor and takes its rows from the
-    // transcript, so the line stays where the eyes left it.
-    let areas = layout_with(area, editor_rows, popup);
-    let top = app.scroll_top(rows.len(), areas.transcript.height as usize);
-    frame.render_widget(Paragraph::new(rows).scroll((top, 0)), areas.transcript);
-    if app.show_tail {
-        render_tail(app, frame, area, areas.facts);
+    let editor_rows = app.editor.visual_rows().len().min(MAX_EDITOR_ROWS as usize) as u16;
+    let areas = layout_with(area, editor_rows, popup_rows(app));
+    super::chrome::header(app, frame, areas.header);
+    if let Some(top) = app.help_top {
+        super::chrome::help(app, frame, area, areas.header.height, top);
+    } else if app.show_tail {
+        render_tail(app, frame, area, areas.header.height);
     } else {
+        let count = app.cached_rows.len();
+        let top = app.scroll_top(count, areas.transcript.height as usize);
+        let end = (top + areas.transcript.height as usize).min(count);
+        frame.render_widget(
+            Paragraph::new(app.cached_rows[top..end].to_vec()),
+            areas.transcript,
+        );
         render_editor(app, frame, areas.editor);
         render_state(app, frame, areas.state);
-    }
-    render_facts(app, frame, areas.facts);
-    if !app.show_tail {
+        render_facts(app, frame, areas.facts);
         render_completion(app, frame, areas.popup);
+        super::chrome::guide(app, frame, areas.guide);
     }
 }
 
 /// How many rows the popup takes: its rows, capped, and never more than the
 /// room above the fixed rows leaves. A narrow pane with a short list shows the
 /// list; an empty one takes no space at all.
-fn popup_rows(app: &App) -> u16 {
+pub(super) fn popup_rows(app: &App) -> u16 {
     match app.completion() {
         Some(completion) if !completion.rows.is_empty() => {
-            (completion.rows.len() as u16).min(POPUP_ROWS)
+            completion.rows.len().min(POPUP_ROWS as usize) as u16
         }
         _ => 0,
     }
@@ -396,9 +397,10 @@ fn render_completion(app: &App, frame: &mut Frame, area: Rect) {
     // One description column for the whole list, so they line up.
     let label_width = rows
         .iter()
-        .map(|(label, _, _)| label.chars().count())
+        .map(|(label, _, _)| scrollback::display_width(label))
         .max()
-        .unwrap_or(0);
+        .unwrap_or(0)
+        .min(width.saturating_sub(2) / 2);
     let mut lines = Vec::new();
     for (offset, (label, about, kind)) in rows.iter().enumerate().skip(first).take(height) {
         let chosen = offset == completion.selected;
@@ -411,8 +413,18 @@ fn render_completion(app: &App, frame: &mut Frame, area: Rect) {
         };
         // The mark goes first: a long description is cut at the right edge, so
         // a hint appended after it would be the first thing lost.
-        let mark = if chosen { COMPLETION_MARK } else { "  " };
-        let text = format!("{mark}{label:<label_width$}  {about}");
+        let mark = match (chosen, theme.glyphs.ascii) {
+            (true, true) => "> ",
+            (true, false) => COMPLETION_MARK,
+            _ => "  ",
+        };
+        let text = if width < 40 {
+            format!("{mark}{label}")
+        } else {
+            let label = fit(label, label_width);
+            let padding = " ".repeat(label_width.saturating_sub(scrollback::display_width(&label)));
+            format!("{mark}{label}{padding}  {about}")
+        };
         lines.push(Line::from(Span::styled(fit(&text, width), style)));
     }
     frame.render_widget(Paragraph::new(lines), area);
@@ -490,28 +502,32 @@ fn chip_spans(app: &App, line: &str, theme: Theme) -> Vec<Span<'static>> {
 }
 
 /// The Ctrl-O overlay: the last call's header and output tail, dim.
-fn render_tail(app: &App, frame: &mut Frame, screen: Rect, facts: Rect) {
-    let height = facts.y.saturating_sub(screen.y);
-    let area = Rect {
-        x: screen.x,
-        y: screen.y,
-        width: screen.width,
-        height,
-    };
-    let mut lines: Vec<Line<'static>> = Vec::new();
+fn render_tail(app: &App, frame: &mut Frame, screen: Rect, header: u16) {
+    let height = screen.height.saturating_sub(header);
+    if height == 0 {
+        return;
+    }
+    let area = Rect::new(screen.x, screen.y + header, screen.width, height - 1);
+    let mut lines = Vec::new();
     if let Some(call) = app.last_call() {
         lines.push(call.line(app.theme, area.width as usize));
     }
-    lines.extend(app.tail.iter().map(|row| Line::from(row.clone())));
-    let rows = app.tail.len() + usize::from(app.last_call().is_some());
-    let scroll = rows
-        .saturating_sub(area.height as usize)
-        .min(u16::MAX as usize) as u16;
+    lines.extend(
+        scrollback::wrap(&app.tail, area.width as usize)
+            .into_iter()
+            .map(Line::from),
+    );
+    let start = lines.len().saturating_sub(area.height as usize);
     frame.render_widget(
-        Paragraph::new(lines)
-            .style(app.theme.dim())
-            .scroll((scroll, 0)),
+        Paragraph::new(lines.split_off(start)).style(app.theme.dim()),
         area,
+    );
+    super::chrome::bar(
+        app.theme,
+        frame,
+        Rect::new(area.x, area.y + area.height, area.width, 1),
+        "Tool output",
+        "Esc closes  /expand opens in transcript",
     );
 }
 
@@ -536,9 +552,9 @@ fn render_state(app: &App, frame: &mut Frame, area: Rect) {
     if app.pending_new > 0 {
         let marker = fit(
             &format!(
-                "{} · {} new lines · End follows",
-                line_text(&line),
-                app.pending_new
+                " {} new lines · End follows · {}",
+                app.pending_new,
+                line_text(&line)
             ),
             area.width as usize,
         );
@@ -559,11 +575,7 @@ fn render_facts(app: &App, frame: &mut Frame, area: Rect) {
         return;
     }
     let theme = app.theme;
-    let mut text = facts_for_width(&app.status, area.width as usize);
-    if app.show_tail {
-        text = format!("tail (Ctrl-O closes) · {text}");
-        text = fit(&text, area.width as usize);
-    }
+    let text = facts_for_width(&app.status, area.width as usize);
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(text, theme.dim()))),
         area,

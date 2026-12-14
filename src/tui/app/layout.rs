@@ -23,6 +23,7 @@ impl App {
         };
         self.width = width;
         self.height = height;
+        self.editor.set_width(width);
         self.rewrap();
         if let Some(top) = first {
             let new_max = self
@@ -52,7 +53,8 @@ impl App {
         self.taken_rows = taken.min(self.cached_rows.len());
     }
     pub(super) fn append(&mut self, entry: Entry) {
-        let was_scrolled_away = self.scroll.is_some() && !self.at_bottom(usize::MAX, self.height);
+        let was_scrolled_away =
+            self.scroll.is_some() && !self.at_bottom(usize::MAX, self.viewport_height());
         if !was_scrolled_away {
             self.scroll = None;
             self.pending_new = 0;
@@ -80,13 +82,10 @@ impl App {
         }
     }
 
-    /// The top row ratatui should show. Returns `0` when following the tail,
-    /// so `Paragraph::scroll` does the work at its own viewport height.
-    pub fn scroll_top(&self, rows: usize, viewport: usize) -> u16 {
-        let Some(top) = self.scroll else {
-            return rows.saturating_sub(viewport).min(u16::MAX as usize) as u16;
-        };
-        top.min(rows.saturating_sub(1)).min(u16::MAX as usize) as u16
+    /// The transcript's top row; only visible rows need to be copied to ratatui.
+    pub fn scroll_top(&self, rows: usize, viewport: usize) -> usize {
+        let max = rows.saturating_sub(viewport);
+        self.scroll.unwrap_or(max).min(max)
     }
 
     /// The current logical scroll position, for tests and key handling.
@@ -117,7 +116,16 @@ impl App {
     }
 
     pub fn viewport_height(&self) -> usize {
-        self.height.saturating_sub(2)
+        view::layout_with(
+            ratatui::layout::Rect::new(0, 0, self.width as u16, self.height as u16),
+            self.editor
+                .visual_rows()
+                .len()
+                .min(view::MAX_EDITOR_ROWS as usize) as u16,
+            view::popup_rows(self),
+        )
+        .transcript
+        .height as usize
     }
 
     /// Compatible with `attach` and the row-level tests: the fresh rows since

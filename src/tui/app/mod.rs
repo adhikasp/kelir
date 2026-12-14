@@ -2,7 +2,7 @@
 //! the transcript is owned by the app and rewrapped on resize, so the terminal
 //! never drops or reflows a prompt or an answer.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -89,8 +89,9 @@ pub struct App {
     pub pending_new: usize,
     /// How many rows `take_scroll` has already returned.
     taken_rows: usize,
-    pub tail: VecDeque<String>,
+    pub tail: String,
     pub show_tail: bool,
+    pub(super) help_top: Option<usize>,
     pub call_ordinal: u64,
     calls: HashMap<u64, CallLine>,
     /// The call intents already painted, keyed by id, so a settlement can reuse their names.
@@ -160,8 +161,9 @@ impl App {
             scroll: None,
             pending_new: 0,
             taken_rows: 0,
-            tail: VecDeque::new(),
+            tail: String::new(),
             show_tail: false,
+            help_top: None,
             call_ordinal: 0,
             calls: HashMap::new(),
             call_starts: HashMap::new(),
