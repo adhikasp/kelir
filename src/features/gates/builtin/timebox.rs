@@ -735,7 +735,6 @@ mod tests {
             ("summarize the previous 2 hours", None),
             ("look at the 24h ago window", None),
         ];
-        let cases = cases;
         for (prompt, want) in cases {
             assert_eq!(
                 budget_in_prompt(prompt).map(|d| d.as_secs()),
