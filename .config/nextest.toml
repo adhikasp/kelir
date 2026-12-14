@@ -45,3 +45,26 @@ max-threads = 2
 [[profile.default.overrides]]
 filter = 'test(/^bg::/) | test(/^tools::tools_bg::/) | test(/^tools::tools_process::/) | test(/^resume::resume_jobs::/) | test(/^resume::resume_edges::/) | test(/^gates::/)'
 test-group = 'process-heavy'
+
+# CI runners are 4-core but the suite mostly waits on sleeps, pipes and child
+# processes, so more tests in flight cuts wall time (measured locally: 113 s
+# with 4 in flight, 46-53 s with 12-16; the two groups that share PTY/process
+# resources stay near the conservative default because at 8 they flaked on
+# Windows CI).
+[profile.ci]
+inherits = "default"
+test-threads = 12
+
+[test-groups.pty-ci]
+max-threads = 2
+
+[test-groups.process-heavy-ci]
+max-threads = 4
+
+[[profile.ci.overrides]]
+filter = 'test(/^tui::/)'
+test-group = 'pty-ci'
+
+[[profile.ci.overrides]]
+filter = 'test(/^bg::/) | test(/^tools::tools_bg::/) | test(/^tools::tools_process::/) | test(/^resume::resume_jobs::/) | test(/^resume::resume_edges::/) | test(/^gates::/)'
+test-group = 'process-heavy-ci'

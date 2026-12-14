@@ -72,5 +72,5 @@ jobs:
         # test; bash -e fails the step on either.
         shell: bash
         run: |
-          cargo nextest run --no-fail-fast -j 4
+          cargo nextest run --no-fail-fast --profile ci
           cargo test --doc
