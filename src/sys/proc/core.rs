@@ -389,7 +389,7 @@ pub fn start_time(pid: u32) -> Option<std::time::SystemTime> {
     }
     #[cfg(target_os = "macos")]
     {
-        mac::start_time(pid)
+        super::mac::start_time(pid)
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
