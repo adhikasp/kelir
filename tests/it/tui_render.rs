@@ -525,9 +525,11 @@ fn a_one_megabyte_fence_streams_row_by_row_in_bounded_time() {
         total < Duration::from_secs(20),
         "a 1 MB fence took {total:?}"
     );
-    // One delta can never cost a meaningful fraction of the whole message.
+    // One delta can never cost a meaningful fraction of the whole message. A
+    // loaded CI runner can schedule a delta out for ~0.6 s; a delta that
+    // re-renders the block costs seconds on every delta and blows `total`.
     assert!(
-        worst < Duration::from_millis(500),
+        worst < Duration::from_millis(1500),
         "one 64-byte delta cost {worst:?}: the delta path re-renders the block"
     );
 }

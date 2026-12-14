@@ -82,16 +82,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, shard: 1, shards: 4 }
-          - { os: ubuntu-latest, shard: 2, shards: 4 }
-          - { os: ubuntu-latest, shard: 3, shards: 4 }
-          - { os: ubuntu-latest, shard: 4, shards: 4 }
-          - { os: macos-15-intel, shard: 1, shards: 2 }
-          - { os: macos-15-intel, shard: 2, shards: 2 }
-          - { os: windows-latest, shard: 1, shards: 4 }
-          - { os: windows-latest, shard: 2, shards: 4 }
-          - { os: windows-latest, shard: 3, shards: 4 }
-          - { os: windows-latest, shard: 4, shards: 4 }
+          - { os: ubuntu-latest, shard: 1, shards: 4, threads: 16 }
+          - { os: ubuntu-latest, shard: 2, shards: 4, threads: 16 }
+          - { os: ubuntu-latest, shard: 3, shards: 4, threads: 16 }
+          - { os: ubuntu-latest, shard: 4, shards: 4, threads: 16 }
+          - { os: macos-15-intel, shard: 1, shards: 2, threads: 8 }
+          - { os: macos-15-intel, shard: 2, shards: 2, threads: 8 }
+          - { os: windows-latest, shard: 1, shards: 4, threads: 16 }
+          - { os: windows-latest, shard: 2, shards: 4, threads: 16 }
+          - { os: windows-latest, shard: 3, shards: 4, threads: 16 }
+          - { os: windows-latest, shard: 4, shards: 4, threads: 16 }
     steps:
       - uses: actions/checkout@v7
         with:
@@ -118,4 +118,8 @@ jobs:
 
       - name: Test
         shell: bash
+        env:
+          # The Intel macOS runner is the slowest box and flaked under 16
+          # concurrent test processes; 8 keeps it busy without starving IPC.
+          NEXTEST_TEST_THREADS: ${{ matrix.threads }}
         run: cargo nextest run --no-fail-fast --profile ci --partition count:${{ matrix.shard }}/${{ matrix.shards }}
