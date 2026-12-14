@@ -45,6 +45,7 @@ async fn status_before_and_after_a_step() {
     let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
     let before = status(&session).await;
     assert_eq!(before["tokens"]["total"], 0, "{before}");
+    assert_eq!(before["cost"]["usd"], Value::Null, "{before}");
     assert_eq!(before["requests"], 0);
     assert_eq!(before["context"]["last_prompt_tokens"], Value::Null);
     assert_eq!(before["last_error"], Value::Null);
@@ -81,6 +82,28 @@ async fn status_before_and_after_a_step() {
     );
     let (code, stderr) = session.end().await;
     assert_eq!(code, 0, "{stderr}");
+}
+
+#[tokio::test]
+async fn status_reports_only_cost_returned_by_the_provider() {
+    let mut chunks = text_turn("charged", 0);
+    chunks[2]["usage"]["cost"] = json!(0.0042);
+    let mock = Mock::start(vec![Reply::Sse(sse(&chunks))]).await;
+    let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
+    session.wait_for("turn_ended").await;
+
+    let logged = session.log();
+    let assistant = logged
+        .iter()
+        .find(|event| event["type"] == "assistant")
+        .unwrap();
+    assert_eq!(assistant["usage"]["cost_usd"], 0.0042);
+    let state = status(&session).await;
+    assert_eq!(state["cost"]["usd"], 0.0042, "{state}");
+    assert_eq!(state["cost"]["reported_requests"], 1, "{state}");
+    let text = session.ctl(&["status"]).await;
+    assert!(text.stdout.contains("$0.00420000"), "{}", text.stdout);
+    session.end().await;
 }
 
 /// A retry in progress shows in `status`.

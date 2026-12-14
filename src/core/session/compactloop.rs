@@ -266,6 +266,7 @@ impl Session {
                     completion_tokens: usage.completion_tokens,
                     cached_tokens: usage.cached_tokens,
                     cache_write_tokens: usage.cache_write_tokens,
+                    cost_usd: usage.cost_usd,
                     allowance: usage.allowance.clone(),
                     kind: Some("compact".into()),
                 }))?;

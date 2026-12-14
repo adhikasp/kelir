@@ -210,8 +210,8 @@ diagnostic notes are `note`.
 | `user` | `text`, `from` (`tui`, `ctl`, `channel`, `job`, `gate`), `delivery` (`now`, `next`, `later`), `attachments[]` | a human message; also what compaction pins |
 | `source` | `kind` (`hint`, `skill`, `instruction`, `memory`, `attachment`, `channel`), `name`, `text` or `path` | context that arrived after the start; rendered as a message at the tail |
 | `step_started` | `step`, `provider`, `model`, `request_hash` | one per provider request |
-| `assistant` | `step`, `text`, `reasoning?`, `tool_calls[]` (`id`, `name`, `args`), `finish_reason`, `usage?` | the model's answer; `usage` carries the final stream chunk's token counts |
-| `step_usage` | `step`, `prompt_tokens`, `completion_tokens`, `cached_tokens`, `cache_write_tokens`, `allowance?`, `kind?` | a provider request with no assistant event (compaction, gate scoring) |
+| `assistant` | `step`, `text`, `reasoning?`, `tool_calls[]` (`id`, `name`, `args`), `finish_reason`, `usage?` | the model's answer; `usage` carries the final stream chunk's token counts and optional provider-reported `cost_usd` |
+| `step_usage` | `step`, `prompt_tokens`, `completion_tokens`, `cached_tokens`, `cache_write_tokens`, `cost_usd?`, `allowance?`, `kind?` | a provider request with no assistant event (compaction, gate scoring) |
 | `call_started` | `id`, `kind`, `info{name, input?, dir?, session?, parent?, depth?, background?, model?}` | intent for any call; `dir` is the call's own `calls/<dir>` name, so a resume adopts it from the log |
 | `call_settled` | `id`, `kind`, `outcome`, `exit_code?`, `bytes?`, `lines?`, `out_path?`, `spilled?`, `result?`, `state?` | one commit; `result` is what the model sees (≤10 KB or the spill notice) |
 | `verb` | `name`, `args`, `from`, `boundary`, `error?` | every verb received, applied or not; `boundary: "rejected"` is a refusal (a foreign job id, a path outside the session's own `calls/`, an unparsable verb), with `error` saying why |
@@ -270,7 +270,9 @@ Per provider (OpenRouter's caching page read 2026-11-18):
 - **Children** get their own session id and cache; `brief` reuses its parent's id, so its
   snapshot prefix hits the parent's cache.
 - **Measured, not assumed:** every `assistant.usage` and `step_usage` record `cached_tokens` and `cache_write_tokens`
-  (`usage.prompt_tokens_details`); `observe` and `kelir ls` show the hit ratio. Anthropic does not
+  (`usage.prompt_tokens_details`); `observe` and `kelir ls` show the hit ratio. Provider-reported
+  `usage.cost` is recorded as `cost_usd` and included in status totals when present; missing costs
+  remain unknown. Anthropic does not
   cache under 512–4,096 tokens (by model), so the first steps of a tiny session missing is
   expected.
 

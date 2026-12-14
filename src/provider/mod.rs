@@ -253,6 +253,8 @@ pub fn build_request(
     }
     if cfg.kind == ProviderKind::OpenRouter {
         body["session_id"] = Value::String(session_id.to_string());
+        // OpenRouter only includes its billed amount when usage reporting is requested.
+        body["usage"] = json!({"include": true});
         if needs_explicit_cache_control(model) {
             let mut cache = json!({"type": "ephemeral"});
             if let Some(ttl) = cache_ttl {
@@ -584,6 +586,7 @@ mod tests {
         assert_eq!(request.body["session_id"], "ses_01ABC");
         assert_eq!(request.body["stream"], true);
         assert_eq!(request.body["stream_options"]["include_usage"], true);
+        assert_eq!(request.body["usage"]["include"], true);
         assert!(header(&request, "x-opencode-session").is_none());
         assert!(request.body.get("provider").is_none());
         assert_eq!(request.url, "https://openrouter.ai/api/v1/chat/completions");
@@ -607,6 +610,7 @@ mod tests {
         );
         assert_eq!(header(&request, "authorization"), Some("Bearer oc_sk-test"));
         assert!(request.body.get("session_id").is_none());
+        assert!(request.body.get("usage").is_none());
         assert!(request.body.get("cache_control").is_none());
         assert_eq!(
             request.url,

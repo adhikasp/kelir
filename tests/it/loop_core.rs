@@ -413,7 +413,9 @@ async fn openrouter_headers_and_cache_control() {
 
 #[tokio::test]
 async fn go_headers_carry_the_session_id_and_kelir_user_agent() {
-    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
+    let mut chunks = text_turn("ok", 0);
+    chunks[2]["usage"]["cost"] = json!(0.0017);
+    let mock = Mock::start(vec![Reply::Sse(sse(&chunks))]).await;
     let run = run_task(
         &mock,
         &["run", "--json", "--provider", "opencode-go", "hi"],
@@ -439,7 +441,9 @@ async fn go_headers_carry_the_session_id_and_kelir_user_agent() {
         request.header("user-agent")
     );
     assert!(request.body.get("session_id").is_none());
+    assert!(request.body.get("usage").is_none());
     assert!(request.body.get("cache_control").is_none());
+    assert_eq!(run.one_event("assistant")["usage"]["cost_usd"], 0.0017);
 }
 
 #[tokio::test]

@@ -38,6 +38,10 @@ pub struct Tally {
     pub completion: u64,
     pub cached: u64,
     pub cache_write: u64,
+    /// Sum of provider-reported USD costs. `None` means no response reported a cost.
+    pub cost_usd: Option<f64>,
+    /// Requests whose provider response included a cost, including compaction requests.
+    pub cost_requests: u32,
     pub last: Option<LastUsage>,
     pub last_usage_seq: u64,
     pub last_error: Option<LastError>,
@@ -68,7 +72,7 @@ impl Tally {
                 // A brief's log begins with a copy of its parent's: those tokens are
                 // the parent's, already counted there. Keep only the last request
                 // (the context the brief starts from), not the sums.
-                tally.reset_tokens();
+                tally.reset_usage();
             }
             tally.observe(event.seq, &event.body);
         }
@@ -76,12 +80,14 @@ impl Tally {
         tally
     }
 
-    fn reset_tokens(&mut self) {
+    fn reset_usage(&mut self) {
         self.requests = 0;
         self.prompt = 0;
         self.completion = 0;
         self.cached = 0;
         self.cache_write = 0;
+        self.cost_usd = None;
+        self.cost_requests = 0;
     }
 
     pub fn observe(&mut self, seq: u64, body: &EventBody) {
@@ -93,6 +99,10 @@ impl Tally {
                 self.completion += usage.completion_tokens;
                 self.cached += usage.cached_tokens;
                 self.cache_write += usage.cache_write_tokens;
+                if let Some(cost) = usage.cost_usd {
+                    self.cost_usd = Some(self.cost_usd.unwrap_or(0.0) + cost);
+                    self.cost_requests += 1;
+                }
                 // A summary is not a step, and not the context the next request carries.
                 if usage.kind.is_none() {
                     self.requests += 1;
@@ -273,6 +283,10 @@ pub fn status_json(tally: &Tally, live: &Live<'_>) -> Value {
             "cache_write": tally.cache_write,
             "total": tally.prompt + tally.completion,
         },
+        "cost": {
+            "usd": tally.cost_usd,
+            "reported_requests": tally.cost_requests,
+        },
         "warn": {
             "prompt_tokens": live.warn.prompt_tokens,
         },
@@ -354,6 +368,15 @@ pub fn render_text(state: &Value) -> String {
         compact(num(&["tokens", "cached"])),
         compact(num(&["tokens", "completion"])),
     ));
+    let cost = get(&["cost", "usd"]);
+    if let Some(usd) = cost.as_f64() {
+        lines.push(format!(
+            "cost      ${usd:.8} reported ({} response(s))",
+            num(&["cost", "reported_requests"])
+        ));
+    } else {
+        lines.push("cost      not reported".into());
+    }
     if let Some(retry) = get(&["retry"]).as_object() {
         let what = if retry.get("kind").and_then(Value::as_str) == Some("slot") {
             "waiting for a provider slot".to_string()
@@ -462,6 +485,7 @@ mod tests {
             completion_tokens: 10,
             cached_tokens: cached,
             cache_write_tokens: 0,
+            cost_usd: None,
             allowance: None,
             kind: kind.map(str::to_string),
         })
@@ -478,6 +502,29 @@ mod tests {
         assert_eq!(tally.completion, 30);
         assert_eq!(tally.cached, 1500);
         assert_eq!(tally.last.as_ref().unwrap().prompt, 3000);
+    }
+
+    #[test]
+    fn the_tally_sums_only_provider_reported_costs() {
+        let mut tally = Tally::default();
+        tally.observe(2, &usage_with_cost(1000, 500, None, Some(0.0125)));
+        tally.observe(4, &usage_with_cost(2000, 1000, None, None));
+        tally.observe(6, &usage_with_cost(3000, 0, Some("compact"), Some(0.002)));
+        assert_eq!(tally.cost_usd, Some(0.0145));
+        assert_eq!(tally.cost_requests, 2);
+    }
+
+    fn usage_with_cost(
+        prompt: u64,
+        cached: u64,
+        kind: Option<&str>,
+        cost_usd: Option<f64>,
+    ) -> EventBody {
+        let mut event = usage(prompt, cached, kind);
+        if let EventBody::StepUsage(usage) = &mut event {
+            usage.cost_usd = cost_usd;
+        }
+        event
     }
 
     #[test]

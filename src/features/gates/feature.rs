@@ -215,6 +215,7 @@ impl Gates {
                 completion_tokens: usage.1.completion_tokens,
                 cached_tokens: usage.1.cached_tokens,
                 cache_write_tokens: usage.1.cache_write_tokens,
+                cost_usd: usage.1.cost_usd,
                 allowance: None,
                 kind: Some(usage.0.clone()),
             }));

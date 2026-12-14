@@ -140,6 +140,7 @@ impl ApplyEv for App {
                     completion_tokens: completion,
                     cached_tokens: cached,
                     cache_write_tokens: 0,
+                    cost_usd: None,
                     allowance: None,
                     kind: None,
                 }),

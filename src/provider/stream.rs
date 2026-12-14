@@ -15,6 +15,7 @@ pub struct Usage {
     pub completion_tokens: u64,
     pub cached_tokens: u64,
     pub cache_write_tokens: u64,
+    pub cost_usd: Option<f64>,
     pub allowance: Option<Value>,
 }
 
@@ -225,6 +226,10 @@ pub(crate) fn parse_usage(usage: &Value) -> Usage {
             .unwrap_or(0),
         cached_tokens: cached,
         cache_write_tokens: cache_write,
+        cost_usd: usage
+            .get("cost")
+            .and_then(Value::as_f64)
+            .filter(|cost| cost.is_finite() && *cost >= 0.0),
         allowance: usage.get("allowance").filter(|v| !v.is_null()).cloned(),
     }
 }
@@ -313,6 +318,14 @@ mod tests {
         let usage = asm.usage.unwrap();
         assert_eq!(usage.prompt_tokens, 1);
         assert_eq!(usage.allowance, Some(json!({"left": 3})));
+    }
+
+    #[test]
+    fn provider_reported_cost_is_read_when_present() {
+        let usage = parse_usage(&json!({"prompt_tokens": 10, "cost": 0.00125}));
+        assert_eq!(usage.cost_usd, Some(0.00125));
+        assert_eq!(parse_usage(&json!({"prompt_tokens": 10})).cost_usd, None);
+        assert_eq!(parse_usage(&json!({"cost": -1.0})).cost_usd, None);
     }
 
     #[test]
