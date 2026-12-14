@@ -131,6 +131,7 @@ pub enum View {
     /// `/expand n|last`: append call `n`'s output to the scrollback (the
     /// default is the last call). It cannot unfold a committed line.
     Expand(Option<u64>),
+    Help,
 }
 
 /// A parsed line: a session action, or something only the TUI shows.
@@ -181,7 +182,13 @@ pub fn parse(line: &str) -> Result<Parsed, String> {
         "stop" => Action::Stop(non_empty(rest)),
         "say-now" | "say_now" | "now" => Action::SayNow(text_arg("say-now", rest)?),
         "later" => Action::Later(text_arg("later", rest)?),
-        "model" => Action::Model(text_arg("model", rest)?),
+        "model" => {
+            let target = text_arg("model", rest)?;
+            if target.contains(char::is_whitespace) {
+                return Err("No matching model selected. Try a shorter search.".into());
+            }
+            Action::Model(target)
+        }
         "tools" => {
             let (mode, rest) = split_command(rest);
             let names: Vec<String> = rest.split_whitespace().map(str::to_string).collect();
@@ -218,7 +225,7 @@ pub fn parse(line: &str) -> Result<Parsed, String> {
         },
         "new" => Action::New,
         "quit" | "exit" => Action::Quit,
-        "help" | "?" => return Ok(Parsed::Note(help())),
+        "help" | "?" => return Ok(Parsed::View(View::Help)),
         "" => return Err("no command after `/` (try `/help`)".to_string()),
         other => {
             return Err(format!("unknown command `/{other}` (try `/help`)"));

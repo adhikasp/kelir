@@ -84,7 +84,7 @@ impl CallLine {
         !self.cancelled() && (self.outcome != "ok" || self.exit_code.is_some_and(|code| code != 0))
     }
 
-    /// The right-hand dim verdict: `29 B`, `✗ exit 101`.
+    /// Only outcomes that need attention have a right-hand verdict.
     pub fn verdict(&self, theme: Theme) -> String {
         let mut parts = Vec::new();
         if self.failed() {
@@ -95,9 +95,6 @@ impl CallLine {
             }
         } else if self.cancelled() {
             parts.push(format!("{} cancelled", theme.glyphs.stopped()));
-        }
-        if self.bytes > 0 {
-            parts.push(bytes_label(self.bytes));
         }
         parts.join(" · ")
     }
@@ -113,6 +110,9 @@ impl CallLine {
         let verdict = self.verdict(theme);
         let verdict_width = crate::tui::scrollback::display_width(&verdict);
         let head = format!("  {}", self.head);
+        if verdict.is_empty() {
+            return Line::from(Span::styled(crate::tui::fit(&head, width), style));
+        }
         let room = width.saturating_sub(verdict_width + 1);
         let head = crate::tui::fit(&head, room.max(1));
         let pad = width
@@ -153,13 +153,15 @@ impl CallLine {
         cap: usize,
     ) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
+        let verdict = self.verdict(theme);
+        let label = format!("  #{} {}", self.ordinal, self.head);
+        let label = if verdict.is_empty() {
+            label
+        } else {
+            format!("{label} ({verdict})")
+        };
         lines.push(Line::from(Span::styled(
-            format!(
-                "  #{} {} ({})",
-                self.ordinal,
-                self.head,
-                self.verdict(theme)
-            ),
+            crate::tui::fit(&label, width),
             theme.dim(),
         )));
         let wrapped = crate::tui::scrollback::wrap(text, width.saturating_sub(4).max(1));
@@ -178,17 +180,6 @@ impl CallLine {
             )));
         }
         lines
-    }
-}
-
-/// `29 B`, `4.1 KB`: output size as the transcript shows it.
-pub fn bytes_label(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
     }
 }
 

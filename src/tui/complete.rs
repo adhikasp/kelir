@@ -209,23 +209,38 @@ impl Argument {
 /// The command that takes a skill name as its first argument.
 const SKILL_COMMAND: &str = "skill";
 
-/// The command that takes a `provider/model` as its first argument.
-const MODEL_COMMAND: &str = "model";
-
 /// Read the editor line and the cursor's character index, and decide whether a
 /// popup belongs there.
 ///
 /// The popup is for the word the cursor is at the end of, on the first line,
 /// when that line is a command (`/…`) that is still being named, or the first
 /// argument of the two commands that have names to complete (`/skill`,
-/// `/model`). A space after the first argument commits it: `/model a/b ` is
-/// the target, not another name.
+/// `/model`). Model search can instead span several words.
 pub fn context(line: &str, cursor: usize) -> Option<Context> {
     let chars: Vec<char> = line.chars().collect();
     let cursor = cursor.min(chars.len());
     // A command is the whole first line, and starts in the first column.
     if chars.first() != Some(&'/') || chars.contains(&'\n') {
         return None;
+    }
+    if cursor == chars.len()
+        && let Some(rest) = line
+            .strip_prefix("/model")
+            .filter(|rest| rest.starts_with(char::is_whitespace))
+    {
+        let args = rest.trim_start();
+        let query = args.trim_end();
+        // Tab fills a qualified ID followed by a space, which closes the list.
+        if query.contains('/') && !query.contains(char::is_whitespace) && query != args {
+            return None;
+        }
+        let start = chars.len() - args.chars().count();
+        return Some(Context {
+            query: query.into(),
+            columns: (display_width(&chars[..start]) + PROMPT_WIDTH) as u16,
+            argument: Argument::Model,
+            start,
+        });
     }
     // The word being typed ends at the cursor, so accepting replaces exactly
     // it and nothing else.
@@ -244,7 +259,6 @@ pub fn context(line: &str, cursor: usize) -> Option<Context> {
         .next()
         .map(|command| match command {
             command if command == format!("/{SKILL_COMMAND}") => Argument::Skill,
-            command if command == format!("/{MODEL_COMMAND}") => Argument::Model,
             _ => Argument::None,
         })
         .unwrap_or(Argument::None);
@@ -331,7 +345,14 @@ impl Catalogue {
             .iter()
             .enumerate()
             .filter(|(_, entry)| argument.takes(entry.kind))
-            .filter_map(|(index, entry)| score(&entry.name, query).map(|rank| (rank, index)))
+            .filter_map(|(index, entry)| {
+                let rank = if argument == Argument::Model {
+                    model_score(&entry.name, query)
+                } else {
+                    score(&entry.name, query)
+                }?;
+                Some((rank, index))
+            })
             .collect();
         // Ties keep catalogue order: an empty query lists `/stop` first, and
         // an equal score never hops about between keystrokes.
@@ -348,15 +369,29 @@ pub struct Completion {
     pub rows: Vec<usize>,
     /// The highlighted row's position in `rows`.
     pub selected: usize,
+    /// Arrows made an explicit selection rather than just showing a default.
+    pub browsed: bool,
+    prefer_typed_model: bool,
 }
 
 impl Completion {
     pub fn new(catalogue: &Catalogue, context: Context) -> Self {
         let rows = catalogue.search(&context.query, context.argument);
+        let query = context.query.as_str();
+        let prefer_typed_model = context.argument == Argument::Model
+            && !query.contains(char::is_whitespace)
+            && (query.contains('/')
+                || rows.iter().any(|index| {
+                    let name = &catalogue.entries[*index].name;
+                    let id = name.split_once('/').map_or(name.as_str(), |(_, id)| id);
+                    id == query || id.rsplit('/').next() == Some(query)
+                }));
         Self {
             context,
             rows,
             selected: 0,
+            browsed: false,
+            prefer_typed_model,
         }
     }
 
@@ -366,14 +401,52 @@ impl Completion {
         if self.rows.is_empty() {
             return;
         }
+        self.browsed = true;
         let len = self.rows.len() as isize;
         self.selected = (self.selected as isize + step).rem_euclid(len) as usize;
+    }
+
+    /// An explicit model pick, rather than silently substituting a typed ID.
+    pub fn enter_picks_model(&self) -> bool {
+        self.context.argument == Argument::Model && (self.browsed || !self.prefer_typed_model)
     }
 
     /// The catalogue index of the highlighted row.
     pub fn chosen(&self) -> Option<usize> {
         self.rows.get(self.selected).copied()
     }
+}
+
+/// Every search word must match. A model-name hit outranks a provider-only
+/// match, and either contiguous hit beats gaps across an entire qualified ID.
+fn model_score(target: &str, query: &str) -> Option<i32> {
+    if target.eq_ignore_ascii_case(query) {
+        return Some(10_000);
+    }
+    let target = target.to_ascii_lowercase();
+    let leaf = target.rsplit('/').next().unwrap_or(&target);
+    let mut rank = 0;
+    for term in query.split_whitespace().map(str::to_ascii_lowercase) {
+        rank += if leaf == term {
+            150
+        } else if leaf.starts_with(&term) {
+            120
+        } else if leaf.contains(&term) {
+            100
+        } else if target.contains(&term) {
+            80
+        } else if score(leaf, &term).is_some() {
+            35
+        } else if target
+            .split('/')
+            .any(|segment| score(segment, &term).is_some())
+        {
+            10
+        } else {
+            return None;
+        };
+    }
+    Some(rank)
 }
 
 /// Score `name` against `query`, or `None` when the query's characters are not

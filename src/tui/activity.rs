@@ -62,9 +62,6 @@ pub struct Activity {
     pub tools: usize,
     /// The newest running call, one line (`bash: cargo test`).
     pub preview: String,
-    /// The streamed character count of the current step, for the `tok`
-    /// estimate of the writing state.
-    pub written: usize,
     /// How long until the next retry (`rate limited`).
     pub retry_in: Option<Duration>,
     /// The retry attempt number (`rate limited`).
@@ -81,7 +78,6 @@ impl Activity {
             since: now,
             tools: 0,
             preview: String::new(),
-            written: 0,
             retry_in: None,
             attempt: 0,
             detail: String::new(),
@@ -107,7 +103,6 @@ impl Activity {
 
     /// A turn started (or the next step of one): back to `thinking`.
     pub fn step_started(&mut self, now: Instant) {
-        self.written = 0;
         self.preview.clear();
         self.detail.clear();
         self.enter(Kind::Thinking, now);
@@ -115,8 +110,7 @@ impl Activity {
 
     /// A piece of assistant text: `thinking` becomes `writing`. Text that keeps
     /// arriving does not restart the clock.
-    pub fn text(&mut self, now: Instant, chars: usize) {
-        self.written += chars;
+    pub fn text(&mut self, now: Instant) {
         if matches!(self.kind, Kind::Thinking | Kind::Running) {
             self.enter(Kind::Writing, now);
         }
@@ -185,7 +179,6 @@ impl Activity {
     pub fn turn_ended(&mut self, now: Instant, outcome: &str) {
         self.tools = 0;
         self.preview.clear();
-        self.written = 0;
         self.retry_in = None;
         self.attempt = 0;
         if self.kind == Kind::RateLimited {
@@ -261,26 +254,8 @@ impl Activity {
 
     fn detail_text(&self, _now: Instant) -> String {
         match self.kind {
-            Kind::Idle => "ready".to_string(),
-            Kind::Thinking => "waiting for the provider · esc stops".to_string(),
-            Kind::Writing => {
-                if self.written == 0 {
-                    "esc stops".to_string()
-                } else {
-                    // A real token count needs a tokenizer; four characters per
-                    // token is the usual English estimate and the tilde says so.
-                    format!("~{} tok · esc stops", self.written / 4)
-                }
-            }
-            Kind::Running => {
-                if self.tools > 1 && !self.preview.is_empty() {
-                    format!("{} · esc stops", self.preview)
-                } else if self.tools > 0 {
-                    "esc stops".to_string()
-                } else {
-                    String::new()
-                }
-            }
+            Kind::Running if self.tools > 1 => self.preview.clone(),
+            Kind::Idle | Kind::Thinking | Kind::Writing | Kind::Running => String::new(),
             Kind::RateLimited => {
                 // The same clock the facts row reads (`retry::seconds_text`),
                 // so the two rows cannot disagree by a second (N-count).
@@ -331,23 +306,12 @@ pub fn short_elapsed(elapsed: Duration) -> String {
     }
 }
 
-/// The one-line outcome committed to the scrollback for the turns that need a human: `⏸ paused · 3
-/// steps · 4.8k tok`, `✗ error · …`, `⏹ stopped · …`.
-pub fn summary_line(theme: Theme, outcome: &str, steps: u32, tokens: u64) -> Line<'static> {
-    let (glyph, style) = match outcome {
-        "stopped" => (theme.glyphs.stopped(), theme.waiting()),
-        "paused" => (theme.glyphs.paused(), theme.waiting()),
-        _ => (theme.glyphs.error(), theme.error()),
+/// Only interrupted or incomplete turns leave an outcome in the transcript.
+pub fn summary_line(theme: Theme, outcome: &str) -> Line<'static> {
+    let (glyph, label, style) = match outcome {
+        "stopped" => (theme.glyphs.stopped(), "Run stopped", theme.waiting()),
+        "paused" => (theme.glyphs.paused(), "Run paused", theme.waiting()),
+        _ => (theme.glyphs.error(), "Run failed", theme.error()),
     };
-    // One step is one step.
-    let mut parts = vec![if steps == 1 {
-        "1 step".to_string()
-    } else {
-        format!("{steps} steps")
-    }];
-    parts.push(format!("{} tok", crate::tui::tokens(tokens)));
-    Line::from(vec![
-        Span::styled(format!("{glyph} "), style),
-        Span::styled(parts.join(" · "), theme.dim()),
-    ])
+    Line::from(Span::styled(format!("{glyph} {label}"), style))
 }

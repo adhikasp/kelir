@@ -4,10 +4,46 @@ use crate::tui::*;
 
 impl App {
     pub fn press(&mut self, press: Press) {
-        // The popup owns three keys while it is open: Tab accepts the
-        // highlighted row, Up/Down walk the list (instead of the history), and
-        // Esc closes it instead of stopping the turn. Everything else edits the
-        // line and re-ranks the list afterwards.
+        if self.find.is_some() {
+            self.press_find(press);
+            return;
+        }
+        if self.delivery.is_some() {
+            self.press_delivery(press);
+            return;
+        }
+        if let Some(top) = self.help_top {
+            let page = self.height.saturating_sub(3).max(1);
+            let last = super::super::chrome::help_lines(self.theme, self.width)
+                .len()
+                .saturating_sub(page);
+            self.help_top = match press {
+                Press::Stop | Press::Help | Press::CtrlC => None,
+                Press::Top => Some(0),
+                Press::Bottom => Some(last),
+                Press::PageUp => Some(top.saturating_sub(page)),
+                Press::PageDown => Some(top.saturating_add(page).min(last)),
+                Press::ScrollUp | Press::Edit(Key::Up) => Some(top.saturating_sub(1)),
+                Press::ScrollDown | Press::Edit(Key::Down) => Some(top.saturating_add(1).min(last)),
+                _ => Some(top.min(last)),
+            };
+            return;
+        }
+        if self.show_tail {
+            self.press_output(press);
+            return;
+        }
+        match press {
+            Press::Help => self.help_top = Some(0),
+            Press::Find => self.find = Some(super::super::panels::Find::default()),
+            Press::Delivery => self.open_delivery(),
+            _ => self.press_composer(press),
+        }
+    }
+
+    fn press_composer(&mut self, press: Press) {
+        // Tab fills, arrows browse instead of walking history, and Esc closes
+        // the popup. Enter in the model picker can submit a browsed row.
         match press {
             Press::Complete => {
                 self.accept_completion();
@@ -34,6 +70,14 @@ impl App {
             }
             _ => {}
         }
+        if matches!(press, Press::Edit(Key::Enter))
+            && self
+                .completion
+                .as_ref()
+                .is_some_and(Completion::enter_picks_model)
+        {
+            self.accept_completion();
+        }
         self.press_editor(press);
         self.refresh_completion();
     }
@@ -41,6 +85,24 @@ impl App {
     fn press_editor(&mut self, press: Press) {
         match press {
             Press::Edit(key) => {
+                if key == Key::Enter {
+                    let draft = self.editor.text();
+                    if draft.starts_with('/')
+                        && let Err(message) = commands::parse(&draft)
+                    {
+                        // Don't make the user retype a command to correct its arguments.
+                        self.note = message;
+                        return;
+                    }
+                    self.note.clear();
+                } else if matches!(key, Key::Char(_) | Key::Paste(_) | Key::Clear) {
+                    self.note.clear();
+                }
+                if key == Key::Clear {
+                    for chip in self.editor.take_chips() {
+                        self.discard_chip(&chip);
+                    }
+                }
                 let typed = matches!(key, Key::Char(c) if !c.is_control());
                 match self.editor.handle(key) {
                     Outcome::Submitted(text) => self.submit(&text),
@@ -61,7 +123,7 @@ impl App {
                 },
             },
             // Handled above: Tab never reaches the editor.
-            Press::Complete => {}
+            Press::Complete | Press::Help | Press::Find | Press::Delivery => {}
             Press::CtrlC => self.ctrl_c(),
             Press::ToggleTail => self.toggle_tail(),
             Press::Stop => {
@@ -141,11 +203,9 @@ impl App {
             Err(message) => self.note = crate::util::one_line_visible(&message, 60),
             Ok(bytes) => {
                 if let Some(saved) = self.save_clipboard(&bytes) {
-                    self.press(Press::Edit(Key::Chip(Chip::new(
-                        saved.seq,
-                        &saved.rel,
-                        &saved.pointer,
-                    ))));
+                    self.editor
+                        .insert_chip(Chip::new(saved.seq, &saved.rel, &saved.pointer));
+                    self.refresh_completion();
                 }
             }
         }
@@ -154,6 +214,19 @@ impl App {
     /// Re-rank the popup for the line as it is now, or close it: it follows
     /// the word under the cursor, so every edit is a re-query.
     pub(super) fn refresh_completion(&mut self) {
+        let previous = self.chosen_completion_label();
+        self.refresh_completion_preserving(previous);
+    }
+
+    pub(super) fn chosen_completion_label(&self) -> Option<String> {
+        self.completion
+            .as_ref()
+            .and_then(Completion::chosen)
+            .and_then(|index| self.catalogue.entries().get(index))
+            .map(|entry| entry.label.clone())
+    }
+
+    pub(super) fn refresh_completion_preserving(&mut self, previous: Option<String>) {
         // An Esc holds while the line is untouched: the reader dismissed this
         // word, and neither a scroll nor a history walk is a new query.
         let text = self.editor.text();
@@ -166,26 +239,22 @@ impl App {
             return;
         }
         self.completion_off = None;
-        // The row the reader had highlighted, so a keystroke that only narrows
-        // the list keeps it highlighted where it still matches.
-        let previous = self
-            .completion
-            .as_ref()
-            .and_then(Completion::chosen)
-            .and_then(|index| self.catalogue.entries().get(index))
-            .map(|entry| entry.label.clone());
         let next = {
             let (buffer, cursor) = self.editor.completion_point();
             crate::tui::complete::context(&buffer, cursor)
                 .map(|context| Completion::new(&self.catalogue, context))
         };
+        let prior = self.completion.as_ref();
         self.completion = next.and_then(|mut completion| {
             // Nothing matches: no popup. An empty box would still eat Tab,
             // Up and Esc, and say nothing.
             if completion.rows.is_empty() {
                 return None;
             }
-            if let Some(label) = previous
+            let same_query = prior.is_some_and(|prior| prior.context == completion.context);
+            if (completion.context.argument != super::super::complete::Argument::Model
+                || same_query)
+                && let Some(label) = previous
                 && let Some(at) = completion.rows.iter().position(|index| {
                     self.catalogue
                         .entries()
@@ -194,6 +263,7 @@ impl App {
                 })
             {
                 completion.selected = at;
+                completion.browsed = same_query && prior.is_some_and(|prior| prior.browsed);
             }
             Some(completion)
         });
@@ -251,6 +321,13 @@ impl App {
     }
 
     pub fn paste(&mut self, text: &str) {
+        if self.find.is_some() {
+            self.press_find(Press::Edit(Key::Paste(text.to_string())));
+            return;
+        }
+        if self.help_top.is_some() || self.show_tail || self.delivery.is_some() {
+            return;
+        }
         if let Some(paste) = attachments::pasted_image(text)
             && let Some(saved) = self.save_image(&paste.path)
         {
@@ -326,12 +403,7 @@ impl App {
     }
 
     pub fn submit(&mut self, line: &str) {
-        let chips = self.editor.take_chips();
-        let mut text = line.to_string();
-        for chip in &chips {
-            text = text.replace(&chip.label, &chip.pointer);
-        }
-        text = self.absorb_image_paths(&text);
+        let text = self.submitted_text(line);
         match commands::parse(&text) {
             Ok(Parsed::Action(action)) => {
                 // A skill the session discovered is known here by name only:
@@ -356,6 +428,7 @@ impl App {
                     // that, and a rendered row would never match it.
                     Action::Submit(text) => self.push_user(text),
                     Action::SayNow(text) => self.push_user_now(text),
+                    Action::Later(text) => self.push_user_queued(text),
                     Action::New => {
                         // The old id is the only thing worth keeping: the new
                         // session is a new process with no memory of this one.
@@ -374,6 +447,7 @@ impl App {
             Ok(Parsed::Note(note)) => self.push_text(&note),
             Ok(Parsed::View(view)) => match view {
                 commands::View::Expand(ordinal) => self.expand(ordinal),
+                commands::View::Help => self.help_top = Some(0),
             },
             Err(message) => {
                 if !message.is_empty() {
@@ -381,6 +455,15 @@ impl App {
                 }
             }
         }
+    }
+
+    pub(super) fn submitted_text(&mut self, line: &str) -> String {
+        let chips = self.editor.take_chips();
+        let mut text = line.to_string();
+        for chip in &chips {
+            text = text.replace(&chip.label, &chip.pointer);
+        }
+        self.absorb_image_paths(&text)
     }
 
     pub fn absorb_image_paths(&mut self, text: &str) -> String {
@@ -458,19 +541,10 @@ impl App {
     }
 
     pub fn toggle_tail(&mut self) {
+        self.show_tail = !self.show_tail;
         if self.show_tail {
-            self.show_tail = false;
-            return;
+            self.select_output(self.calls.keys().max().copied());
         }
-        let text = match &self.last_out {
-            Some(path) => match view::read_tail(std::path::Path::new(path), view::TAIL_BYTES) {
-                Ok(text) => text,
-                Err(error) => format!("cannot read {path}: {error}"),
-            },
-            None => "no tool output yet".to_string(),
-        };
-        self.tail = crate::tui::scrollback::wrap(&text, self.width).into();
-        self.show_tail = true;
     }
 
     pub fn last_call(&self) -> Option<&CallLine> {

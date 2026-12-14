@@ -2,7 +2,9 @@
 #![allow(clippy::pedantic, clippy::nursery)]
 
 use super::tui_output::{herdr_records, plain};
-use super::tui_pty::{drive_and_count_idle_bytes, drive_in_a_pty, panic_in_a_pty};
+use super::tui_pty::{
+    PtyInput, drive_and_count_idle_bytes, drive_in_a_pty, drive_pty_in_idle_or_turn, panic_in_a_pty,
+};
 use crate::support::{Mock, Reply, sse, text_turn};
 
 /// The facts row stays calm even with a cap: no step counter is ambient, and
@@ -435,4 +437,58 @@ async fn a_panic_in_the_tui_restores_the_terminal() {
         paste_on < paste_off && paste_off < message,
         "the teardown did not run before the panic message: {screen:?}"
     );
+}
+
+/// Opening the help panel must not leave a hidden composer taking input.
+#[tokio::test]
+async fn shortcut_sheet_keeps_the_draft_and_ignores_keys_until_closed() {
+    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("PARROT", 0)))]).await;
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path().join("work");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let config = temp.path().join("config.toml");
+    std::fs::write(
+        &config,
+        "provider = \"openrouter\"\nmodel = \"test/model\"\n",
+    )
+    .unwrap();
+    let state = temp.path().join("state");
+    let base = mock.base_url();
+    // Windows ConPTY + crossterm reads Win32 key records, not CSI-u bytes;
+    // a bare ESC closes the panel there.
+    let close: &[u8] = if cfg!(windows) {
+        b"do not send\r\x1b".as_slice()
+    } else {
+        b"do not send\r\x1b[27u".as_slice()
+    };
+    let run = tokio::task::spawn_blocking(move || {
+        drive_pty_in_idle_or_turn(
+            cwd,
+            config,
+            state,
+            base,
+            Some(b"hello there"),
+            b"draft: \x1bOP",
+            vec!["PARROT".into()],
+            PtyInput {
+                submit: b"\r",
+                message_echo: "hello there",
+                panel: Some(("Write & steer", close, "› draft:")),
+            },
+        )
+    })
+    .await
+    .unwrap();
+    let log = std::fs::read_to_string(run.session_dir.join("events.jsonl")).unwrap();
+    let prompts: Vec<_> = log
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|event| event["type"] == "user")
+        .collect();
+    assert_eq!(
+        prompts.len(),
+        1,
+        "the panel must not submit a second prompt"
+    );
+    assert_eq!(prompts[0]["text"], "draft: hello there");
 }

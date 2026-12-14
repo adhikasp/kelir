@@ -177,17 +177,7 @@ fn a_description_reaches_the_tui_settled_line_and_live_row() {
         .iter()
         .map(|span| span.content.as_ref())
         .collect();
-    assert!(rendered.starts_with(&format!("  {DESC}")), "{rendered:?}");
-    assert!(!rendered.contains("printf"), "{rendered:?}");
-    assert!(rendered.ends_with("9 B"), "{rendered:?}");
-    assert!(!rendered.contains("ok"), "{rendered:?}");
-
-    // The label is dim, never prose weight; the verdict is still right-aligned.
-    assert_eq!(
-        kelir::tui::scrollback::display_width(&rendered),
-        60,
-        "{rendered:?}"
-    );
+    assert_eq!(rendered, format!("  {DESC}"));
 
     // A call without a description keeps the day-one rendering.
     let old = json!({"command": "git --version"});
@@ -202,4 +192,6 @@ fn a_description_reaches_the_tui_settled_line_and_live_row() {
     assert_eq!(line.spans[0].style.fg, Some(Color::Red));
     let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
     assert!(text.contains(DESC), "{text:?}");
+    assert!(text.ends_with("exit 1"), "{text:?}");
+    assert_eq!(kelir::tui::scrollback::display_width(&text), 60, "{text:?}");
 }

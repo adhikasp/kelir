@@ -4,12 +4,14 @@
 
 pub mod activity;
 mod app;
+mod chrome;
 pub mod commands;
 pub mod complete;
 pub mod editor;
 mod editor_impl;
 mod keys;
 pub mod markdown;
+mod panels;
 pub mod scrollback;
 mod terminal;
 pub mod theme;
@@ -27,7 +29,7 @@ use crate::ipc::Response;
 use crate::tui::activity::Kind;
 use crate::tui::theme::Theme;
 
-pub use app::{App, Entry};
+pub use app::{App, Entry, Speaker};
 pub use keys::{Press, WHEEL_ROWS, translate, translate_mouse};
 
 /// An out-of-log note shown exactly like a log note. The session records the
@@ -61,7 +63,7 @@ pub fn error_event(message: impl Into<String>) -> crate::log::event::LogEvent {
 
 pub use view::{
     COMPLETION_MARK, POPUP_ROWS, PROMPT_WIDTH, call_head, call_label, facts_for_width, fit,
-    last_line, read_tail, render, status_text, tokens, tui_wait_line,
+    last_line, read_tail, render, status_text, tui_wait_line,
 };
 
 /// The one channel from the session to the view. Log events are the source of
@@ -98,6 +100,11 @@ pub enum Live {
     /// The models `/model` can complete to: every configured provider's list,
     /// sent when the session's own fetch lands or a swap changes provider.
     Models(Vec<crate::tui::complete::ModelRow>),
+    /// The session applied a model switch at its actual boundary.
+    ModelChanged {
+        provider: String,
+        model: String,
+    },
     /// The Herdr pane's status word.
     Herdr {
         state: HerdrState,

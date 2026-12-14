@@ -7,15 +7,13 @@ impl App {
         self.status.last_prompt_tokens = usage.prompt_tokens;
         self.status.completion_tokens += usage.completion_tokens;
         self.status.cached_tokens += usage.cached_tokens;
-        self.turn_tokens += usage.prompt_tokens + usage.completion_tokens;
     }
 
     /// The one line for turns that need a human: nothing after a `done` turn.
     pub(super) fn turn_summary(&mut self, outcome: &str) {
         if outcome != "done" {
             self.separate();
-            let steps = self.turn_steps.max(self.status.turn_steps);
-            let summary = activity::summary_line(self.theme, outcome, steps, self.turn_tokens);
+            let summary = activity::summary_line(self.theme, outcome);
             let text: String = summary
                 .spans
                 .iter()
@@ -24,19 +22,25 @@ impl App {
             self.append(Entry::Dim(text));
             self.summary_entry = Some(self.entries.len().saturating_sub(1));
         }
-        self.turn_steps = 0;
-        self.turn_tokens = 0;
     }
 
     pub(super) fn clear_draft(&mut self) {
         if let Some(index) = self.draft_entry.take()
             && index < self.entries.len()
         {
-            let old_draft = std::mem::take(&mut self.draft);
-            let rows = view::entry_lines(self, &Entry::Markdown(old_draft), self.width).len();
             self.entries.remove(index);
-            let keep = self.cached_rows.len().saturating_sub(rows);
-            self.cached_rows.truncate(keep);
+            // Another message or tool can land after the live block. Remove
+            // that block's rows, not the last rows in the whole transcript.
+            let start = self.draft_rows.start.min(self.cached_rows.len());
+            let end = self.draft_rows.end.min(self.cached_rows.len());
+            self.cached_rows.drain(start..end);
+            let later = self.speaker_rows.partition_point(|&(row, _)| row < end);
+            for (row, _) in &mut self.speaker_rows[later..] {
+                *row -= end - start;
+            }
+            self.taken_rows = self
+                .taken_rows
+                .saturating_sub(self.taken_rows.min(end).saturating_sub(start));
         }
         self.draft.clear();
     }
@@ -47,11 +51,13 @@ impl App {
         }
         self.clear_draft();
         if !text.trim().is_empty() {
-            self.separate();
+            self.begin_reply();
+            let entry = Entry::Markdown(text.clone());
+            let rows = view::entry_lines(self, &entry, self.width);
+            let start = self.cached_rows.len();
+            self.draft_rows = start..start + rows.len();
             self.draft_entry = Some(self.entries.len());
-            self.entries.push(Entry::Markdown(text.clone()));
-            let rows =
-                view::entry_lines(self, &self.entries[self.draft_entry.unwrap()], self.width);
+            self.entries.push(entry);
             self.cached_rows.extend(rows);
         }
         self.draft = text;

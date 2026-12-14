@@ -18,6 +18,9 @@ pub enum Press {
     /// character otherwise.
     Backspace,
     CtrlC,
+    Help,
+    Find,
+    Delivery,
     ToggleTail,
     /// Esc: close the completion popup when one is open, otherwise stop the
     /// turn (and only while working).
@@ -82,6 +85,9 @@ pub fn translate(key: KeyEvent) -> Option<Press> {
     let shift = key.modifiers.contains(KeyModifiers::SHIFT);
     match key.code {
         KeyCode::Char('c') if ctrl => Some(Press::CtrlC),
+        KeyCode::Char('a') if ctrl && !alt => Some(Press::Edit(Key::Home)),
+        KeyCode::Char('e') if ctrl && !alt => Some(Press::Edit(Key::End)),
+        KeyCode::Char('f') if ctrl && !alt => Some(Press::Find),
         KeyCode::Char('o') if ctrl => Some(Press::ToggleTail),
         KeyCode::Char('l') if ctrl => Some(Press::Redraw),
         KeyCode::Char('j') if ctrl => Some(Press::Edit(Key::Newline)),
@@ -114,6 +120,8 @@ pub fn translate(key: KeyEvent) -> Option<Press> {
             'd' => Some(Press::Edit(Key::KillNextWord)),
             _ => None,
         },
+        KeyCode::F(1) => Some(Press::Help),
+        KeyCode::F(2) => Some(Press::Delivery),
         KeyCode::Esc => Some(Press::Stop),
         // Enter sends; Shift-Enter / Alt-Enter (and Ctrl-J) start a new line.
         KeyCode::Enter if alt || shift => Some(Press::Edit(Key::Newline)),
@@ -184,11 +192,12 @@ mod tests {
                 "{c} must type as text"
             );
         }
-        // Ctrl-B and Ctrl-F are not claimed: `Ctrl-F` would read as a forward
-        // word motion in emacs, but a plain `f` is not a word key here and
-        // claiming two more control chords for no gain is not worth it.
+        // Ctrl-F finds text; Ctrl-B remains unclaimed.
         assert_eq!(at(KeyCode::Char('b'), KeyModifiers::CONTROL), None);
-        assert_eq!(at(KeyCode::Char('f'), KeyModifiers::CONTROL), None);
+        assert_eq!(
+            at(KeyCode::Char('f'), KeyModifiers::CONTROL),
+            Some(Press::Find)
+        );
     }
 
     #[test]

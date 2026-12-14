@@ -136,23 +136,14 @@ pub(crate) async fn drive(opts: Options) -> u8 {
     let mut tui = None;
     if opts.tui {
         let (to_tui, from_session) = mpsc::unbounded_channel::<crate::tui::View>();
-        let mut banner = vec![
-            tui::BannerLine::plain(format!(
-                "kelir · {} · {}",
-                session.provider.provider_name, session.provider.model
-            )),
-            tui::BannerLine::plain(format!(
-                "cwd {}",
-                crate::util::path_string(&session.ctx.cwd)
-            )),
-        ];
+        let mut banner = vec![tui::BannerLine::dim(format!(
+            "Workspace: {}",
+            crate::util::path_string(&session.ctx.cwd)
+        ))];
         // The window is not ambient: the number is for `state`, not the banner.
         if let Some(line) = session.features.models.banner_line() {
             banner.push(tui::BannerLine::dim(line));
         }
-        banner.push(tui::BannerLine::plain(
-            "Enter sends · /help shows the commands",
-        ));
         // The cap is worth a banner line only when one is set: the status line
         // carries the count ("step 3/5") while a turn runs.
         if let Some(cap) = session.cfg.max_steps {
@@ -188,6 +179,8 @@ pub(crate) async fn drive(opts: Options) -> u8 {
                 // `attachments/…` in a prompt resolves.
                 handle.app.set_session_dir(session.log.dir.clone());
                 handle.app.set_session_id(session.log.id.clone());
+                handle.app.status.provider = session.provider.provider_name.clone();
+                handle.app.status.model = session.provider.model.clone();
                 // `/model` completes to what the providers already listed on
                 // disk: the cache is the list before the fetch lands, and the
                 // session sends it again when the fetch does.

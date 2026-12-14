@@ -89,7 +89,17 @@ fn shell_diagnostic(line: &str) -> bool {
         shell.as_str(),
         "bash" | "sh" | "zsh" | "dash" | "ksh" | "cmd" | "powershell" | "pwsh" | "fish"
     );
-    known || rest.to_ascii_lowercase().starts_with("warning:")
+    // Git Bash on Windows names the script instead of the shell:
+    // `C:/.../cmd.sh: line 3: warning: here-document ...`.
+    let lower = rest.to_ascii_lowercase();
+    let after_line = lower
+        .strip_prefix("line ")
+        .and_then(|after| {
+            let (number, tail) = after.split_once(": ")?;
+            (!number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())).then_some(tail)
+        })
+        .unwrap_or(lower.as_str());
+    known || after_line.starts_with("warning:")
 }
 
 /// How many trailing lines used to count as "the end" of a command's output. Kept for callers
@@ -571,6 +581,14 @@ mod tests {
         ]
         .join("\n");
         assert!(truncation_notice(&bsd, Some(0)).is_some());
+        // Git Bash on Windows prefixes the script path and a line number.
+        let git_bash = [
+            "C:/Users/runner/AppData/Local/Temp/calls/17-4-1/cmd.sh: line 3: warning: here-document at line 1 delimited by end-of-file (wanted `WANTED')",
+            "line one",
+            "WRONG",
+        ]
+        .join("\n");
+        assert!(truncation_notice(&git_bash, Some(0)).is_some());
         // /bin/bash 3.2 (the macOS system bash) in CI emits no diagnostic at all for a cut
         // heredoc, so there is no nameless form to detect; see the PR review evidence.
         // The `sh` variant of the same message, without `warning:`.

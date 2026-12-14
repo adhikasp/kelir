@@ -44,3 +44,6 @@ mod tui_pty_keys;
 
 #[path = "tui_pty_completion.rs"]
 mod tui_pty_completion;
+
+#[path = "tui_panels.rs"]
+mod tui_panels;

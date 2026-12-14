@@ -159,6 +159,7 @@ async fn a_csi_u_shift_enter_adds_a_newline_instead_of_submitting() {
             b"",
             vec!["OK".into()],
             PtyInput {
+                panel: None,
                 submit: b"\r",
                 message_echo: "first line",
             },

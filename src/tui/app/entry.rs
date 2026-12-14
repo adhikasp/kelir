@@ -22,22 +22,48 @@ impl App {
     /// row (`› hello`) would never match, so the log copy would be appended
     /// after it as a second, bare row.
     pub fn push_user(&mut self, text: &str) {
-        self.own_user_echoes.push(text.to_string());
+        self.own_user_echoes.push((text.to_string(), false));
         self.push_user_row(&commands::echo_row(text, ""));
     }
 
     /// `/say-now`: the same user row, marked as taking effect immediately.
     pub fn push_user_now(&mut self, text: &str) {
-        self.own_user_echoes.push(text.to_string());
+        self.own_user_echoes.push((text.to_string(), false));
         self.push_user_row(&commands::echo_row(text, "  (now)"));
+    }
+
+    pub(super) fn push_user_queued(&mut self, text: &str) {
+        self.own_user_echoes.push((text.to_string(), true));
+        self.push_user_row(&commands::echo_row(text, "  (queued)"));
     }
 
     /// A user row from the log: unlike a local echo it must not raise the
     /// counter that suppresses the log copy (attach has no local echo).
     pub(super) fn push_user_row(&mut self, text: &str) {
+        self.speak(Speaker::You);
         for line in text.lines() {
             self.append(Entry::User(line.to_string()));
         }
+    }
+
+    pub(super) fn speak(&mut self, speaker: Speaker) {
+        if self.speaker != Some(speaker) {
+            self.separate();
+            self.append(Entry::Speaker(speaker));
+            self.speaker = Some(speaker);
+        }
+    }
+
+    /// Give paragraphs air, but keep a new speaker attached to their first line.
+    pub(super) fn begin_reply(&mut self) {
+        self.speak(Speaker::Kelir);
+        if !matches!(self.entries.last(), Some(Entry::Speaker(Speaker::Kelir))) {
+            self.separate();
+        }
+    }
+
+    pub(in crate::tui) fn fresh(&self) -> bool {
+        self.speaker.is_none() && self.activity.kind == Kind::Idle && self.cached_rows.len() <= 8
     }
 
     pub fn push_lines(&mut self, lines: Vec<Line<'static>>) {
@@ -64,7 +90,7 @@ impl App {
         // The stream's tail was rendered as a draft entry; the finished text
         // replaces it rather than following it (or the answer appears twice).
         self.clear_draft();
-        self.separate();
+        self.begin_reply();
         let index = self.entries.len();
         self.entries.push(Entry::Markdown(text.to_string()));
         let lines = view::entry_lines(self, &self.entries[index], self.width);
@@ -106,7 +132,7 @@ impl App {
             .iter()
             .map(|row| row.line(self.theme, &crate::tui::markdown::NoHighlight))
             .collect();
-        self.separate();
+        self.begin_reply();
         self.cached_rows.extend(lines.iter().cloned());
         self.entries.push(Entry::Settled {
             text,
@@ -128,7 +154,7 @@ impl App {
         match live {
             Live::Delta(text) => {
                 self.status.phase = Phase::Working;
-                self.activity.text(now, text.chars().count());
+                self.activity.text(now);
                 self.clear_draft();
                 for closed in self.stream.push_blocks(&text) {
                     self.commit_closed(closed);
@@ -138,6 +164,7 @@ impl App {
                 let from = self.stream.delivered_bytes();
                 let settled = self.stream.settle(layout, 3);
                 if !settled.is_empty() {
+                    self.speak(Speaker::Kelir);
                     let to = self.stream.delivered_bytes();
                     let text = self.stream.open().get(from..to).unwrap_or("").to_string();
                     let lines: Vec<Line<'static>> = settled
@@ -183,7 +210,7 @@ impl App {
             }
             Live::Reply(response) => {
                 if response.ok {
-                    let quiet = matches!(response.verb.as_deref(), Some("say") | Some("later"))
+                    let quiet = matches!(response.verb.as_deref(), Some("say" | "later" | "model"))
                         || (response.verb.as_deref() == Some("stop")
                             && response.applies.as_deref() == Some("dropped"));
                     if !quiet {
@@ -201,6 +228,15 @@ impl App {
             }
             Live::Clipboard(result) => self.clipboard_landed(result),
             Live::Models(models) => self.set_models(models),
+            Live::ModelChanged { provider, model } => {
+                self.status.provider = provider;
+                self.status.model = model;
+                self.separate();
+                self.push_dim_text(&format!(
+                    "Model in use: {} / {}",
+                    self.status.provider, self.status.model
+                ));
+            }
             Live::Herdr { state } => self.status_records.push(herdr::record(state)),
             Live::Quit => self.quit = true,
         }
@@ -216,9 +252,13 @@ impl App {
                 self.status.provider = provider.clone();
                 self.status.model = model.clone();
             }
-            EventBody::User { text, .. } => {
+            EventBody::User { text, delivery, .. } => {
                 let text = payload_text(text);
-                if let Some(index) = self.own_user_echoes.iter().position(|echo| echo == &text) {
+                if let Some(index) = self
+                    .own_user_echoes
+                    .iter()
+                    .position(|(echo, queued)| echo == &text && *queued == (delivery == "later"))
+                {
                     self.own_user_echoes.remove(index);
                 } else if !text.is_empty() {
                     self.push_user_row(&text);
@@ -234,11 +274,15 @@ impl App {
                 self.status.provider = provider.clone();
                 self.status.model = model.clone();
                 self.status.turn_steps += 1;
-                self.turn_steps = self.status.turn_steps;
                 if let Some(index) = self.summary_entry.take()
                     && index < self.entries.len()
                 {
                     self.entries.remove(index);
+                    if let Some(draft) = &mut self.draft_entry
+                        && *draft > index
+                    {
+                        *draft -= 1;
+                    }
                     self.rewrap();
                 }
                 self.status.phase = Phase::Working;
@@ -312,9 +356,17 @@ impl App {
                     tail,
                     elapsed: None,
                 };
-                self.last_out = Some(call.out_path.clone()).filter(|path| !path.is_empty());
-                self.calls.insert(call.ordinal, call.clone());
+                let ordinal = call.ordinal;
+                self.calls.insert(ordinal, call.clone());
+                // Tool activity belongs to Kelir even if it arrives before
+                // any prose, or just after a user sends a follow-up.
+                if !matches!(self.entries.last(), Some(Entry::Call(_))) {
+                    self.begin_reply();
+                }
                 self.append(Entry::Call(call));
+                if self.show_tail && self.tail_call.is_none() {
+                    self.select_output(Some(ordinal));
+                }
             }
             EventBody::TurnEnded {
                 outcome,
@@ -328,6 +380,9 @@ impl App {
                 self.stream = Stream::new();
                 self.activity.turn_ended(now, outcome);
                 let final_text = payload_text(final_text);
+                if outcome == "done" && !final_text.trim().is_empty() {
+                    self.finished_answer = Some(final_text.clone());
+                }
                 if outcome == "paused"
                     && let Some(reason) = view::pause_reason(&final_text)
                 {
@@ -400,7 +455,7 @@ impl App {
                     self.activity
                         .failed(now, &crate::util::one_line_visible(&message, 60));
                     self.append(Entry::Error(format!("kelir: {message}")));
-                } else if name != "status" && name != "observe" {
+                } else if !matches!(name.as_str(), "status" | "observe" | "model") {
                     self.push_text(&format!("» {name} ({from}) · {boundary}"));
                 }
             }
