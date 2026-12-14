@@ -760,3 +760,62 @@ pub(super) fn git_scratch() -> Option<(tempfile::TempDir, impl Fn(&[&str]) -> st
 pub(super) fn end_doc(dir: &std::path::Path) -> Value {
     json!({"event":"session_end","session":"ses_y","cwd":fwd(dir),"reason":"done"})
 }
+
+#[tokio::test]
+async fn task_budget_preserves_the_prompt_and_uses_the_effective_step_cap() {
+    let config = "max_steps = 20\n[gates.delivery]\nbuiltin = 'task_budget'\nseconds = 150";
+    for (cap, expected) in [
+        ("12", "150 seconds, 12 model steps."),
+        ("0", "150 seconds."),
+    ] {
+        let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("done", 0)))]).await;
+        let sb = Sandbox::new(config);
+        let out = sb
+            .kelir(
+                &mock.base_url(),
+                &["run", "--json", "--max-steps", cap, "solve"],
+                &[],
+            )
+            .await;
+        assert_eq!(out.code, 0, "{}", out.stderr);
+        let requests = mock.requests();
+        let calls: Vec<_> = requests
+            .iter()
+            .filter(|r| r.body.get("messages").is_some())
+            .collect();
+        assert_eq!(calls.len(), 1);
+        let messages = calls[0].body["messages"].as_array().unwrap();
+        assert_eq!(messages[0]["role"], "system");
+        assert!(
+            !messages[0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("Run budget")
+        );
+        assert_eq!(messages[1]["content"], "solve");
+        assert!(messages[2]["content"].as_str().unwrap().contains(expected));
+        assert_eq!(messages.len(), 3);
+    }
+}
+
+#[tokio::test]
+async fn distinct_gate_declarations_keep_their_own_options() {
+    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("done", 0)))]).await;
+    let config = "[gates.a]\nbuiltin = 'task_budget'\nseconds = 60\n[gates.b]\nbuiltin = 'task_budget'\nseconds = 90";
+    let done = drive(&mock, config, "solve", &[]).await;
+    assert_eq!(done.out.code, 0, "{}", done.out.stderr);
+    let notes: Vec<_> = done
+        .log
+        .iter()
+        .filter(|e| e["type"] == "source" && e["kind"] == "gate")
+        .map(|e| e["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(notes.len(), 2);
+    for seconds in [60, 90] {
+        assert!(
+            notes
+                .iter()
+                .any(|s| s.contains(&format!("{seconds} seconds")))
+        );
+    }
+}

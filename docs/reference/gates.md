@@ -68,7 +68,7 @@ is ignored with a warning).
 4. **A built-in gate**: a named table in `[gates]` with `builtin = "<name>"` in
    place of a command. The built-in runs in-process through the same runner and
    produces the same `gate` event; only its options live in the same table. The
-   known built-ins are `hint` (default event `prompt_submit`) and `timebox`
+   known built-ins are `hint` and `task_budget` (both at `prompt_submit`) and `timebox`
    (default and only event `turn_end`); an unknown name is a config error that
    lists the known ones.
 
@@ -82,6 +82,22 @@ is ignored with a warning).
    # timeout_ms = 2000  # positive integer; `timeout` is an alias, not documented
    # max_names = 3      # positive integer
    ```
+
+   ### `task_budget` for self-contained file tasks
+
+   ```toml
+   [gates.delivery]
+   builtin = "task_budget"
+   seconds = 150
+   ```
+
+   The required positive integer sets a planning target. Enforce deadlines
+   separately with a runner or named job `--timeout`. After each eligible
+   prompt, the gate appends the target and any active step cap, encouraging
+   early implementation, scratch files for tests and verification against
+   the task. It makes no provider call and never blocks. Enable only for
+   work confined to the task directory and scratch. Normal `prompt_submit`
+   exclusions apply, including resumed job messages.
 
    ### `timebox`: a turn with a clock does not end early
 

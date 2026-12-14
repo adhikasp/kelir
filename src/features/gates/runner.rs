@@ -24,13 +24,24 @@ pub trait BuiltinGate: Send + Sync {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<GateAnswer, String>> + Send + 'a>>;
 }
 
+fn make_builtin(name: &str, def: &GateDef) -> Result<Box<dyn BuiltinGate>, String> {
+    Ok(match name {
+        "hint" => Box::new(builtin::hint::Hint::new(def)?),
+        "timebox" => Box::new(builtin::timebox::Timebox::new(def)?),
+        "task_budget" => Box::new(builtin::task_budget::TaskBudget(
+            builtin::task_budget::seconds(&def.options)?,
+        )),
+        _ => return Err(format!("unknown built-in `{name}`")),
+    })
+}
+
 // ------------------------------------------------------------------- runner
 
 /// The session's gates and what a run needs to know about the session.
 pub struct Runner {
     defs: Vec<GateDef>,
-    /// One stateful instance per built-in gate, kept across events.
-    builtins: tokio::sync::Mutex<Vec<(String, Box<dyn BuiltinGate>)>>,
+    /// Key by declaration so two gates of the same type retain their own settings.
+    builtins: tokio::sync::Mutex<Vec<(usize, Box<dyn BuiltinGate>)>>,
     /// Notes a built-in wrote while the session was borrowed.
     notes: std::sync::Mutex<Vec<String>>,
     shell: Vec<String>,
@@ -121,42 +132,24 @@ impl Runner {
                 };
                 let answer = {
                     let mut slots = self.builtins.lock().await;
-                    let index = if let Some(index) = slots.iter().position(|(n, _)| n == name) {
-                        index
+                    let slot_index = if let Some(pos) = slots.iter().position(|(n, _)| *n == index)
+                    {
+                        pos
                     } else {
-                        let gate: Box<dyn BuiltinGate> = match name {
-                            "hint" => match builtin::hint::Hint::new(def) {
-                                Ok(hint) => Box::new(hint),
-                                Err(why) => {
-                                    drop(slots);
-                                    let mut run = Self::empty_run(def, event, started, 0);
-                                    run.error = Some(why);
-                                    chain.runs.push(run);
-                                    continue;
-                                }
-                            },
-                            "timebox" => match builtin::timebox::Timebox::new(def) {
-                                Ok(gate) => Box::new(gate),
-                                Err(why) => {
-                                    drop(slots);
-                                    let mut run = Self::empty_run(def, event, started, 0);
-                                    run.error = Some(why);
-                                    chain.runs.push(run);
-                                    continue;
-                                }
-                            },
-                            _ => {
+                        let gate = match make_builtin(name, def) {
+                            Ok(gate) => gate,
+                            Err(why) => {
                                 drop(slots);
                                 let mut run = Self::empty_run(def, event, started, 0);
-                                run.error = Some(format!("unknown built-in `{name}`"));
+                                run.error = Some(why);
                                 chain.runs.push(run);
                                 continue;
                             }
                         };
-                        slots.push((name.to_string(), gate));
+                        slots.push((index, gate));
                         slots.len() - 1
                     };
-                    let gate = &mut slots[index].1;
+                    let gate = &mut slots[slot_index].1;
                     let note_sink = &self.notes;
                     let note: &(dyn Fn(&str) + Sync) = &|message| {
                         note_sink

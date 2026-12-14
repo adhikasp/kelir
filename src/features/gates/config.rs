@@ -740,6 +740,14 @@ session_end = { command = "git push" }
         assert_eq!(defs[0].options["model"].as_str(), Some("cheap/model"));
 
         for (text, key) in [
+            ("b = { builtin = 'task_budget' }", "seconds"),
+            ("b = { builtin = 'task_budget', seconds = 0 }", "seconds"),
+            ("b = { builtin = 'task_budget', seconds = -1 }", "seconds"),
+            ("b = { builtin = 'task_budget', seconds = '20' }", "seconds"),
+            (
+                "b = { builtin = 'task_budget', seconds = 20, event = 'turn_end' }",
+                "prompt_submit",
+            ),
             (
                 "hint = { builtin = 'hint', model = 'm', max_names = \"3\" }",
                 "max_names",
