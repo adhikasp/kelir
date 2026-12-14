@@ -426,7 +426,7 @@ The event goes to the gate as JSON on stdin (with the session dir and log path);
 A gate's `context` is appended as a `source` event at the tail (`prompt_submit`: after the user
 message), the same path for external and built-in gates. A built-in gate is declared as
 `[gates.<name>] builtin = "<name>"` in the same table and runs in Rust with the gate interface;
-`hint` and `timebox` are the built-ins. **Timeout 30 s.** A gate
+`hint`, `task_budget` and `timebox` are the built-ins. **Timeout 30 s.** A gate
 that crashes, times out or prints garbage is logged and treated as `allow` (fail open). Every run
 is a `gate` event, so `observe` shows what fired.
 

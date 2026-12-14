@@ -3,12 +3,13 @@
 //! only the provider client and log access in `GateCtx` are extra.
 
 pub mod hint;
+pub mod task_budget;
 pub mod timebox;
 
 use super::{Event, GateAnswer, GateCtx, GateDef, GateInput};
 use serde_json::{Value, json};
 
-pub const NAMES: &[&str] = &["hint", "timebox"];
+pub const NAMES: &[&str] = &["hint", "timebox", "task_budget"];
 
 pub fn is_known(name: &str) -> bool {
     NAMES.contains(&name)
@@ -16,7 +17,7 @@ pub fn is_known(name: &str) -> bool {
 
 pub fn default_event(name: &str) -> &'static str {
     match name {
-        "hint" => "prompt_submit",
+        "hint" | "task_budget" => "prompt_submit",
         "timebox" => "turn_end",
         _ => "session_start",
     }
@@ -26,6 +27,7 @@ pub fn default_event(name: &str) -> &'static str {
 /// ordinary unknown-key config error.
 pub fn validate_options(name: &str, options: &toml::Table, at: &str) -> Result<(), String> {
     let allowed: &[&str] = match name {
+        "task_budget" => &["builtin", "event", "seconds"],
         "hint" => &[
             "builtin",
             "event",
@@ -64,6 +66,9 @@ pub fn validate_options(name: &str, options: &toml::Table, at: &str) -> Result<(
                 allowed.join(", ")
             ));
         }
+    }
+    if name == "task_budget" {
+        task_budget::seconds(options).map_err(|why| format!("{at}: {why}"))?;
     }
     if name == "timebox" {
         if let Some(value) = options.get("duration") {
@@ -160,7 +165,7 @@ pub fn validate_options(name: &str, options: &toml::Table, at: &str) -> Result<(
 
 pub fn supported_events(name: &str) -> &'static str {
     match name {
-        "hint" => "prompt_submit",
+        "hint" | "task_budget" => "prompt_submit",
         "timebox" => "turn_end",
         _ => "",
     }
@@ -169,7 +174,7 @@ pub fn supported_events(name: &str) -> &'static str {
 /// The events one built-in supports. Anything else is a config error.
 pub fn supports_event(name: &str, event: Event) -> bool {
     match name {
-        "hint" => event == Event::PromptSubmit,
+        "hint" | "task_budget" => event == Event::PromptSubmit,
         "timebox" => event == Event::TurnEnd,
         _ => false,
     }
