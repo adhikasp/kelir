@@ -200,9 +200,10 @@ the same one. `usage` (optional object with `prompt_tokens`,
 A gate that cannot start, exits non-zero, runs past **30 s**, prints something
 that is not one decision object, prints more than 1 MiB, or rewrites with the
 wrong shape is **allowed**, with the cause in the run's `error`. A timed-out
-gate's whole tree is killed (Windows: its Job Object; Unix: its process group,
-then every process still carrying the run's `KELIR_GATE_RUN` token, which finds
-one that detached); none leaves a process behind or opens a console window. If
+gate's whole tree is killed (Windows: its Job Object; Unix: its process group
+and descendants, re-swept with every process still carrying the run's
+`KELIR_GATE_RUN` token, which finds one that detached, until none is left);
+none leaves a process behind or opens a console window. If
 kelir is killed mid-gate, the `kelir gate-guard` started beside the gate notices
 within about 0.2 s and kills its tree (Unix): a hard kill runs no cleanup in the
 dead process, which is why `gate-guard` is a hidden subcommand. The token sweep

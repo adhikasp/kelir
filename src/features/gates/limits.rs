@@ -79,8 +79,8 @@ pub(crate) fn run_token() -> String {
 pub mod reap {
     use super::RUN_ENV;
 
-    /// Kill the gate's descendants (by parent links) and every process that carries the run's token in its
-    /// environment, until none is left.
+    /// Kill the gate's descendants (by parent links), every process in its process group and every
+    /// process that carries the run's token in its environment, until none is left.
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub fn kill_run(root: u32, token: &str) {
         let me = std::process::id();
@@ -91,10 +91,18 @@ pub mod reap {
             let mut victims: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
             let mut frontier = vec![root];
             while let Some(parent) = frontier.pop() {
-                for (pid, ppid) in &table {
+                for (pid, ppid, _) in &table {
                     if *ppid == parent && *pid != me && victims.insert(*pid) {
                         frontier.push(*pid);
                     }
+                }
+            }
+            // A child forked just as the group was signalled can outlive `killpg` and be
+            // reparented away from the gate before the next sweep. It still carries the gate's
+            // process group, so kill by group id too, on every pass.
+            for (pid, _, pgid) in &table {
+                if *pgid == root && *pid != me && *pid != root {
+                    victims.insert(*pid);
                 }
             }
             for pid in marked_pids(&needle) {
@@ -117,21 +125,21 @@ pub mod reap {
                         libc::kill(pid as libc::pid_t, libc::SIGKILL);
                     }
                 }
+                // A process that was mid-fork during the sweep may only appear in the next one.
+                // Pause only after a kill, so a clean gate pays nothing.
+                std::thread::sleep(std::time::Duration::from_millis(
+                    if cfg!(target_os = "macos") { 50 } else { 10 },
+                ));
             }
-            // macOS `ps` can lag a freshly forked child, and a daemon that forks just after the
-            // gate exits may only appear after a few sweeps; `/proc` on Linux is immediate.
-            // Give macOS 20 x 50 ms = 1 s of scanning before the reaper gives up.
-            #[cfg(target_os = "macos")]
-            std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     pub fn kill_run(_root: u32, _token: &str) {}
 
-    /// `(pid, ppid)` of every process, read from `/proc` on Linux.
+    /// `(pid, ppid, pgid)` of every process, read from `/proc` on Linux.
     #[cfg(target_os = "linux")]
-    fn process_table() -> Vec<(u32, u32)> {
+    fn process_table() -> Vec<(u32, u32, u32)> {
         let Ok(entries) = std::fs::read_dir("/proc") else {
             return Vec::new();
         };
@@ -140,20 +148,22 @@ pub mod reap {
             .filter_map(|entry| {
                 let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
                 let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-                // `pid (comm) S ppid …`: comm may hold spaces and parentheses.
+                // `pid (comm) S ppid pgrp …`: comm may hold spaces and parentheses.
                 let rest = &stat[stat.rfind(')')? + 1..];
-                let ppid: u32 = rest.split_whitespace().nth(1)?.parse().ok()?;
-                Some((pid, ppid))
+                let mut fields = rest.split_whitespace();
+                let ppid: u32 = fields.nth(1)?.parse().ok()?;
+                let pgid: u32 = fields.next()?.parse().ok()?;
+                Some((pid, ppid, pgid))
             })
             .collect()
     }
 
-    /// macOS has no `/proc`: `ps` is the portable way to read the parent
-    /// links. Only pid/ppid are parsed (no command line, no environment).
+    /// macOS has no `/proc`: `ps` is the portable way to read the parent links and
+    /// process group. Only pid/ppid/pgid are parsed (no command line, no environment).
     #[cfg(target_os = "macos")]
-    fn process_table() -> Vec<(u32, u32)> {
+    fn process_table() -> Vec<(u32, u32, u32)> {
         let output = crate::sys::runner::std_command_name("ps")
-            .args(["-ax", "-o", "pid=,ppid="])
+            .args(["-ax", "-o", "pid=,ppid=,pgid="])
             .output();
         let Ok(output) = output else {
             return Vec::new();
@@ -167,7 +177,8 @@ pub mod reap {
                 let mut fields = line.split_whitespace();
                 let pid: u32 = fields.next()?.parse().ok()?;
                 let ppid: u32 = fields.next()?.parse().ok()?;
-                Some((pid, ppid))
+                let pgid: u32 = fields.next()?.parse().ok()?;
+                Some((pid, ppid, pgid))
             })
             .collect()
     }
@@ -487,6 +498,45 @@ mod tests {
         assert!(
             !status.success(),
             "the marked process survived the sweep ({pid})"
+        );
+    }
+
+    /// A process that outlived its group leader and lost its parent link is
+    /// still found by its process group id, even without the run token.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn the_sweep_kills_an_orphan_by_its_process_group() {
+        use std::io::BufRead as _;
+        use std::os::unix::process::CommandExt as _;
+        let mut leader = crate::sys::runner::test_command_name("sh")
+            .args(["-c", "sleep 30 >/dev/null 2>&1 & echo $!"])
+            .stdout(std::process::Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let root = leader.id();
+        let mut line = String::new();
+        std::io::BufReader::new(leader.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        leader.wait().unwrap();
+        let orphan: u32 = line.trim().parse().unwrap();
+        // The leader is gone; the sleep is reparented to init/launchd but still
+        // carries the leader's process group. No process has this token.
+        reap::kill_run(root, "no-process-carries-this");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while crate::sys::proc::alive(orphan) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if crate::sys::proc::alive(orphan) {
+            // Safe: a test orphan we just checked is alive.
+            unsafe {
+                libc::kill(orphan as libc::pid_t, libc::SIGKILL);
+            }
+        }
+        assert!(
+            !crate::sys::proc::alive(orphan),
+            "the orphan {orphan} survived the group sweep"
         );
     }
 }
