@@ -289,17 +289,19 @@ pub fn resolve_for_run(name: &str) -> Result<Target, String> {
             Some(entry) => return existing(name, entry),
             None => {
                 let id = new_session_id();
-                // An unreadable file reads as free; replace it rather than loop.
-                let bound = if path_of(name).exists() {
-                    set(name, &id).map(|()| true)?
-                } else {
-                    bind_new(name, &id)?
-                };
-                if bound {
+                if bind_new(name, &id)? {
                     return Ok(Target::New(id));
                 }
-                // Lost the race to another process binding the same name:
-                // read again and follow what it bound.
+                // Lost the race to another process binding the same name. A
+                // readable binding is followed on the next pass; an unreadable
+                // file reads as free and is replaced rather than looped on.
+                // Never replace before trying `bind_new`: the file can appear
+                // between our read and the exists check, and overwriting that
+                // new binding would let both processes start a session.
+                if read_lenient(name)?.is_none() {
+                    set(name, &id)?;
+                    return Ok(Target::New(id));
+                }
             }
         }
     }
