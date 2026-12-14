@@ -69,6 +69,66 @@ fn line(app: &App) -> String {
     app.editor.text()
 }
 
+#[test]
+fn a_model_list_refresh_keeps_the_selected_target() {
+    let mut app = app();
+    type_text(&mut app, "/model ");
+    app.press(Press::Edit(Key::Down));
+    app.set_models(vec![
+        ModelRow {
+            provider: "opencode-go".into(),
+            id: "deepseek-v4.1-flash".into(),
+            ..ModelRow::default()
+        },
+        ModelRow {
+            provider: "openrouter".into(),
+            id: "anthropic/claude-sonnet-4.5".into(),
+            ..ModelRow::default()
+        },
+    ]);
+    app.press(Press::Complete);
+    assert_eq!(line(&app), "/model opencode-go/deepseek-v4.1-flash ");
+}
+
+#[test]
+fn a_model_switch_only_changes_the_active_badge_when_the_session_applies_it() {
+    use kelir::ipc::Response;
+    use kelir::tui::{Live, View};
+
+    let mut app = app();
+    app.status.provider = "openrouter".into();
+    app.status.model = "anthropic/claude-sonnet-4.5".into();
+    app.apply(View::Live(Live::Reply(Response::ok(
+        "model",
+        1,
+        "next",
+        serde_json::json!({}),
+    ))));
+    assert_eq!(app.status.provider, "openrouter");
+    app.apply(View::Live(Live::Reply(Response::error(
+        "Provider is unavailable",
+    ))));
+    assert_eq!(app.status.model, "anthropic/claude-sonnet-4.5");
+    app.apply(View::Live(Live::ModelChanged {
+        provider: "opencode-go".into(),
+        model: "deepseek-v4.1-flash".into(),
+    }));
+    assert_eq!(app.status.provider, "opencode-go");
+    assert!(
+        app.transcript_text()
+            .contains("Model in use: opencode-go / deepseek-v4.1-flash")
+    );
+    app.paste("/model ");
+    let screen = render_into(&mut app, 44, 16);
+    assert!(
+        screen
+            .lines()
+            .any(|line| line.contains("[active]") && line.contains("deepseek-v4.1-flash")),
+        "{screen}"
+    );
+    assert!(screen.contains("claude-sonnet-4.5"), "{screen}");
+}
+
 /// What Tab types for a catalogue row, derived from the label alone, so the
 /// assertion cannot drift with the code it checks.
 fn insert_for(label: &str) -> String {

@@ -480,6 +480,12 @@ impl Session {
         if result.is_ok() && self.provider.provider_name != before {
             self.provider.refused_fields.clear();
         }
+        if result.is_ok() {
+            self.emit(tui::View::Live(tui::Live::ModelChanged {
+                provider: self.provider.provider_name.clone(),
+                model: self.provider.model.clone(),
+            }));
+        }
         result
     }
 }

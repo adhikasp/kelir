@@ -72,7 +72,9 @@ pub(super) fn guide(app: &App, frame: &mut Frame, area: Rect) {
         let label = format!("{} of {}", completion.selected + 1, completion.rows.len());
         (
             label,
-            if width >= 52 {
+            if completion.context.argument == super::complete::Argument::Model && width >= 43 {
+                "Up/Down   Tab fill   Enter apply"
+            } else if width >= 52 {
                 "Up/Down browse   Tab fill   Esc close"
             } else {
                 "Tab fill  Esc close"

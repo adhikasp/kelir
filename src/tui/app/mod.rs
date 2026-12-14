@@ -241,9 +241,11 @@ impl App {
     /// already holds and again when a fetch lands, so `/model` completes
     /// without waiting for the network.
     pub fn set_models(&mut self, models: Vec<crate::tui::complete::ModelRow>) {
+        // Snapshot the target before the refresh changes catalogue indices.
+        let selected = self.chosen_completion_label();
         self.model_rows = models;
         self.catalogue.set_models(&self.model_rows);
-        self.refresh_completion();
+        self.refresh_completion_preserving(selected);
     }
 
     pub fn completion(&self) -> Option<&Completion> {

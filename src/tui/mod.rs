@@ -100,6 +100,11 @@ pub enum Live {
     /// The models `/model` can complete to: every configured provider's list,
     /// sent when the session's own fetch lands or a swap changes provider.
     Models(Vec<crate::tui::complete::ModelRow>),
+    /// The session applied a model switch at its actual boundary.
+    ModelChanged {
+        provider: String,
+        model: String,
+    },
     /// The Herdr pane's status word.
     Herdr {
         state: HerdrState,

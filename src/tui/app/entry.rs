@@ -210,7 +210,7 @@ impl App {
             }
             Live::Reply(response) => {
                 if response.ok {
-                    let quiet = matches!(response.verb.as_deref(), Some("say") | Some("later"))
+                    let quiet = matches!(response.verb.as_deref(), Some("say" | "later" | "model"))
                         || (response.verb.as_deref() == Some("stop")
                             && response.applies.as_deref() == Some("dropped"));
                     if !quiet {
@@ -228,6 +228,15 @@ impl App {
             }
             Live::Clipboard(result) => self.clipboard_landed(result),
             Live::Models(models) => self.set_models(models),
+            Live::ModelChanged { provider, model } => {
+                self.status.provider = provider;
+                self.status.model = model;
+                self.separate();
+                self.push_dim_text(&format!(
+                    "Model in use: {} / {}",
+                    self.status.provider, self.status.model
+                ));
+            }
             Live::Herdr { state } => self.status_records.push(herdr::record(state)),
             Live::Quit => self.quit = true,
         }
@@ -446,7 +455,7 @@ impl App {
                     self.activity
                         .failed(now, &crate::util::one_line_visible(&message, 60));
                     self.append(Entry::Error(format!("kelir: {message}")));
-                } else if name != "status" && name != "observe" {
+                } else if !matches!(name.as_str(), "status" | "observe" | "model") {
                     self.push_text(&format!("» {name} ({from}) · {boundary}"));
                 }
             }

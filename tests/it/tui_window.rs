@@ -200,8 +200,8 @@ async fn a_landed_list_reaches_the_model_popup() {
 }
 
 /// The swap a person actually types: `/model tinsel-alpha` from a session on `opencode-go`, whose
-/// list does not name it. The line that says where it went is the only place the move is visible,
-/// so it is what the terminal must show — the provider and the list's own id, in one note.
+/// list does not name it. Confirm the resolved destination in the TUI and in
+/// the actual provider request.
 #[tokio::test]
 async fn a_swap_that_moves_providers_says_so_on_the_screen() {
     let mock = Mock::start_with_models(
@@ -250,6 +250,7 @@ async fn a_swap_that_moves_providers_says_so_on_the_screen() {
             vec![
                 "opencode-go does not list tinsel-alpha".into(),
                 "stealth/tinsel-alpha on openrouter".into(),
+                "Model in use: openrouter / stealth/tinsel-alpha".into(),
             ],
         )
     })

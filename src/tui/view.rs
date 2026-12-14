@@ -418,7 +418,12 @@ fn render_completion(app: &App, frame: &mut Frame, area: Rect) {
             (true, false) => COMPLETION_MARK,
             _ => "  ",
         };
-        let text = if width < 40 {
+        let text = if *kind == "model" {
+            let current = label.split_once('/').is_some_and(|(provider, model)| {
+                provider == app.status.provider && model == app.status.model
+            });
+            model_row(mark, label, about, current, width)
+        } else if width < 40 {
             format!("{mark}{label}")
         } else {
             let label = fit(label, label_width);
@@ -428,6 +433,30 @@ fn render_completion(app: &App, frame: &mut Frame, area: Rect) {
         lines.push(Line::from(Span::styled(fit(&text, width), style)));
     }
     frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn model_row(mark: &str, target: &str, about: &str, active: bool, width: usize) -> String {
+    // At split-pane widths, let the name spend the full row instead of
+    // cutting every name in half to reserve a metadata column.
+    let marker = if active { "[active] " } else { "" };
+    let budget = width.saturating_sub(scrollback::display_width(mark) + marker.len());
+    let target = if scrollback::display_width(target) > budget {
+        let (provider, _) = target.split_once('/').unwrap_or(("", target));
+        let leaf = target.rsplit('/').next().unwrap_or(target);
+        format!("{leaf} · {provider}")
+    } else {
+        target.into()
+    };
+    let mut row = format!("{mark}{marker}{}", fit(&target, budget));
+    // Keep metadata that fits as complete phrases; a clipped model name or
+    // half a capability is worse than showing one fewer fact.
+    for part in about.split(" · ").filter(|part| !part.is_empty()) {
+        if scrollback::display_width(&row) + scrollback::display_width(part) + 3 <= width {
+            row.push_str(" · ");
+            row.push_str(part);
+        }
+    }
+    row
 }
 
 /// The editor: the window of rows that keeps the cursor visible, the prompt
@@ -514,16 +543,25 @@ fn render_state(app: &App, frame: &mut Frame, area: Rect) {
         return;
     }
     let theme = app.theme;
-    let mut line = if app.note.is_empty() {
-        app.activity
-            .line(theme, app.frame, Instant::now(), area.width as usize)
-    } else {
-        let text = fit(
-            &format!(" {} · {}", app.activity.kind.word(), app.note),
-            area.width as usize,
-        );
-        Line::from(Span::styled(text, theme.dim()))
-    };
+    let mut line =
+        if app.note.is_empty() && app.completion().is_none() && app.editor.text() == "/model " {
+            Line::from(Span::styled(
+                fit(
+                    " Type a provider/model ID, then press Enter",
+                    area.width as usize,
+                ),
+                theme.dim(),
+            ))
+        } else if app.note.is_empty() {
+            app.activity
+                .line(theme, app.frame, Instant::now(), area.width as usize)
+        } else {
+            let text = fit(
+                &format!(" {} · {}", app.activity.kind.word(), app.note),
+                area.width as usize,
+            );
+            Line::from(Span::styled(text, theme.dim()))
+        };
     if app.pending_new > 0 {
         let unit = if app.pending_new == 1 {
             "line"

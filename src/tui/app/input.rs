@@ -208,6 +208,19 @@ impl App {
     /// Re-rank the popup for the line as it is now, or close it: it follows
     /// the word under the cursor, so every edit is a re-query.
     pub(super) fn refresh_completion(&mut self) {
+        let previous = self.chosen_completion_label();
+        self.refresh_completion_preserving(previous);
+    }
+
+    pub(super) fn chosen_completion_label(&self) -> Option<String> {
+        self.completion
+            .as_ref()
+            .and_then(Completion::chosen)
+            .and_then(|index| self.catalogue.entries().get(index))
+            .map(|entry| entry.label.clone())
+    }
+
+    pub(super) fn refresh_completion_preserving(&mut self, previous: Option<String>) {
         // An Esc holds while the line is untouched: the reader dismissed this
         // word, and neither a scroll nor a history walk is a new query.
         let text = self.editor.text();
@@ -220,14 +233,6 @@ impl App {
             return;
         }
         self.completion_off = None;
-        // The row the reader had highlighted, so a keystroke that only narrows
-        // the list keeps it highlighted where it still matches.
-        let previous = self
-            .completion
-            .as_ref()
-            .and_then(Completion::chosen)
-            .and_then(|index| self.catalogue.entries().get(index))
-            .map(|entry| entry.label.clone());
         let next = {
             let (buffer, cursor) = self.editor.completion_point();
             crate::tui::complete::context(&buffer, cursor)
