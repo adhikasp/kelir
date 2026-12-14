@@ -7,6 +7,19 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
+### Changed
+
+- The terminal UI reads like a conversation. Your messages, Kelir's replies, and
+  tool activity are clearly attributed, even while streaming or in a split pane.
+- The model picker shows the active model and searches names, versions, and
+  providers in any word order. Choose with Enter or fill the exact ID with Tab.
+  Kelir confirms the switch when it actually takes effect.
+- Search keeps your draft intact, queued follow-ups stay under your name, and
+  successful tool calls show what they did instead of output sizes. Failures
+  keep their useful diagnostics, and full tool output remains available.
+
 ## [0.4.1] - 2026-12-15
 
 ### Fixed
