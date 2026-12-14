@@ -39,9 +39,40 @@ fn edit(args: &Value, ctx: &Ctx) -> Result<String, String> {
         .and_then(|v| v.as_str())
         .filter(|p| !p.is_empty())
         .ok_or_else(|| "edit: missing `path`".to_string())?;
-    let hunks = parse_hunks(args)?;
+    let overwrite = args
+        .get("overwrite")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let hunks = if overwrite {
+        Vec::new()
+    } else {
+        parse_hunks(args)?
+    };
     let path = resolve(&ctx.cwd, raw_path);
     let display = raw_path.to_string();
+
+    if overwrite {
+        if args.get("edits").is_some() || args.get("old").is_some() {
+            return Err(format!(
+                "edit: `overwrite` replaces the whole file: send `new` only, not `old`/`edits` ({display})"
+            ));
+        }
+        let new = args
+            .get("new")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "edit: `overwrite` needs `new` (the whole file content)".to_string())?;
+        let existed = path.exists();
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("edit: cannot create {}: {error}", parent.display()))?;
+        }
+        std::fs::write(&path, new.as_bytes())
+            .map_err(|error| format!("edit: cannot write {display}: {error}"))?;
+        let verb = if existed { "overwrote" } else { "created" };
+        return Ok(format!("{verb} {display} ({} bytes)", new.len()));
+    }
 
     if !path.exists() {
         return create(&path, &display, &hunks);
@@ -145,7 +176,9 @@ fn create(path: &Path, display: &str, hunks: &[Hunk]) -> Result<String, String> 
         return Err("edit: no changes".to_string());
     };
     if !first.old.is_empty() {
-        return Err(format!("edit: file not found: {display}"));
+        return Err(format!(
+            "edit: file not found: {display} (to create it send `old: \"\"` with `new`, or pass `overwrite: true` with `new`)"
+        ));
     }
     for (index, hunk) in hunks.iter().enumerate().skip(1) {
         if hunk.old.is_empty() {
@@ -175,6 +208,34 @@ fn create(path: &Path, display: &str, hunks: &[Hunk]) -> Result<String, String> 
     Ok(join_report(display, &reported))
 }
 
+/// The line in `content` that most nearly looks like the start of `old`, so a miss can name
+/// the line the model probably meant instead of only reporting that nothing matched.
+fn nearest_line(content: &str, old: &str) -> Option<(usize, String)> {
+    let needle = old.lines().map(str::trim).find(|line| !line.is_empty())?;
+    let mut best: Option<(usize, usize, String)> = None;
+    for (index, line) in content.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed == needle {
+            continue;
+        }
+        let common = trimmed
+            .chars()
+            .zip(needle.chars())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let contained = trimmed.contains(needle) || needle.contains(trimmed);
+        let score = common * 4 + if contained { 100 } else { 0 };
+        if score < 12 {
+            continue;
+        }
+        if best.as_ref().map(|(s, _, _)| score > *s).unwrap_or(true) {
+            let short: String = trimmed.chars().take(80).collect();
+            best = Some((score, index + 1, short));
+        }
+    }
+    best.map(|(_, line_no, line)| (line_no, line))
+}
+
 /// Apply one hunk to `text`, returning the one result line for it. Every check happens before
 /// the caller writes anything, so a failure here leaves the file untouched on disk.
 fn apply(
@@ -192,15 +253,18 @@ fn apply(
     if hunk.old.is_empty() {
         return Err(format!(
             "edit: {prefix}`old` is empty but {display} already exists; pass the exact text to \
-             replace"
+             replace, or `overwrite: true` with `new` to replace the whole file"
         ));
     }
     let (needle, replacement) = match_line_endings(text, &hunk.old, &hunk.new);
     let matches = find_matches(text, &needle);
     if matches.is_empty() {
+        let hint = nearest_line(text, &hunk.old)
+            .map(|(line_no, line)| format!(" Closest line is {line_no}: `{line}`."))
+            .unwrap_or_default();
         return Err(format!(
             "edit: {prefix}`old` not found in {display}. Nothing was written ({total} hunk{} in \
-             this call, {index} applied)",
+             this call, {index} applied).{hint}",
             if total == 1 { "" } else { "s" }
         ));
     }
@@ -443,6 +507,53 @@ mod tests {
                 assert!(!f.ctx.cwd.join(path).exists(), "{path}");
             }
         }
+    }
+
+    #[test]
+    fn overwrite_creates_or_replaces_and_a_miss_offers_the_closest_line() {
+        let f = fixture();
+        let created = run(
+            &serde_json::json!({"path":"new.md","description":"create","overwrite":true,"new":"hello\n"}),
+            &f.ctx,
+            "c",
+        );
+        assert_eq!(created.outcome, "ok", "{}", created.result);
+        assert!(
+            created.result.contains("created new.md"),
+            "{}",
+            created.result
+        );
+        assert_eq!(
+            std::fs::read_to_string(f.ctx.cwd.join("new.md")).unwrap(),
+            "hello\n"
+        );
+        std::fs::write(f.ctx.cwd.join("a.txt"), "one\ntwo\n").unwrap();
+        let replaced = run(
+            &serde_json::json!({"path":"a.txt","description":"replace","overwrite":true,"new":"new\n"}),
+            &f.ctx,
+            "c",
+        );
+        assert_eq!(replaced.outcome, "ok", "{}", replaced.result);
+        assert!(
+            replaced.result.contains("overwrote a.txt"),
+            "{}",
+            replaced.result
+        );
+        assert_eq!(
+            std::fs::read_to_string(f.ctx.cwd.join("a.txt")).unwrap(),
+            "new\n"
+        );
+        let missed = run(
+            &serde_json::json!({"path":"a.txt","old":"new-ish","new":"x"}),
+            &f.ctx,
+            "c",
+        );
+        assert_eq!(missed.outcome, "error");
+        assert!(
+            missed.result.contains("Closest line is 1"),
+            "{}",
+            missed.result
+        );
     }
 
     #[test]
