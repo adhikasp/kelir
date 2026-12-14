@@ -182,7 +182,13 @@ pub fn parse(line: &str) -> Result<Parsed, String> {
         "stop" => Action::Stop(non_empty(rest)),
         "say-now" | "say_now" | "now" => Action::SayNow(text_arg("say-now", rest)?),
         "later" => Action::Later(text_arg("later", rest)?),
-        "model" => Action::Model(text_arg("model", rest)?),
+        "model" => {
+            let target = text_arg("model", rest)?;
+            if target.contains(char::is_whitespace) {
+                return Err("No matching model selected. Try a shorter search.".into());
+            }
+            Action::Model(target)
+        }
         "tools" => {
             let (mode, rest) = split_command(rest);
             let names: Vec<String> = rest.split_whitespace().map(str::to_string).collect();

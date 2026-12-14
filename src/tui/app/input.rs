@@ -244,18 +244,17 @@ impl App {
             crate::tui::complete::context(&buffer, cursor)
                 .map(|context| Completion::new(&self.catalogue, context))
         };
-        let browsed_query = self
-            .completion
-            .as_ref()
-            .filter(|prior| prior.browsed)
-            .map(|prior| prior.context.query.clone());
+        let prior = self.completion.as_ref();
         self.completion = next.and_then(|mut completion| {
             // Nothing matches: no popup. An empty box would still eat Tab,
             // Up and Esc, and say nothing.
             if completion.rows.is_empty() {
                 return None;
             }
-            if let Some(label) = previous
+            let same_query = prior.is_some_and(|prior| prior.context == completion.context);
+            if (completion.context.argument != super::super::complete::Argument::Model
+                || same_query)
+                && let Some(label) = previous
                 && let Some(at) = completion.rows.iter().position(|index| {
                     self.catalogue
                         .entries()
@@ -264,7 +263,7 @@ impl App {
                 })
             {
                 completion.selected = at;
-                completion.browsed = browsed_query.as_ref() == Some(&completion.context.query);
+                completion.browsed = same_query && prior.is_some_and(|prior| prior.browsed);
             }
             Some(completion)
         });

@@ -148,8 +148,9 @@ A call always prints one line, so there is no `/collapse`. A command with an inv
 Type `/` for commands and skills. `/skill ` and `/model ` narrow the list.
 Use ↑/↓ to browse, Tab to fill, and Esc to keep the draft and close the list.
 Matching accepts names or subsequences (`/cmp` finds `/compact`). Model rows show
-the active model and provider details. Enter chooses the highlighted model
-when browsing; Tab fills its exact ID without applying it.
+the active model and provider details. Search with words in any order, e.g.
+`/model 4.5 sonnet`. Enter chooses the result; Tab fills its ID. A typed
+`provider/model` still applies as written.
 
 ## Spacing
 

@@ -576,8 +576,8 @@ async fn a_builtin_skill_is_sent_as_its_text() {
     );
 }
 
-#[test]
-fn enter_picks_a_browsed_model_but_keeps_a_manually_typed_id() {
+#[tokio::test]
+async fn enter_picks_a_browsed_model_but_keeps_a_manually_typed_id() {
     let (to_tui, _events) = tokio::sync::mpsc::unbounded_channel();
     let (verbs, mut incoming) = tokio::sync::mpsc::unbounded_channel();
     let mut app = App::new(60, 20, to_tui, verbs, String::new());
@@ -600,11 +600,54 @@ fn enter_picks_a_browsed_model_but_keeps_a_manually_typed_id() {
     let picked = incoming.try_recv().expect("the selected model is sent");
     assert_eq!(picked.request.args["model"], "local/b");
 
-    type_text(&mut app, "/model loc/b");
+    type_text(&mut app, "/model ocal/b");
     assert!(snapshot(&mut app).contains("Enter apply"));
     app.press(Press::Edit(Key::Enter));
     let typed = incoming
         .try_recv()
         .expect("the manually typed model is sent");
-    assert_eq!(typed.request.args["model"], "loc/b");
+    assert_eq!(typed.request.args["model"], "ocal/b");
+}
+
+#[tokio::test]
+async fn model_search_ranks_names_and_accepts_version_and_provider_in_any_order() {
+    let (to_tui, _events) = tokio::sync::mpsc::unbounded_channel();
+    let (verbs, mut incoming) = tokio::sync::mpsc::unbounded_channel();
+    let mut app = App::new(66, 20, to_tui, verbs, String::new());
+    app.set_models(vec![
+        ModelRow {
+            provider: "sonnet-provider".into(),
+            id: "claude-haiku-4.5".into(),
+            ..ModelRow::default()
+        },
+        ModelRow {
+            provider: "openrouter".into(),
+            id: "anthropic/claude-sonnet-4.5".into(),
+            ..ModelRow::default()
+        },
+        ModelRow {
+            provider: "openrouter".into(),
+            id: "anthropic/claude-sonnet-4.0".into(),
+            ..ModelRow::default()
+        },
+    ]);
+    type_text(&mut app, "/model sonnet");
+    assert_eq!(labels(&app)[0], "openrouter/anthropic/claude-sonnet-4.5");
+    assert_eq!(app.completion().unwrap().selected, 0);
+    app.press(Press::Edit(Key::Clear));
+    type_text(&mut app, "/model 4.5 CLDE openrouter snnt");
+    assert_eq!(labels(&app), ["openrouter/anthropic/claude-sonnet-4.5"]);
+    assert!(snapshot(&mut app).contains("Enter choose"));
+    app.press(Press::Edit(Key::Enter));
+    let picked = incoming.try_recv().expect("the fuzzy match is sent");
+    assert_eq!(
+        picked.request.args["model"],
+        "openrouter/anthropic/claude-sonnet-4.5"
+    );
+
+    type_text(&mut app, "/model claude purple");
+    assert!(app.completion().is_none());
+    app.press(Press::Edit(Key::Enter));
+    assert!(incoming.try_recv().is_err());
+    assert_eq!(line(&app), "/model claude purple");
 }
