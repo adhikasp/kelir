@@ -88,6 +88,7 @@ a file is missing or an entry is stale.
 | `src/sys/proc/mod.rs` | tool-child process grouping, so a stop kills the whole tree |
 | `src/sys/proc/core.rs` | cross-platform group helpers and Unix process-tree probes |
 | `src/sys/proc/ctty.rs` | `setsid` for a tool child, so no call can open `/dev/tty` |
+| `src/sys/proc/mac.rs` | macOS process start time via `proc_pidinfo`, with a `ps` fallback |
 | `src/sys/proc/win.rs` | the Windows Job Object shim and handle helpers |
 | `src/sys/atomic.rs` | small file primitives shared by names, locks and STATUS |
 | `src/sys/joblock.rs` | single-flight: one lock per named job |

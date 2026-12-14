@@ -31,6 +31,25 @@ async fn drive(calls: Vec<(String, Value)>, config: &str, env: &[(&str, &str)]) 
     run
 }
 
+/// The same calls in one parallel batch: they exercise independent commands,
+/// and one assistant turn that asks for all of them cuts the sequential
+/// process-start cost on Windows and macOS without changing the bytes each
+/// command writes.
+async fn drive_batch(calls: Vec<(String, Value)>, config: &str, env: &[(&str, &str)]) -> Run {
+    let refs: Vec<(&str, &str, Value)> = calls
+        .iter()
+        .map(|(id, args)| (id.as_str(), "bash", args.clone()))
+        .collect();
+    let mock = Mock::start(vec![
+        Reply::Sse(sse(&many_tool_turn(&refs))),
+        Reply::Sse(sse(&text_turn("done", 0))),
+    ])
+    .await;
+    let run = run_task(&mock, &["run", "--json", "go"], env, None, config).await;
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    run
+}
+
 /// S1: a backslash run of every interesting length is byte-exact through a
 /// quoted heredoc, on one route (the same bytes at 1 and at 9000).
 #[tokio::test]
@@ -47,7 +66,7 @@ async fn s1_backslash_runs_are_byte_exact_at_every_length() {
         let cmd = format!("cat > b{n}.txt <<'KELIR_EOF'\n{run_of}\nKELIR_EOF\n");
         calls.push((format!("c{n}"), json!({"command": cmd})));
     }
-    let run = drive(calls, "", &[]).await;
+    let run = drive_batch(calls, "", &[]).await;
     for n in &lengths {
         let got = std::fs::read(run.cwd.join(format!("b{n}.txt"))).unwrap();
         let want = format!("{}\n", "\\".repeat(*n));

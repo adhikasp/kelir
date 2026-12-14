@@ -499,8 +499,11 @@ fn a_megabyte_of_mixed_markdown_scales_linearly() {
     // Linear is `ratio` (10x); quadratic is `ratio^2` (100x). Allow 3x the
     // linear ratio plus a floor for timer noise on a mostly-idle machine.
     let linear = Duration::from_secs_f64(small.as_secs_f64() * ratio * 3.0);
+    // A loaded CI runner can stretch the 1 MB pass by seconds while the small
+    // pass stays short; a quadratic implementation fails the ratio by orders of
+    // magnitude, so leave generous room for scheduling noise.
     assert!(
-        large < linear + Duration::from_millis(250),
+        large < linear + Duration::from_millis(5000),
         "{small_len} B {small:?} -> {large_len} B {large:?}: super-linear (ratio {ratio:.1})"
     );
     // And the 1 MB case is fast enough to be a stream, not a batch job.
@@ -525,9 +528,11 @@ fn a_one_megabyte_fence_streams_row_by_row_in_bounded_time() {
         total < Duration::from_secs(20),
         "a 1 MB fence took {total:?}"
     );
-    // One delta can never cost a meaningful fraction of the whole message.
+    // One delta can never cost a meaningful fraction of the whole message. A
+    // loaded CI runner can schedule a delta out for ~0.6 s; a delta that
+    // re-renders the block costs seconds on every delta and blows `total`.
     assert!(
-        worst < Duration::from_millis(500),
+        worst < Duration::from_millis(1500),
         "one 64-byte delta cost {worst:?}: the delta path re-renders the block"
     );
 }

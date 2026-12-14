@@ -640,7 +640,7 @@ mod tests {
             ),
             (
                 Event::SessionStart,
-                "i=0\nwhile [ $i -lt 40000 ]; do echo 0123456789012345678901234567890123456789; i=$((i+1)); done\n",
+                "i=0\nwhile [ $i -lt 3000 ]; do printf '%0400d\\n' 0; i=$((i+1)); done\n",
             ),
         ] {
             let _serial = Quiet(SERIAL.lock().await);

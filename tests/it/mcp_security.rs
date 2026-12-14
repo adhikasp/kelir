@@ -378,18 +378,7 @@ async fn the_servers_command_line_has_no_env_values() {
     live.wait_for_call("call_settled", "mcp").await;
     let pid = read_pid(Path::new(&pidfile)).await;
     #[cfg(windows)]
-    let cmdline = String::from_utf8_lossy(
-        &std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                &format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine"),
-            ])
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .into_owned();
+    let cmdline = crate::support::winproc::command_line(pid).unwrap_or_default();
     #[cfg(target_os = "macos")]
     let cmdline = std::process::Command::new("ps")
         .args(["-p", &pid.to_string(), "-o", "command="])

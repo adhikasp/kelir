@@ -172,3 +172,20 @@ async fn bash_tool_writes_its_output_through_the_shim() {
     let text = event["result"].as_str().unwrap_or("");
     assert!(text.contains("BASH-PATH-OK"), "{event}");
 }
+
+/// The native command-line read (no PowerShell/WMI) works on a process the
+/// test owns, and the ToolHelp snapshot lists it.
+#[cfg(windows)]
+#[test]
+fn the_native_command_line_read_sees_this_test_process() {
+    let me = std::process::id();
+    let line = crate::support::winproc::command_line(me).expect("own command line");
+    assert!(!line.trim().is_empty(), "empty command line for self");
+    let listed = crate::support::winproc::processes();
+    assert!(
+        listed
+            .iter()
+            .any(|proc| proc.pid == me && proc.command_line == line),
+        "this process missing from the native snapshot"
+    );
+}

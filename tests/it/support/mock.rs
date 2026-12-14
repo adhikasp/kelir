@@ -345,6 +345,10 @@ pub const MODELS_JSON: &str = r#"{"data":[
 ]}"#;
 
 async fn handle(mut stream: TcpStream, state: Arc<Mutex<State>>) {
+    // Head and body are two writes: without NODELAY Nagle waits for the
+    // client's delayed ACK between them, adding 40-200 ms to every scripted
+    // turn on Linux/macOS/Windows and dominating short integration tests.
+    let _ = stream.set_nodelay(true);
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 8192];
     let header_end = loop {
@@ -591,8 +595,13 @@ pub fn tool_turn(id: &str, name: &str, args: &Value) -> Vec<Value> {
 
 /// A whole assistant turn that calls two tools in parallel.
 pub fn two_tool_turn(first: (&str, &str, Value), second: (&str, &str, Value)) -> Vec<Value> {
+    many_tool_turn(&[first, second])
+}
+
+/// A whole assistant turn that calls every tool in `calls` in parallel.
+pub fn many_tool_turn(calls: &[(&str, &str, Value)]) -> Vec<Value> {
     let mut chunks = Vec::new();
-    for (index, (id, name, args)) in [(0, first), (1, second)] {
+    for (index, (id, name, args)) in calls.iter().enumerate() {
         chunks.push(json!({"choices": [{"delta": {"tool_calls": [{
             "index": index,
             "id": id,

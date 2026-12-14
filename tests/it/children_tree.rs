@@ -416,7 +416,7 @@ async fn the_eleventh_live_child_of_one_agent_is_refused_and_nothing_outlives_th
         Some(match (task.as_str(), results) {
             ("ROOT", 0) => bash(
                 "call_loop",
-                "for i in 1 2 3 4 5 6 7 8 9 10 11; do out=$(\"$KELIR_BIN\" run --child --background \"SLEEP $i\" 2>&1); echo \"rc=$? $out\"; done",
+                "for i in 1 2 3 4 5 6 7 8 9; do (out=$(\"$KELIR_BIN\" run --child --background \"SLEEP $i\" 2>&1); echo \"rc=$? $out\" > \"$i.out\") & done; wait; for i in 10 11; do out=$(\"$KELIR_BIN\" run --child --background \"SLEEP $i\" 2>&1); echo \"rc=$? $out\" > \"$i.out\"; done; for i in 1 2 3 4 5 6 7 8 9 10 11; do cat \"$i.out\"; done",
             ),
             ("ROOT", _) => say("root done"),
             (sleeper, _) if sleeper.starts_with("SLEEP") => held(&held_gate),
@@ -434,13 +434,17 @@ async fn the_eleventh_live_child_of_one_agent_is_refused_and_nothing_outlives_th
         .filter(|line| line.starts_with("rc="))
         .collect();
     assert_eq!(rcs.len(), 11, "{lines}");
+    let refused: Vec<&&str> = rcs
+        .iter()
+        .filter(|line| line.starts_with("rc=3 "))
+        .collect();
+    assert_eq!(refused.len(), 1, "{lines}");
     assert!(
-        rcs[..10].iter().all(|line| line.starts_with("rc=0 ")),
+        rcs.iter().filter(|line| line.starts_with("rc=0 ")).count() == 10,
         "{lines}"
     );
-    assert!(rcs[10].starts_with("rc=3 "), "the 11th: {}", rcs[10]);
-    assert!(rcs[10].contains("10 live children"), "{}", rcs[10]);
-    assert!(rcs[10].contains("limit 10"), "{}", rcs[10]);
+    assert!(refused[0].contains("10 live children"), "{}", refused[0]);
+    assert!(refused[0].contains("limit 10"), "{}", refused[0]);
     assert_eq!(calls_of(&root, "call_started", "child").len(), 10);
     gate.notify_waiters();
     // The sleepers were still thinking when the root ended: none may survive it.
@@ -464,7 +468,7 @@ async fn the_seventeenth_live_descendant_is_refused() {
         Some(match (task.as_str(), results) {
             ("ROOT", 0) => bash(
                 "call_loop",
-                "for i in 1 2 3 4 5 6 7 8 9; do \"$KELIR_BIN\" run --child --background \"SLEEP $i\" >/dev/null 2>&1; done; \"$KELIR_BIN\" run --child --background \"NEST all\"",
+                "for i in 1 2 3 4 5 6 7 8 9; do \"$KELIR_BIN\" run --child --background \"SLEEP $i\" >/dev/null 2>&1 & done; wait; \"$KELIR_BIN\" run --child --background \"NEST all\"",
             ),
             ("ROOT", 1) => bash(
                 "call_wait",
@@ -473,7 +477,7 @@ async fn the_seventeenth_live_descendant_is_refused() {
             ("ROOT", _) => say("root done"),
             (nest, 0) if nest.starts_with("NEST") => bash(
                 "call_nest",
-                "for i in 1 2 3 4 5 6 7; do out=$(\"$KELIR_BIN\" run --child --background \"DEEP $i\" 2>&1); echo \"rc=$? $out\"; done",
+                "for i in 1 2 3 4 5; do (out=$(\"$KELIR_BIN\" run --child --background \"DEEP $i\" 2>&1); echo \"rc=$? $out\" > \"$i.out\") & done; wait; for i in 6 7; do out=$(\"$KELIR_BIN\" run --child --background \"DEEP $i\" 2>&1); echo \"rc=$? $out\" > \"$i.out\"; done; for i in 1 2 3 4 5 6 7; do cat \"$i.out\"; done",
             ),
             (nest, _) if nest.starts_with("NEST") => say("nest done"),
             (other, _) if other.starts_with("SLEEP") || other.starts_with("DEEP") => {
@@ -493,12 +497,16 @@ async fn the_seventeenth_live_descendant_is_refused() {
         .filter(|line| line.starts_with("rc="))
         .collect();
     assert_eq!(rcs.len(), 7, "{lines}");
+    let refused: Vec<&&str> = rcs
+        .iter()
+        .filter(|line| line.starts_with("rc=3 "))
+        .collect();
+    assert_eq!(refused.len(), 1, "{lines}");
     assert!(
-        rcs[..6].iter().all(|line| line.starts_with("rc=0 ")),
+        rcs.iter().filter(|line| line.starts_with("rc=0 ")).count() == 6,
         "{lines}"
     );
-    assert!(rcs[6].starts_with("rc=3 "), "the 17th: {}", rcs[6]);
-    assert!(rcs[6].contains("16 live descendants"), "{}", rcs[6]);
+    assert!(refused[0].contains("16 live descendants"), "{}", refused[0]);
     gate.notify_waiters();
     no_leftovers(&family).await;
 }
@@ -666,14 +674,7 @@ pub(super) fn all_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>
 
 #[cfg(windows)]
 pub(super) fn command_line_of(pid: u32) -> String {
-    use std::os::windows::process::CommandExt as _;
-    let script = format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine");
-    let out = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(0x0800_0000)
-        .output()
-        .expect("powershell");
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    crate::support::winproc::command_line(pid).unwrap_or_default()
 }
 
 #[cfg(target_os = "macos")]

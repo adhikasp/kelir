@@ -114,7 +114,15 @@ async fn attach_in(
     if let Some(input) = stdin {
         use tokio::io::AsyncWriteExt as _;
         let mut handle = child.stdin.take().unwrap();
-        handle.write_all(input.as_bytes()).await.unwrap();
+        // A refusal can exit before the input is written; that is a broken
+        // pipe, not a test failure.
+        if let Err(error) = handle.write_all(input.as_bytes()).await {
+            assert_eq!(
+                error.kind(),
+                std::io::ErrorKind::BrokenPipe,
+                "writing attach stdin: {error}"
+            );
+        }
         drop(handle);
     }
     let out = tokio::time::timeout(Duration::from_secs(25), child.wait_with_output())

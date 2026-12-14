@@ -389,44 +389,13 @@ pub fn start_time(pid: u32) -> Option<std::time::SystemTime> {
     }
     #[cfg(target_os = "macos")]
     {
-        macos_start_time(pid)
+        super::mac::start_time(pid)
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
         let _ = pid;
         None
     }
-}
-
-/// macOS: `ps -o lstart=` (local time), converted to epoch seconds by
-/// `date -j -f`. `ps`'s seconds are whole, which is all the identity check
-/// needs: a recycled pid gets a different value unless it is reused in the
-/// same second.
-#[cfg(target_os = "macos")]
-fn macos_start_time(pid: u32) -> Option<std::time::SystemTime> {
-    let output = crate::sys::runner::std_command_name("ps")
-        .args(["-p", &pid.to_string(), "-o", "lstart="])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if text.is_empty() {
-        return None;
-    }
-    let converted = crate::sys::runner::std_command_name("date")
-        .args(["-j", "-f", "%a %b %e %T %Y", &text, "+%s"])
-        .output()
-        .ok()?;
-    if !converted.status.success() {
-        return None;
-    }
-    let seconds: u64 = String::from_utf8_lossy(&converted.stdout)
-        .trim()
-        .parse()
-        .ok()?;
-    Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
 }
 
 /// Linux: `/proc/<pid>/stat` field 22 is the start time in clock ticks since

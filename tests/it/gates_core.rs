@@ -294,8 +294,9 @@ async fn a_gate_that_hangs_times_out_within_the_limit_and_its_tree_dies() {
     );
     assert!(runs[0]["ms"].as_u64().unwrap() < 15_000, "{}", runs[0]);
     assert_eq!(done.events("call_settled")[0]["outcome"], "ok");
-    // The gate's child would write the flag 3 s after it started.
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    // The gate's child would write the flag 2.5 s after it started; the gate
+    // timed out at 2 s, so a survivor would write within this wait.
+    tokio::time::sleep(Duration::from_millis(1000)).await;
     assert!(
         !flag_path.exists(),
         "the timed-out gate's child outlived it"

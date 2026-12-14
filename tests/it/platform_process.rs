@@ -541,14 +541,7 @@ async fn a_spawned_job_pins_its_kind_and_never_exposes_the_key() {
     }
     let status: Value = serde_json::from_str(&status_text).expect("the spawned job wrote a status");
     let shim = status["shim"].as_u64().unwrap() as u32;
-    use std::os::windows::process::CommandExt as _;
-    let script = format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={shim}').CommandLine");
-    let cmdline = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(0x0800_0000)
-        .output()
-        .expect("powershell");
-    let cmdline = String::from_utf8_lossy(&cmdline.stdout).into_owned();
+    let cmdline = crate::support::winproc::command_line(shim).unwrap_or_default();
     let log_text = session
         .log()
         .iter()

@@ -279,19 +279,26 @@ fn a_killed_wrapper_does_not_hand_its_lock_to_the_next_gate() {
     let gate_lock = fwd(&repo().join("scripts/gate-lock.sh"));
     let log = format!("{base}/log");
     let lock = format!("{base}/h.lock");
+    let out_file = format!("{base}/next.txt");
+    let go = format!("{base}/go");
     let script = format!(
         r#"
-L='{lock}'; LOG='{log}'; : > "$LOG"
+L='{lock}'; LOG='{log}'; OUT='{out_file}'; GO='{go}'; : > "$LOG"; : > "$OUT"
 KELIR_GATE_LOCK="$L" bash '{gate_lock}' --timeout 120 -- \
-  bash -c 'echo E-HOLD >> "$0"; sleep 3; echo X-HOLD >> "$0"' "$LOG" &
+  bash -c 'echo E-HOLD >> "$0"; while [ ! -f "$1" ]; do sleep 0.05; done; echo X-HOLD >> "$0"' "$LOG" "$GO" &
 H=$!
-for _ in $(seq 1 100); do [ -f "$L" ] && break; sleep 0.1; done
+for _ in $(seq 1 100); do grep -q E-HOLD "$LOG" 2>/dev/null && break; sleep 0.1; done
 gra=$(grep -l . "$L".grp.* 2>/dev/null | head -1)   # the command's grp record
 pg=$(sed -n 's/^pgid //p' "$gra" 2>/dev/null | head -1)
 kill -9 "$H"                                        # wrapper dies, command lives
 KELIR_GATE_LOCK="$L" bash '{gate_lock}' --timeout 120 -- \
-  bash -c 'echo E-NEXT >> "$0"; echo X-NEXT >> "$0"' "$LOG" &
+  bash -c 'echo E-NEXT >> "$0"; echo X-NEXT >> "$0"' "$LOG" > "$OUT" 2>&1 &
 W=$!
+# Wait for the second gate to say it is waiting, not for a clock: once it is,
+# release the first command and the second must run only after X-HOLD.
+for _ in $(seq 1 100); do grep -q 'waiting .* for the gate' "$OUT" 2>/dev/null && break; sleep 0.1; done
+grep -q 'waiting .* for the gate' "$OUT" || {{ echo NO-WAIT; cat "$OUT"; touch "$GO"; }}
+touch "$GO"
 wait "$W"
 cat "$LOG"
 kill -9 "-$pg" 2>/dev/null; true
@@ -299,6 +306,10 @@ kill -9 "-$pg" 2>/dev/null; true
     );
     let out = run_bash(&script, &[]);
     let text = text(&out);
+    assert!(
+        !text.contains("NO-WAIT"),
+        "the next gate never waited:\n{text}"
+    );
     let order: Vec<&str> = text
         .lines()
         .filter(|line| line.starts_with("E-") || line.starts_with("X-"))

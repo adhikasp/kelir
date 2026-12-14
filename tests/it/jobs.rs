@@ -221,8 +221,8 @@ async fn a_killed_holders_lock_is_taken_over() {
     std::fs::write(&lock, serde_json::to_string(&dead).unwrap()).unwrap();
     holder.start_kill().unwrap();
     let _ = finish(holder).await;
-    // A lock younger than FRESH is never taken over, however dead its pid.
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    // A lock younger than FRESH (1 s) is never taken over, however dead its pid.
+    tokio::time::sleep(Duration::from_millis(1200)).await;
 
     let next = kelir(
         &sb,
