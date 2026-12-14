@@ -275,6 +275,17 @@ fn drive() -> Shots {
     }
 }
 
+fn composer_and_facts(screen: &str, draft: &str) -> bool {
+    screen
+        .lines()
+        .rev()
+        .take(3)
+        .map(str::trim_end)
+        .collect::<Vec<_>>()
+        .get(1..)
+        == Some(&["0 tok in", draft])
+}
+
 #[test]
 fn the_real_binary_paints_the_popup_and_tab_fills_the_line() {
     let shots = drive();
@@ -291,13 +302,17 @@ fn the_real_binary_paints_the_popup_and_tab_fills_the_line() {
         listed,
         shots.open
     );
-    assert!(shots.open.ends_with("› /s\n0 tok in"), "{}", shots.open);
+    assert!(composer_and_facts(&shots.open, "› /s"), "{}", shots.open);
     // The idle screen had no list and the same last two rows.
-    assert!(shots.before.ends_with("›\n0 tok in"), "{}", shots.before);
+    assert!(
+        composer_and_facts(&shots.before, "› Message Kelir"),
+        "{}",
+        shots.before
+    );
     assert!(!shots.before.contains("/skill <name>"));
     // Tab put the command in the line; the list is gone.
     assert!(
-        shots.accepted.ends_with("› /stop\n0 tok in"),
+        composer_and_facts(&shots.accepted, "› /stop"),
         "{}",
         shots.accepted
     );
@@ -308,7 +323,7 @@ fn the_real_binary_paints_the_popup_and_tab_fills_the_line() {
     );
     // Esc closed the list and left the line.
     assert!(
-        shots.dismissed.ends_with("› /m\n0 tok in"),
+        composer_and_facts(&shots.dismissed, "› /m"),
         "{}",
         shots.dismissed
     );
@@ -339,12 +354,10 @@ fn the_real_binary_lists_models_and_tab_fills_the_target() {
         shots.models
     );
     assert!(
-        shots
-            .model_accepted
-            .ends_with("› /model openrouter/anthropic/claude-sonnet-4.5\n0 tok in")
-            || shots
-                .model_accepted
-                .ends_with("› /model openrouter/anthropic/claude-sonnet-4.5"),
+        composer_and_facts(
+            &shots.model_accepted,
+            "› /model openrouter/anthropic/claude-sonnet-4.5"
+        ),
         "{}",
         shots.model_accepted
     );

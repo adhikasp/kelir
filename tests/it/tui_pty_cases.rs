@@ -2,7 +2,9 @@
 #![allow(clippy::pedantic, clippy::nursery)]
 
 use super::tui_output::{herdr_records, plain};
-use super::tui_pty::{drive_and_count_idle_bytes, drive_in_a_pty, panic_in_a_pty};
+use super::tui_pty::{
+    PtyInput, drive_and_count_idle_bytes, drive_in_a_pty, drive_pty_in_idle_or_turn, panic_in_a_pty,
+};
 use crate::support::{Mock, Reply, sse, text_turn};
 
 /// The facts row stays calm even with a cap: no step counter is ambient, and
@@ -438,22 +440,23 @@ async fn shortcut_sheet_keeps_the_draft_and_ignores_keys_until_closed() {
     let state = temp.path().join("state");
     let base = mock.base_url();
     let run = tokio::task::spawn_blocking(move || {
-        drive_in_a_pty(
+        drive_pty_in_idle_or_turn(
             cwd,
             config,
             state,
             base,
-            b"draft: \x1bOPdo not send\r\x1b[27u",
-            vec!["Write & steer".into(), "PARROT".into()],
+            Some(b"hello there"),
+            b"draft: \x1bOP",
+            vec!["PARROT".into()],
+            PtyInput {
+                submit: b"\r",
+                message_echo: "hello there",
+                panel: Some(("Write & steer", b"do not send\r\x1b[27u", "› draft:")),
+            },
         )
     })
     .await
     .unwrap();
-    let text = plain(&run.screen);
-    assert!(
-        text.contains("Write & steer"),
-        "F1 did not open shortcuts: {text:?}"
-    );
     let log = std::fs::read_to_string(run.session_dir.join("events.jsonl")).unwrap();
     let prompts: Vec<_> = log
         .lines()

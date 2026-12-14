@@ -35,6 +35,7 @@ pub(super) fn drive_in_a_pty(
         PtyInput {
             submit: b"\r",
             message_echo: "hello there",
+            panel: None,
         },
     )
 }
@@ -60,6 +61,7 @@ pub(super) fn drive_idle_in_a_pty(
         PtyInput {
             submit: b"\r",
             message_echo: "",
+            panel: None,
         },
     )
 }
@@ -86,6 +88,7 @@ pub(super) fn drive_idle_with_preamble(
         PtyInput {
             submit: b"\r",
             message_echo: "",
+            panel: None,
         },
     )
 }
@@ -118,6 +121,7 @@ pub(super) fn wait_for_session_log(state: &std::path::Path, needle: &str, limit:
 pub(super) struct PtyInput<'a> {
     pub(super) submit: &'a [u8],
     pub(super) message_echo: &'a str,
+    pub(super) panel: Option<(&'a str, &'a [u8], &'a str)>,
 }
 
 #[expect(
@@ -239,6 +243,27 @@ pub(super) fn drive_pty_in_idle_or_turn(
                     "the Ctrl-C never reached the session: {:?}",
                     text(&screen)
                 );
+            } else if let Some((title, keys, restored)) = input.panel {
+                let wait_visible = |needle: &str| {
+                    let deadline = Instant::now() + Duration::from_secs(10);
+                    loop {
+                        let bytes = screen.lock().unwrap().clone();
+                        let view = super::tui_screen::Screen::replay(&bytes).text();
+                        if view.contains(needle) {
+                            break;
+                        }
+                        assert!(
+                            Instant::now() < deadline,
+                            "{needle:?} not visible: {view:?}"
+                        );
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                };
+                // Distinct frames: a quickly opened and dismissed modal can
+                // legitimately be coalesced into no frame at all.
+                wait_visible(title);
+                send(keys);
+                wait_visible(restored);
             } else {
                 // Anything else is text: it has been taken when it is echoed.
                 let tail: String = String::from_utf8_lossy(preamble)

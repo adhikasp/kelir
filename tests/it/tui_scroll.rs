@@ -372,11 +372,19 @@ fn drive_full_screen_pty(
         "tail lost on resize: {resized:?}"
     );
     send(b"\x1b[5~");
-    let up_again = wait_screen(resize_at, 24, 60, "SECOND_ANSWER");
+    let mut up_again =
+        wait_screen_absent_within(resize_at, 24, 60, "THIRD_ANSWER", Duration::from_secs(5));
     assert!(
         !up_again.contains("THIRD_ANSWER"),
-        "resize lost the scroll position: {up_again:?}"
+        "PageUp did not leave the tail after resize: {up_again:?}"
     );
+    // A page in the narrow pane can land inside a wrapped turn. Keep paging
+    // long enough to reach its beginning rather than fixing a row offset.
+    if !up_again.contains("SECOND_ANSWER") {
+        send(b"\x1b[5~");
+        up_again = wait_screen(resize_at, 24, 60, "SECOND_ANSWER");
+    }
+    assert!(!up_again.contains("THIRD_ANSWER"));
     // Where each turn lands depends on how many rows each answer reflows to at
     // the new width, so assert what actually matters — every turn is still
     // reachable by paging — instead of pinning a page offset.
