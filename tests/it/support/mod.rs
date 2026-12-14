@@ -16,6 +16,8 @@ mod mock;
 pub use mock::*;
 mod ui;
 pub use ui::{ApplyEv, Ev};
+#[cfg(windows)]
+pub mod winproc;
 
 /// How long any wait in the harness may take before it calls the thing hung
 /// (STEER-9). It bounds a hang, never a normal run: every wait below returns the

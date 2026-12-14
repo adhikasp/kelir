@@ -111,10 +111,13 @@ pub mod reap {
                 }
             }
             // A descendant can be reparented to init and become invisible to the parent-link walk before `ps` sees
-            // it with the run token. Tolerate a couple of empty passes for macOS `ps` lag, then stop.
+            // it with the run token. Tolerate a couple of empty passes for macOS `ps` lag, then stop. Linux /proc
+            // is a live kernel view, so one empty pass is already conclusive there and every clean gate avoids
+            // two extra 15 ms scans (a gate-heavy test with 80 vetoes paid 48 s of them).
             if victims.is_empty() {
                 quiet += 1;
-                if quiet >= 3 {
+                let needed = if cfg!(target_os = "linux") { 1 } else { 3 };
+                if quiet >= needed {
                     return;
                 }
             } else {

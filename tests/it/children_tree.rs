@@ -674,14 +674,7 @@ pub(super) fn all_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>
 
 #[cfg(windows)]
 pub(super) fn command_line_of(pid: u32) -> String {
-    use std::os::windows::process::CommandExt as _;
-    let script = format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CommandLine");
-    let out = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-        .creation_flags(0x0800_0000)
-        .output()
-        .expect("powershell");
-    String::from_utf8_lossy(&out.stdout).into_owned()
+    crate::support::winproc::command_line(pid).unwrap_or_default()
 }
 
 #[cfg(target_os = "macos")]

@@ -103,18 +103,6 @@ async fn a_child_cannot_forge_a_status_file_for_a_registered_call_id() {
 // B-NEW-2: the token stays out of the shim's argv, and removed secrets are not in its environment.
 // ---------------------------------------------------------------------------------------------
 
-#[cfg(windows)]
-trait Hidden {
-    fn creation_flags_hidden(&mut self) -> &mut Self;
-}
-#[cfg(windows)]
-impl Hidden for std::process::Command {
-    fn creation_flags_hidden(&mut self) -> &mut Self {
-        use std::os::windows::process::CommandExt;
-        self.creation_flags(0x0800_0000)
-    }
-}
-
 /// Environment keys the removed signed protocol used to hand to a shim. None of them is set now.
 const RETIRED_SECRET_ENV: [&str; 2] = ["KELIR_JOB_CAP", "KELIR_JOB_KEY"];
 
@@ -169,18 +157,7 @@ async fn no_secret_is_exposed_on_a_shims_argv_or_environment() {
     let shim = status["shim"].as_u64().expect("shim pid") as u32;
 
     #[cfg(windows)]
-    let cmdline = {
-        let out = std::process::Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-Command",
-                &format!("(Get-CimInstance Win32_Process -Filter 'ProcessId={shim}').CommandLine"),
-            ])
-            .creation_flags_hidden()
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout).to_string()
-    };
+    let cmdline = crate::support::winproc::command_line(shim).unwrap_or_default();
     #[cfg(unix)]
     let cmdline = String::from_utf8_lossy(
         &std::fs::read(format!("/proc/{shim}/cmdline")).unwrap_or_default(),

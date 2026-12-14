@@ -6,7 +6,7 @@ line; `<dir>/env-<event>.json`: its environment) and then does what
 `<dir>/plan.json` says for the event: {"<event>": {"mode": ..., ...}}.
 Modes: allow (default), deny{reason}, rewrite{input}, crash, garbage, empty,
 context{text,kind}, hang{flag}: sleep for a minute after starting a child that would write `flag`
-after 3 s (so a surviving child is visible).
+after 2.5 s (so a surviving child is visible).
 """
 import json
 import os
@@ -48,7 +48,7 @@ elif mode == "garbage":
 elif mode == "empty":
     pass
 elif mode == "hang":
-    code = "import time;time.sleep(3);open(%r,'w').write('alive')" % step["flag"]
+    code = "import time;time.sleep(2.5);open(%r,'w').write('alive')" % step["flag"]
     subprocess.Popen([sys.executable, "-c", code])
     time.sleep(60)
 else:

@@ -127,17 +127,14 @@ pub(super) fn system_of_run(run: &Run) -> String {
 pub(super) fn processes_with(needle: &str) -> usize {
     #[cfg(windows)]
     {
-        let script = format!(
-            "(Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*{needle}*' -and $_.Name -in @('ping.exe','cmd.exe') }} | Measure-Object).Count"
-        );
-        let out = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&out.stdout)
-            .trim()
-            .parse()
-            .unwrap_or(0)
+        crate::support::winproc::processes()
+            .into_iter()
+            .filter(|proc| {
+                proc.command_line.contains(needle)
+                    && (proc.name.eq_ignore_ascii_case("ping.exe")
+                        || proc.name.eq_ignore_ascii_case("cmd.exe"))
+            })
+            .count()
     }
     #[cfg(not(windows))]
     {

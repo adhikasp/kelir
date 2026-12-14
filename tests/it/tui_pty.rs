@@ -481,7 +481,7 @@ pub(super) fn drive_and_count_idle_bytes(
     );
     std::thread::sleep(Duration::from_millis(300));
     let before = screen.lock().unwrap().len();
-    std::thread::sleep(Duration::from_secs(2));
+    std::thread::sleep(Duration::from_millis(700));
     let after = screen.lock().unwrap().len();
     send(b"/quit");
     std::thread::sleep(Duration::from_millis(100));

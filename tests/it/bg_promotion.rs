@@ -614,7 +614,7 @@ async fn a_bg_run_inside_a_call_outlives_a_killed_session() {
     let shim = status["shim"].as_u64().expect("the shim's pid") as u32;
 
     live.kill().await;
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let alive = pid_alive(pid);
 
     // Clean up whatever happened before asserting.

@@ -309,7 +309,7 @@ fn the_lock_runs_the_command_and_releases_on_success_and_on_failure() {
 #[test]
 fn a_second_gate_waits_for_the_first() {
     let (lock, _dir) = sandbox_lock("contend");
-    let mut holder = Held::spawn(&lock, 60, "sleep 3");
+    let mut holder = Held::spawn(&lock, 60, "sleep 1");
     holder.wait_for_lock(&lock);
     let start = Instant::now();
     let second = run_locked(&lock, 60, "echo second");
@@ -317,7 +317,7 @@ fn a_second_gate_waits_for_the_first() {
     assert!(second.status.success());
     assert_eq!(String::from_utf8_lossy(&second.stdout).trim(), "second");
     assert!(
-        waited >= Duration::from_millis(1200),
+        waited >= Duration::from_millis(500),
         "the second gate waits for the first: waited {waited:?}"
     );
 
@@ -363,7 +363,7 @@ fn a_lock_this_script_did_not_write_is_never_taken_over() {
     let (lock, _dir) = sandbox_lock("foreign");
     std::fs::create_dir_all(&lock).expect("lock dir");
     let start = Instant::now();
-    let out = run_locked(&lock, 4, "echo must-not-run");
+    let out = run_locked(&lock, 1, "echo must-not-run");
     assert_eq!(
         out.status.code(),
         Some(75),
@@ -389,7 +389,7 @@ fn a_lock_this_script_did_not_write_is_never_taken_over() {
 fn waiting_gives_up_with_exit_75_when_the_holder_never_returns() {
     let (lock, dir) = sandbox_lock("timeout");
     // The holder runs until the test tells it to stop, not for a fixed number
-    // of seconds: its lifetime must outlast the waiter's 2 s timeout on a
+    // of seconds: its lifetime must outlast the waiter's 1 s timeout on a
     // loaded box, and a `sleep 6` would either be too short there or waste time
     // here. `kill -0` needs a pid bash itself wrote, which is the only pid both
     // platforms agree on.
@@ -401,7 +401,7 @@ fn waiting_gives_up_with_exit_75_when_the_holder_never_returns() {
     );
     holder.wait_for_lock(&lock);
 
-    let out = run_locked(&lock, 2, "echo never");
+    let out = run_locked(&lock, 1, "echo never");
     assert_eq!(out.status.code(), Some(75), "the timeout exit code is 75");
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("gave up"),
@@ -420,7 +420,7 @@ fn waiting_gives_up_with_exit_75_when_the_holder_never_returns() {
 
     // The lock is still the holder's: a second gate keeps waiting, it does not
     // take over a live holder.
-    let second = run_locked(&lock, 2, "echo second");
+    let second = run_locked(&lock, 1, "echo second");
     assert_eq!(second.status.code(), Some(75), "still held, still waiting");
 
     std::fs::write(&go, "go").expect("release the holder");

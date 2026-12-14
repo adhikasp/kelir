@@ -48,18 +48,7 @@ async fn wait_until(what: &str, timeout: Duration, mut check: impl FnMut() -> bo
 fn pids_with(marker: &str) -> Vec<u32> {
     #[cfg(windows)]
     {
-        let (a, b) = marker.split_at(marker.len() / 2);
-        let script = format!(
-            "Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like ('*' + '{a}' + '{b}' + '*') -and $_.Name -ne 'powershell.exe' }} | ForEach-Object {{ $_.ProcessId }}"
-        );
-        let output = std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-Command", &script])
-            .output()
-            .expect("powershell");
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| line.trim().parse().ok())
-            .collect()
+        crate::support::winproc::pids_with(marker, "powershell.exe")
     }
     #[cfg(not(windows))]
     {
@@ -78,22 +67,22 @@ fn pids_with(marker: &str) -> Vec<u32> {
 fn describe(markers: &[&str]) -> String {
     #[cfg(windows)]
     {
-        let clauses: Vec<String> = markers
-            .iter()
-            .map(|marker| {
-                let (a, b) = marker.split_at(marker.len() / 2);
-                format!("$_.CommandLine -like ('*' + '{a}' + '{b}' + '*')")
-            })
-            .collect();
-        let script = format!(
-            "Get-CimInstance Win32_Process | Where-Object {{ ({}) -and $_.Name -ne 'powershell.exe' }} | ForEach-Object {{ \"$($_.ProcessId) $($_.ParentProcessId) $($_.Name) $($_.CommandLine)\" }}",
-            clauses.join(" -or ")
-        );
-        std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-Command", &script])
-            .output()
-            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-            .unwrap_or_default()
+        let mut text = String::new();
+        for proc in crate::support::winproc::processes() {
+            if proc.name.eq_ignore_ascii_case("powershell.exe") {
+                continue;
+            }
+            if markers
+                .iter()
+                .any(|marker| proc.command_line.contains(marker))
+            {
+                text.push_str(&format!(
+                    "{} {} {} {}\n",
+                    proc.pid, proc.ppid, proc.name, proc.command_line
+                ));
+            }
+        }
+        text
     }
     #[cfg(not(windows))]
     {
@@ -223,7 +212,7 @@ async fn b2_a_promoted_exec_tree_survives_a_killed_session_and_cancel_takes_it()
     let id = promoted_id(&settled);
     wait_until("the grandchildren", CEILING, || count_with(&markers) >= 3).await;
     live.kill().await;
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let survivors = count_with(&markers);
     let sandbox = Sandbox::from_live(&live);
     let cancelled = sandbox

@@ -432,18 +432,7 @@ async fn r13_a_wake_never_lands_between_the_results_of_one_batch() {
 pub(super) fn pids_with(marker: &str) -> Vec<u32> {
     #[cfg(windows)]
     {
-        let (a, b) = marker.split_at(marker.len() / 2);
-        let script = format!(
-            "Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like ('*' + '{a}' + '{b}' + '*') -and $_.Name -ne 'powershell.exe' }} | ForEach-Object {{ $_.ProcessId }}"
-        );
-        let output = std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-Command", &script])
-            .output()
-            .expect("powershell");
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| line.trim().parse().ok())
-            .collect()
+        crate::support::winproc::pids_with(marker, "powershell.exe")
     }
     #[cfg(not(windows))]
     {

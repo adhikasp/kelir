@@ -59,6 +59,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_JobObjects",
     "Win32_System_Threading",
+    # NtQueryInformationProcess(ProcessCommandLineInformation) for tests and
+    # fast process command-line reads without a PowerShell/WMI start.
+    "Wdk_System_Threading",
     # The concurrency governor's advisory slot locks.
     "Win32_Storage_FileSystem",
     "Win32_System_IO",

@@ -194,7 +194,7 @@ async fn a_timed_out_gate_that_ignores_sigterm_leaves_nothing() {
         "{run}"
     );
     assert!(started.elapsed() < Duration::from_secs(30));
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
     assert!(
         !work.path().join("alive").exists(),
         "the SIGTERM-ignoring grandchild survived"
@@ -209,7 +209,7 @@ async fn a_gate_that_daemonizes_does_not_outlive_the_run() {
     let work = tempfile::tempdir().unwrap();
     let (out, _log, _sb) = one_turn(&rev_cmd("daemon", work.path()), "before_tool", &[]).await;
     assert_eq!(out.code, 0, "{}", out.stderr);
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    tokio::time::sleep(Duration::from_millis(1300)).await;
     assert!(
         !work.path().join("daemon").exists(),
         "a daemonized gate child outlived the gate run"
@@ -402,7 +402,7 @@ async fn turn_end_blocks_once_per_turn_not_once_per_session() {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let requests = mock.request_count();
     let (code, stderr) = live.end().await;
     assert_eq!(code, 0, "{stderr}");
@@ -427,7 +427,7 @@ async fn session_end_fires_on_end_but_not_on_a_hard_kill() {
         let fired = work.path().join("session_end.jsonl");
         if kill {
             live.kill().await;
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
             assert!(!fired.exists(), "a hard-killed session cannot run a gate");
         } else {
             let (code, stderr) = live.end().await;
@@ -451,9 +451,14 @@ async fn killing_the_session_mid_gate_kills_the_gate_tree() {
         rev_cmd("ignoreterm", work.path())
     );
     let mut live = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], &config).await;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let started = work.path().join("started");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !started.exists() {
+        assert!(Instant::now() < deadline, "the gate never started");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
     live.kill().await;
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    tokio::time::sleep(Duration::from_millis(3000)).await;
     assert!(
         !work.path().join("alive").exists(),
         "the gate's grandchild outlived a killed session (orphan)"

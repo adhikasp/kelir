@@ -15,13 +15,11 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
-  test:
-    name: ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+  # Lint is platform-independent: one ubuntu job does shape, format, clippy
+  # and the doctests while the test shards build and run in parallel.
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -57,9 +55,6 @@ jobs:
       - name: Cache
         uses: Swatinem/rust-cache@v2
 
-      - name: Install cargo-nextest
-        uses: taiki-e/install-action@nextest
-
       - name: Shape
         shell: bash
         run: bash scripts/gate.sh --shape-only
@@ -72,11 +67,54 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 
-      - name: Test
-        # PowerShell runs the two lines independently and reports only the last
-        # exit code, so a failing `cargo nextest` was hidden by a passing doc
-        # test; bash -e fails the step on either.
+      - name: Doctests
+        run: cargo test --doc
+
+  # The suite is mostly waits on sleeps, pipes and child processes, so sharding
+  # it across runners cuts wall time far more than adding threads on one
+  # 4-core box. macOS gets two shards (its queue is the slowest); Linux and
+  # Windows get four.
+  test:
+    name: ${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, shard: 1, shards: 4 }
+          - { os: ubuntu-latest, shard: 2, shards: 4 }
+          - { os: ubuntu-latest, shard: 3, shards: 4 }
+          - { os: ubuntu-latest, shard: 4, shards: 4 }
+          - { os: macos-latest, shard: 1, shards: 2 }
+          - { os: macos-latest, shard: 2, shards: 2 }
+          - { os: windows-latest, shard: 1, shards: 4 }
+          - { os: windows-latest, shard: 2, shards: 4 }
+          - { os: windows-latest, shard: 3, shards: 4 }
+          - { os: windows-latest, shard: 4, shards: 4 }
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Toolchain
         shell: bash
+        id: toolchain
         run: |
-          cargo nextest run --no-fail-fast --profile ci
-          cargo test --doc
+          pin="$(awk -F'"' '/^channel[[:space:]]*=/ {print $2; exit}' rust-toolchain.toml)"
+          test -n "$pin"
+          echo "pin=$pin" >> "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.pin }}
+          components: rustfmt, clippy, rust-src
+
+      - name: Cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@nextest
+
+      - name: Test
+        shell: bash
+        run: cargo nextest run --no-fail-fast --profile ci --partition count:${{ matrix.shard }}/${{ matrix.shards }}
