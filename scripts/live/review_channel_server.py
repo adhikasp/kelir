@@ -8,6 +8,7 @@ fallback counts and idempotency keys. Standard library only.
 import json
 import os
 import sys
+import threading
 import time
 
 inbox = os.environ.get("MCP_CHAN_INBOX", "")
@@ -17,11 +18,16 @@ events = os.environ.get("MCP_CHAN_EVENTS", "")
 offset = 0
 last_check = 0.0
 sent = set()
+# The poller thread and the request loop both write to stdout and advance the
+# inbox offset; one line must never interleave with another.
+write_lock = threading.Lock()
+poll_lock = threading.Lock()
 
 
 def send(message):
-    sys.stdout.write(json.dumps(message, separators=(",", ":")) + "\n")
-    sys.stdout.flush()
+    with write_lock:
+        sys.stdout.write(json.dumps(message, separators=(",", ":")) + "\n")
+        sys.stdout.flush()
 
 
 def note(kind, **fields):
@@ -37,37 +43,53 @@ def poll():
     now = time.monotonic()
     if now - last_check < 0.05:
         return
-    last_check = now
-    if not inbox:
+    if not poll_lock.acquire(blocking=False):
         return
     try:
-        with open(inbox, "rb") as handle:
-            handle.seek(offset)
-            chunk = handle.read()
-    except OSError:
-        return
-    # Only consume complete lines: a concurrent write can leave half a JSON
-    # line in the file, and advancing past it would drop the message.
-    end = chunk.rfind(b"\n")
-    if end < 0:
-        return
-    complete = chunk[:end + 1]
-    offset += len(complete)
-    for line in complete.decode("utf-8", errors="replace").splitlines():
-        line = line.strip()
-        if not line:
-            continue
+        last_check = now
+        if not inbox:
+            return
         try:
-            message = json.loads(line)
-        except ValueError:
-            continue
-        send({"jsonrpc": "2.0", "method": "notifications/claude/channel",
-              "params": message})
-        note("inbound", message_id=message.get("message_id", ""))
+            with open(inbox, "rb") as handle:
+                handle.seek(offset)
+                chunk = handle.read()
+        except OSError:
+            return
+        # Only consume complete lines: a concurrent write can leave half a JSON
+        # line in the file, and advancing past it would drop the message.
+        end = chunk.rfind(b"\n")
+        if end < 0:
+            return
+        complete = chunk[:end + 1]
+        offset += len(complete)
+        for line in complete.decode("utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            send({"jsonrpc": "2.0", "method": "notifications/claude/channel",
+                  "params": message})
+            note("inbound", message_id=message.get("message_id", ""))
+    finally:
+        poll_lock.release()
+
+
+def tick():
+    while True:
+        time.sleep(0.05)
+        poll()
 
 
 def main():
     sys.stdout.reconfigure(newline="\n")
+    # A real bridge delivers a message when the chat service sends it, not when
+    # kelir writes to it. Polling only inside the stdin loop hides that: an
+    # injected message waits for the next request, so a second conversation is
+    # never delivered while kelir is idle.
+    threading.Thread(target=tick, daemon=True).start()
     for line in sys.stdin:
         poll()
         line = line.strip()

@@ -170,6 +170,11 @@ fn drive() -> Shots {
 
     send(b"/s");
     assert!(
+        wait_screen("› /s", crate::support::CEILING),
+        "the line is `/s`: {:?}",
+        shown(&screen)
+    );
+    assert!(
         wait_screen("/stop [reason]", crate::support::CEILING),
         "the popup never drew: {:?}",
         shown(&screen)
