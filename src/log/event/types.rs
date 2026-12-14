@@ -253,6 +253,12 @@ pub enum EventBody {
         tokens_after: u64,
         #[serde(default)]
         cache_restart: bool,
+        /// The provider/model the session handed off to when the compaction landed (the `compact`
+        /// tool's handoff); absent when the model did not change.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
     },
     Error {
         #[serde(rename = "where")]

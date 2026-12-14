@@ -158,6 +158,7 @@ a file is missing or an entry is stale.
 | `src/ipc/tail.rs` | bounded tail reader for `kelir attach` |
 | `src/ipc/observe.rs` | `kelir observe`: the next request, human- or `--raw`-readable |
 | `src/ipc/doctor.rs` | `kelir doctor`: provider, key and path diagnosis |
+| `src/ipc/models.rs` | `kelir models`: the providers' model lists with filters |
 
 ## `src/tools/` — the native tool calls
 

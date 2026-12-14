@@ -67,6 +67,11 @@ retry. `0` or unset is off.
 
 ## Model metadata
 
+`kelir models [TEXT]... [--provider NAME] [--vision] [--tools] [--refresh] [--json]` prints the
+normalised list per provider from that same cache (fetching when it is stale or `--refresh` is
+given), so an agent picking a handoff target in the `compact` tool can filter by id, provider,
+vision or tool support.
+
 Nothing about a model is hard-coded: `GET {base}/models` answers it, all three
 shapes are read (OpenRouter's `context_length`/`supported_parameters`/
 `architecture.input_modalities`, Go's `limit.context`/`capabilities`, and

@@ -293,13 +293,14 @@ impl Session {
         // An agent-called compaction that was settled but never applied — a kill between the tool's
         // `compaction queued` result and the boundary that summarises — is queued again here, so the model's
         if self.compact.request.is_none()
-            && let Some(focus) = compact::queued_compaction(&self.log.events, &self.log.dir)
+            && let Some(queued) = compact::queued_compaction(&self.log.events, &self.log.dir)
         {
             self.compact.request = Some(CompactRequest {
                 by: "agent",
-                focus,
+                focus: queued.focus,
                 immediate: false,
                 metric: SizeMetric::Tokens,
+                handoff: queued.handoff,
             });
             self.ui_note(
                 "kelir: resumed · a queued compaction is applied at the next step".to_string(),

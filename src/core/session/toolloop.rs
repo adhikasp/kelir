@@ -98,13 +98,31 @@ impl Session {
                     .and_then(|value| value.as_str())
                     .map(str::to_string)
                     .filter(|focus| !focus.trim().is_empty());
-                self.compact.request = Some(CompactRequest {
-                    by: "agent",
-                    focus: focus.clone(),
-                    immediate: false,
-                    metric: SizeMetric::Tokens,
+                let provider = call.args.get("provider").and_then(|value| value.as_str());
+                let model = call.args.get("model").and_then(|value| value.as_str());
+                let target = handoff_target(provider, model).and_then(|target| {
+                    if let Some(provider) =
+                        provider.map(str::trim).filter(|value| !value.is_empty())
+                    {
+                        self.cfg
+                            .provider(provider)
+                            .map_err(|error| error.to_string())?;
+                    }
+                    Ok(target)
                 });
-                Some(ToolOutcome::ok(compact_queued(&focus)))
+                match target {
+                    Ok(handoff) => {
+                        self.compact.request = Some(CompactRequest {
+                            by: "agent",
+                            focus: focus.clone(),
+                            immediate: false,
+                            metric: SizeMetric::Tokens,
+                            handoff: handoff.clone(),
+                        });
+                        Some(ToolOutcome::ok(compact_queued(&focus, handoff.as_deref())))
+                    }
+                    Err(message) => Some(ToolOutcome::error(format!("compact: {message}"))),
+                }
             } else {
                 None
             };

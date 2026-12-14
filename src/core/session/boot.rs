@@ -672,16 +672,27 @@ pub(crate) async fn reopen(
                 "session {id} has no session_started event; its log is not a kelir session"
             ))
         })?;
-    // A `model` verb's swap is recorded by the next `step_started`.
+    // A `model` verb's swap is recorded by the next `step_started`; a compact tool's handoff is on
+    // the `compacted` event itself, so a crash before the next step still resumes on the new model.
     for event in &events {
-        if let EventBody::StepStarted {
-            provider,
-            model: step_model,
-            ..
-        } = &event.body
-        {
-            provider_name = provider.clone();
-            model = step_model.clone();
+        match &event.body {
+            EventBody::StepStarted {
+                provider,
+                model: step_model,
+                ..
+            } => {
+                provider_name = provider.clone();
+                model = step_model.clone();
+            }
+            EventBody::Compacted {
+                provider: Some(handoff_provider),
+                model: Some(handoff_model),
+                ..
+            } => {
+                provider_name = handoff_provider.clone();
+                model = handoff_model.clone();
+            }
+            _ => {}
         }
     }
     let provider_cfg = cfg

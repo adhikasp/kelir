@@ -6,6 +6,7 @@
 pub mod attach;
 pub mod ctl;
 pub mod doctor;
+pub mod models;
 pub mod observe;
 pub mod tail;
 

@@ -1,7 +1,7 @@
 # CLI (subcommands and flags)
 
 **Summary:** `kelir` with no subcommand is the interactive session; `run`,
-`ctl`, `view`, `bg`, `ls`, `doctor` and `docs` are the others. The
+`ctl`, `view`, `bg`, `ls`, `doctor`, `models` and `docs` are the others. The
 agent reaches the CLIs below through `bash`, so none of them costs tool-schema
 text.
 **Read this when:** scripting kelir, or adding a subcommand (`src/cli.rs`,
@@ -72,6 +72,19 @@ folds a job that settled meanwhile into the log.
 Which key each provider would use, and where it comes from: the source, never
 the secret. Exit 0 when every provider that matters has a usable key, 1 when the
 session's own provider (or an expired credential) does not.
+
+## `kelir models [TEXT]... [--provider NAME]... [--filter TEXT]... [--vision] [--tools] [--refresh] [--json]`
+
+The models each configured provider serves, and what the provider says about
+each one (context window, vision, tool calls, parallel calls, effort values).
+Every provider is queried in parallel: a cached `GET /models` list younger than
+a day answers without a network call, otherwise the list is fetched and cached;
+`--refresh` forces the fetch, and a failed fetch falls back to the stale cache
+with a note. Filters: `--provider` narrows to one provider (repeatable),
+`--filter` / positional words keep ids containing every text (case-insensitive),
+`--vision` and `--tools` keep models the provider says accept images or tools.
+Exit 0 when at least one selected provider answered (all selected when
+`--provider` was given), 1 when none did, 2 on a bad provider or config.
 
 ## `kelir docs [TOPIC] [--list] [--search <words>]`
 
@@ -264,6 +277,21 @@ Show which key each provider would use (never the key itself)
 | `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
 | `--max-steps` | `<N>` | Cap one turn at N steps, then pause it (overrides `max_steps`). There is no cap by default; `0` also means no cap |
 | `--json` | nothing | One JSON object instead of the text report |
+
+### `kelir models`
+
+List every model the configured providers offer, with pricing, context and tool/vision flags
+
+| flag | takes | what it does |
+|---|---|---|
+| `--provider` | `<PROVIDER>` | Only this provider (repeat for several: `--provider local --provider openrouter`) |
+| `--filter` | `<TEXT>` | Keep models whose id, name or provider contains this text (case-insensitive; repeatable, all must match) |
+| `[word]…` | `<WORDS>` | Positional words also filter (every word must match, like `--filter`) |
+| `--vision` | nothing | Only models that accept images |
+| `--tools` | nothing | Only models that support tool calls |
+| `--refresh` | nothing | Ignore the on-disk cache and ask the providers again |
+| `--json` | nothing | Machine-readable output grouped by provider |
+| `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
 
 ### `kelir docs`
 

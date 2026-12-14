@@ -196,39 +196,55 @@ pub fn plan(events: &[LogEvent], keep: usize) -> Option<Plan> {
 
 /// A `compact` call the log shows as queued but that was never applied: the process died between the
 /// tool's `compaction queued …` result and the boundary that would have summarised.
-pub fn queued_compaction(events: &[LogEvent], session_dir: &Path) -> Option<Option<String>> {
-    let mut focus_by_call: BTreeMap<String, Option<String>> = BTreeMap::new();
-    let mut pending: Option<Option<String>> = None;
+/// A `compact` tool call that settled but was never applied (a crash between its result and the
+/// next boundary): what to queue again when the session resumes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QueuedCompaction {
+    pub focus: Option<String>,
+    pub handoff: Option<String>,
+}
+
+/// The last settled-but-unapplied `compact` tool call's focus and handoff target, if any.
+pub fn queued_compaction(events: &[LogEvent], session_dir: &Path) -> Option<QueuedCompaction> {
+    let mut queued_by_call: BTreeMap<String, QueuedCompaction> = BTreeMap::new();
+    let mut pending: Option<QueuedCompaction> = None;
     for event in events {
         match &event.body {
             EventBody::Assistant { tool_calls, .. } => {
                 for call in tool_calls.iter().filter(|call| call.name == "compact") {
-                    let focus = call
-                        .args
-                        .resolve(session_dir)
-                        .ok()
-                        .and_then(|args| {
-                            args.get("focus")
-                                .and_then(|value| value.as_str())
-                                .map(str::to_string)
-                        })
-                        .filter(|focus| !focus.trim().is_empty());
-                    focus_by_call.insert(call.id.clone(), focus);
+                    let queued = call.args.resolve(session_dir).ok().map(|args| {
+                        let focus = args
+                            .get("focus")
+                            .and_then(|value| value.as_str())
+                            .map(str::to_string)
+                            .filter(|focus| !focus.trim().is_empty());
+                        let provider = args.get("provider").and_then(|value| value.as_str());
+                        let model = args.get("model").and_then(|value| value.as_str());
+                        let handoff = crate::core::session::types::handoff_target(provider, model)
+                            .ok()
+                            .flatten();
+                        QueuedCompaction { focus, handoff }
+                    });
+                    let queued = queued.unwrap_or(QueuedCompaction {
+                        focus: None,
+                        handoff: None,
+                    });
+                    queued_by_call.insert(call.id.clone(), queued);
                 }
             }
             EventBody::CallSettled(settle) if settle.kind == "tool" && settle.outcome == "ok" => {
                 let Some(result) = &settle.result else {
                     continue;
                 };
-                let Some(focus) = focus_by_call.get(&settle.id) else {
+                let Some(queued) = queued_by_call.get(&settle.id) else {
                     continue;
                 };
-                let queued = result
+                let queued_result = result
                     .resolve_text(session_dir)
                     .map(|text| text.contains("compaction queued"))
                     .unwrap_or(false);
-                if queued {
-                    pending = Some(focus.clone());
+                if queued_result {
+                    pending = Some(queued.clone());
                 }
             }
             // Any compaction after the queue's own event settles it.
@@ -495,6 +511,8 @@ mod tests {
                     tokens_before: 10,
                     tokens_after: 5,
                     cache_restart: true,
+                    provider: None,
+                    model: None,
                 },
             ),
             assistant_text(6, "after"),
@@ -545,7 +563,10 @@ mod tests {
         ];
         assert_eq!(
             queued_compaction(&events, dir),
-            Some(Some("the api shape".to_string())),
+            Some(QueuedCompaction {
+                focus: Some("the api shape".to_string()),
+                handoff: None,
+            }),
             "a settle with no compaction after it is still queued"
         );
         events.push(LogEvent::new(
@@ -558,6 +579,8 @@ mod tests {
                 tokens_before: 10,
                 tokens_after: 5,
                 cache_restart: true,
+                provider: None,
+                model: None,
             },
         ));
         assert_eq!(queued_compaction(&events, dir), None, "already applied");

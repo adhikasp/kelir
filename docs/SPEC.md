@@ -158,10 +158,11 @@ so a check against same-user code cannot hold.
 |---|---|
 | `bash` | runs a command in the configured shell (see *Shell and platforms*); output tee'd to `calls/<id>/out` |
 | `edit` | string replace in one file: `{path, old, new, replace_all?}`; `old` must match exactly once unless `replace_all`; `old: ""` on a missing file creates it. Preserves the file's line endings (CRLF stays CRLF). Returns the changed line numbers. Reading files is `bash` (`cat`, `sed -n`, `rg`). |
-| `compact` | compacts this session's context (see *Compaction*); takes an optional `focus` |
+| `compact` | compacts this session's context (see *Compaction*); takes an optional `focus`, and optional `provider` + `model` to hand the rest of the session to that provider/model after the summary lands |
 
 Everything else is a CLI the model reaches through `bash`, so it costs no tool schema:
 `kelir mcp …` (MCP servers), `kelir bg …` (background jobs), `kelir ls` (sessions and children),
+`kelir models` (the models each provider serves, with filters, for picking a handoff target),
 `kelir doctor` (which provider is wired to which key source — never the key; see *Providers*).
 
 **Parallel tool calls are allowed.** All calls in one assistant message run concurrently; their
@@ -216,7 +217,7 @@ diagnostic notes are `note`.
 | `call_settled` | `id`, `kind`, `outcome`, `exit_code?`, `bytes?`, `lines?`, `out_path?`, `spilled?`, `result?`, `state?` | one commit; `result` is what the model sees (≤10 KB or the spill notice) |
 | `verb` | `name`, `args`, `from`, `boundary`, `error?` | every verb received, applied or not; `boundary: "rejected"` is a refusal (a foreign job id, a path outside the session's own `calls/`, an unparsable verb), with `error` saying why |
 | `gate` | `gate`, `event`, `decision`, `reason`, `ms`, `rewritten?`, `error?` | every gate run, including fail-open ones |
-| `compacted` | `through_seq`, `summary`, `pinned_seqs[]`, `by` (`user`, `agent`, `auto`), `tokens_before`, `tokens_after` | the fold replaces everything up to `through_seq` except the pins |
+| `compacted` | `through_seq`, `summary`, `pinned_seqs[]`, `by` (`user`, `agent`, `auto`), `tokens_before`, `tokens_after`, `provider?`, `model?` | the fold replaces everything up to `through_seq` except the pins; `provider`/`model` are present when the `compact` tool handed off to another model |
 | `turn_ended` | `outcome` (`done`, `stopped`, `paused`, `error`), `final_text`, `reason?` | `paused` covers two cases, distinguished by `reason`: `steps` (an explicit `max_steps` cap) and `provider` (the retry budget was exhausted). Neither is a failure: `--keep` stays alive and the next message opens a new turn |
 | `note` | `kind`, `text` | threshold warnings and notification-hook outcomes; never part of the conversation |
 | `session_ended` | `reason` | the end of the session |
@@ -406,6 +407,13 @@ user message holding the prompt (`compact.md`, configurable data) and the focus;
 no text is asked for once more. The `compacted` event then replaces the range with the summary, the `compacted` event then replaces the range with it, **pinning verbatim** the first
 user message (the task) and every message a human typed. Spill files are untouched, so the
 summary can cite their paths.
+
+A `compact` tool call may carry `provider` and `model` (both optional; `provider` needs `model`):
+the summary is still written by the current model (so the summarising request keeps its cached
+prefix), the `compacted` event records the resolved `provider`/`model`, and the session swaps to
+it for the next step — a handoff from an expensive planner to a cheaper implementer, or back to
+an expensive model for review. Resume reads the handoff from the `compacted` event, so a crash
+before the next step still comes back on the new model.
 
 ## Gates: where every opinion lives
 

@@ -48,6 +48,8 @@ pub enum Command {
     Channel(ChannelArgs),
     /// Show which key each provider would use (never the key itself).
     Doctor(DoctorArgs),
+    /// List the models the configured providers offer, with filters.
+    Models(ModelsArgs),
     /// Read kelir's own reference (config, CLI, verbs, files, …).
     Docs(DocsArgs),
     /// Internal: the background-job shim. Not for humans.
@@ -386,6 +388,38 @@ pub struct DoctorArgs {
     /// One JSON object instead of the text report.
     #[arg(long)]
     pub json: bool,
+}
+
+/// `kelir models`: the model list every configured provider serves, with filters.
+#[derive(Debug, Args, Clone, Default)]
+#[command(
+    after_help = "Exit codes: 0 models listed, 1 no selected provider could list any, 2 usage."
+)]
+pub struct ModelsArgs {
+    /// Only this provider (repeatable; default: all three).
+    #[arg(long, value_name = "NAME")]
+    pub provider: Vec<String>,
+    /// Keep models whose id contains this text, case-insensitively (repeatable; all must match).
+    #[arg(long = "filter", value_name = "TEXT")]
+    pub filters: Vec<String>,
+    /// Keep only models the provider says accept images.
+    #[arg(long)]
+    pub vision: bool,
+    /// Keep only models the provider says accept tool calls.
+    #[arg(long)]
+    pub tools: bool,
+    /// Fetch the list now instead of using the cached copy.
+    #[arg(long)]
+    pub refresh: bool,
+    /// One JSON object instead of the text table.
+    #[arg(long)]
+    pub json: bool,
+    /// Config file to use instead of the machine/project search.
+    #[arg(long)]
+    pub config: Option<PathBuf>,
+    /// Text to match in a model id, case-insensitively (the same as `--filter`).
+    #[arg(value_name = "TEXT")]
+    pub words: Vec<String>,
 }
 
 /// `kelir mcp …`: the words are parsed by `mcp::args` (after `<server> <tool>`

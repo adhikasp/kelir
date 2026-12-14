@@ -36,7 +36,13 @@ fn close_handle_inheritance() {}
 fn die_quietly_on_closed_stdout(command: Option<&Command>) {
     if matches!(
         command,
-        Some(Command::Docs(_) | Command::Doctor(_) | Command::Observe(_) | Command::Ls(_))
+        Some(
+            Command::Docs(_)
+                | Command::Doctor(_)
+                | Command::Models(_)
+                | Command::Observe(_)
+                | Command::Ls(_)
+        )
     ) {
         // SAFETY: restoring the default disposition of a signal, before any
         // other thread has been started by this command.
@@ -159,6 +165,7 @@ async fn run(cli: Cli) -> u8 {
         Some(Command::Channel(args)) => kelir::features::channel::run(args).await,
         Some(Command::ChildHost) => kelir::core::session::child_host().await,
         Some(Command::Doctor(args)) => kelir::ipc::doctor::doctor(args),
+        Some(Command::Models(args)) => kelir::ipc::models::models(args).await,
         Some(Command::Docs(args)) => kelir::docs::cli(&args),
         Some(Command::BgShim(args)) => kelir::features::bg::shim_main(args).await,
         #[cfg(unix)]

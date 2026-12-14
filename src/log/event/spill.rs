@@ -121,6 +121,8 @@ pub fn spill_payloads(body: EventBody, blobs: &Blobs, seq: u64) -> Result<EventB
             tokens_before,
             tokens_after,
             cache_restart,
+            provider,
+            model,
         } => EventBody::Compacted {
             through_seq,
             summary: spill_payload(blobs, seq, "summary", summary)?,
@@ -129,6 +131,8 @@ pub fn spill_payloads(body: EventBody, blobs: &Blobs, seq: u64) -> Result<EventB
             tokens_before,
             tokens_after,
             cache_restart,
+            provider,
+            model,
         },
         other => other,
     })
