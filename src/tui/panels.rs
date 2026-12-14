@@ -231,22 +231,25 @@ pub(super) fn render_find(app: &App, frame: &mut Frame, screen: Rect, header: u1
         );
     }
 
-    let result = if find.hits.is_empty() {
-        "Find in transcript".into()
-    } else {
-        format!("{} of {} matches", find.selected + 1, find.hits.len())
-    };
-    let (label, detail) = if width >= 62 {
+    let (label, detail) = if find.hits.is_empty() {
+        (String::new(), "Esc closes")
+    } else if width >= 62 {
         (
-            result.as_str(),
+            format!("{} of {} matches", find.selected + 1, find.hits.len()),
             "Up/Down matches   Enter jumps   Esc closes",
         )
     } else if width >= 36 {
-        (result.as_str(), "Enter jumps  Esc closes")
+        (
+            format!("{}/{}", find.selected + 1, find.hits.len()),
+            "Up/Down   Enter jumps   Esc",
+        )
     } else {
-        ("Find", "Enter jump  Esc")
+        (
+            format!("{}/{}", find.selected + 1, find.hits.len()),
+            "Enter jumps   Esc",
+        )
     };
-    chrome::bar(theme, frame, foot(body, screen), label, detail);
+    chrome::bar(theme, frame, foot(body, screen), &label, detail);
 }
 
 pub(super) fn render_delivery(
@@ -315,18 +318,21 @@ pub(super) fn render_delivery(
         }
     }
     frame.render_widget(Paragraph::new(lines), body);
-    let detail = match (delivery, width) {
-        (Delivery::Pick(_), 55..) => "Up/Down choose   Enter confirms   Esc cancels",
-        (_, 32..) => "Enter confirms   Esc cancels",
+    let can_send = match delivery {
+        Delivery::Resume => app.activity.kind == super::activity::Kind::Paused,
+        Delivery::Pick(_) => {
+            let draft = app.editor.text();
+            app.activity.kind.working() && !draft.trim().is_empty() && !draft.starts_with('/')
+        }
+    };
+    let detail = match (delivery, width, can_send) {
+        (_, _, false) => "Esc back to message",
+        (Delivery::Pick(_), 55.., true) => "Up/Down choose   Enter confirms   Esc cancels",
+        (Delivery::Pick(_), 34.., true) => "Up/Down   Enter confirms   Esc",
+        (_, 32.., true) => "Enter confirms   Esc cancels",
         _ => "Enter   Esc",
     };
-    chrome::bar(
-        theme,
-        frame,
-        foot(body, screen),
-        if width >= 50 { "Send options" } else { "" },
-        detail,
-    );
+    chrome::bar(theme, frame, foot(body, screen), "", detail);
 }
 
 pub(super) fn render_output(app: &App, frame: &mut Frame, screen: Rect, header: u16) {
@@ -338,7 +344,7 @@ pub(super) fn render_output(app: &App, frame: &mut Frame, screen: Rect, header: 
     let label = if let Some(call) = app.output_call() {
         format!(" Call #{}  {}", call.ordinal, call.head)
     } else {
-        " No call selected".into()
+        " No completed calls".into()
     };
     frame.render_widget(
         Paragraph::new(Line::from(Span::styled(
@@ -362,14 +368,20 @@ pub(super) fn render_output(app: &App, frame: &mut Frame, screen: Rect, header: 
         .map(|text| Line::from(text.as_str()))
         .collect::<Vec<_>>();
     frame.render_widget(Paragraph::new(lines), inner);
-    let detail = if width >= 64 {
+    let detail = if app.output_call().is_none() {
+        "Esc closes"
+    } else if width >= 64 {
         "Left/Right calls   Up/Down scroll   Esc closes"
-    } else if width >= 34 {
-        "Left/Right calls  Esc closes"
+    } else if width >= 56 {
+        "Left/Right calls   Up/Down   Esc closes"
+    } else if width >= 48 {
+        "Left/Right calls   Up/Down scroll   Esc"
+    } else if width >= 33 {
+        "Left/Right calls   Up/Down scroll"
     } else {
         "Esc closes"
     };
-    let label = if inner.height > 0 && width >= 34 {
+    let label = if app.output_call().is_some() && inner.height > 0 && width >= 60 {
         format!(
             "{}–{} / {}",
             top + 1,

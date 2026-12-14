@@ -40,8 +40,12 @@ impl App {
     fn reflow(&mut self, anchor: Option<(usize, usize)>) -> Option<usize> {
         let mut rows = Vec::new();
         let mut top = None;
+        self.speaker_rows.clear();
         for (index, entry) in self.entries.iter().enumerate() {
             let lines = view::entry_lines(self, entry, self.width);
+            if let Entry::Speaker(speaker) = entry {
+                self.speaker_rows.push((rows.len(), *speaker));
+            }
             if let Some((want, offset)) = anchor
                 && want == index
             {
@@ -67,8 +71,31 @@ impl App {
         } else {
             self.pending_new += lines.len();
         }
+        if let Entry::Speaker(speaker) = &entry {
+            self.speaker_rows.push((self.cached_rows.len(), *speaker));
+        }
         self.entries.push(entry);
         self.cached_rows.extend(lines);
+    }
+
+    /// The speaker for content that starts mid-turn in the viewport. A
+    /// heading on the first row (or directly after a separator) speaks for
+    /// itself. This cue lives outside the transcript and never exports.
+    pub(in crate::tui) fn continued_speaker(&self, top: usize, height: usize) -> Option<Speaker> {
+        let top = top
+            + self
+                .cached_rows
+                .get(top..)?
+                .iter()
+                .take(height)
+                .position(|line| {
+                    line.spans
+                        .iter()
+                        .any(|span| !span.content.trim().is_empty())
+                })?;
+        let earlier = self.speaker_rows.partition_point(|&(row, _)| row <= top);
+        let (row, speaker) = *self.speaker_rows.get(earlier.checked_sub(1)?)?;
+        (row < top).then_some(speaker)
     }
 
     /// Is the viewport showing its bottom row? `rows` may be `usize::MAX` to

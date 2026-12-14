@@ -412,6 +412,7 @@ impl App {
                     // that, and a rendered row would never match it.
                     Action::Submit(text) => self.push_user(text),
                     Action::SayNow(text) => self.push_user_now(text),
+                    Action::Later(text) => self.push_user_queued(text),
                     Action::New => {
                         // The old id is the only thing worth keeping: the new
                         // session is a new process with no memory of this one.

@@ -34,6 +34,10 @@ impl App {
             let start = self.draft_rows.start.min(self.cached_rows.len());
             let end = self.draft_rows.end.min(self.cached_rows.len());
             self.cached_rows.drain(start..end);
+            let later = self.speaker_rows.partition_point(|&(row, _)| row < end);
+            for (row, _) in &mut self.speaker_rows[later..] {
+                *row -= end - start;
+            }
             self.taken_rows = self
                 .taken_rows
                 .saturating_sub(self.taken_rows.min(end).saturating_sub(start));

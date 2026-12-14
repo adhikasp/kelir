@@ -97,6 +97,9 @@ pub struct App {
     entries: Vec<Entry>,
     /// The entries rendered at `width`: the viewport is a window over these rows.
     pub cached_rows: Vec<Line<'static>>,
+    /// Speaker changes indexed by rendered row, for context when a heading
+    /// has scrolled off the top of the pane.
+    speaker_rows: Vec<(usize, Speaker)>,
     /// Rows of the block still streaming, rendered from `draft`. They replace
     /// the last markdown entry until the assistant message settles.
     draft: String,
@@ -125,7 +128,7 @@ pub struct App {
     /// User prompts echoed locally and not yet matched to their log event.
     /// Matched by text, not by position: a gate or child message between the
     /// echo and its log event must not swallow the wrong row.
-    own_user_echoes: Vec<String>,
+    own_user_echoes: Vec<(String, bool)>,
     /// Index of the paused/error summary row; it belongs to one turn only.
     summary_entry: Option<usize>,
     pub frame: u64,
@@ -181,6 +184,7 @@ impl App {
             height,
             entries: Vec::new(),
             cached_rows: Vec::new(),
+            speaker_rows: Vec::new(),
             draft: String::new(),
             draft_entry: None,
             draft_rows: 0..0,

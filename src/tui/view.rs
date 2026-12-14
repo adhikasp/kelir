@@ -330,7 +330,15 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     app.set_size(area.width as usize, area.height as usize);
     let editor_rows = app.editor.visual_rows().len().min(MAX_EDITOR_ROWS as usize) as u16;
     let areas = layout_with(area, editor_rows, popup_rows(app));
-    super::chrome::header(app, frame, areas.header);
+    let count = app.cached_rows.len();
+    let top = app.scroll_top(count, areas.transcript.height as usize);
+    super::chrome::header(
+        app,
+        frame,
+        areas.header,
+        top,
+        areas.transcript.height as usize,
+    );
     if let Some(top) = app.help_top {
         super::chrome::help(app, frame, area, areas.header.height, top);
     } else if let Some(find) = &app.find {
@@ -340,8 +348,6 @@ pub fn render(app: &mut App, frame: &mut Frame) {
     } else if app.show_tail {
         super::panels::render_output(app, frame, area, areas.header.height);
     } else {
-        let count = app.cached_rows.len();
-        let top = app.scroll_top(count, areas.transcript.height as usize);
         let end = (top + areas.transcript.height as usize).min(count);
         frame.render_widget(
             Paragraph::new(app.cached_rows[top..end].to_vec()),
@@ -519,9 +525,14 @@ fn render_state(app: &App, frame: &mut Frame, area: Rect) {
         Line::from(Span::styled(text, theme.dim()))
     };
     if app.pending_new > 0 {
+        let unit = if app.pending_new == 1 {
+            "line"
+        } else {
+            "lines"
+        };
         let marker = fit(
             &format!(
-                " {} new lines · End follows · {}",
+                " {} new {unit} · End follows · {}",
                 app.pending_new,
                 line_text(&line)
             ),

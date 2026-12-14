@@ -25,7 +25,7 @@ pub(super) fn bar(theme: Theme, frame: &mut Frame, area: Rect, label: &str, deta
     );
 }
 
-pub(super) fn header(app: &App, frame: &mut Frame, area: Rect) {
+pub(super) fn header(app: &App, frame: &mut Frame, area: Rect, top: usize, viewport: usize) {
     let scope = if app.help_top.is_some() {
         "Shortcuts"
     } else if app.find.is_some() {
@@ -37,6 +37,18 @@ pub(super) fn header(app: &App, frame: &mut Frame, area: Rect) {
     } else {
         "Session"
     };
+    if scope == "Session"
+        && let Some(speaker) = app.continued_speaker(top, viewport)
+    {
+        bar(
+            app.theme,
+            frame,
+            area,
+            &format!("{} · continued", speaker.label()),
+            if area.width >= 45 { "Ctrl+F find" } else { "" },
+        );
+        return;
+    }
     bar(
         app.theme,
         frame,
@@ -92,7 +104,7 @@ pub(super) fn guide(app: &App, frame: &mut Frame, area: Rect) {
         )
     } else {
         (
-            "Message".to_string(),
+            String::new(),
             if width >= 73 {
                 "Enter send   Shift+Enter newline   / commands   F1 help"
             } else if width >= 40 {

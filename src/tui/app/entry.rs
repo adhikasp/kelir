@@ -22,14 +22,19 @@ impl App {
     /// row (`› hello`) would never match, so the log copy would be appended
     /// after it as a second, bare row.
     pub fn push_user(&mut self, text: &str) {
-        self.own_user_echoes.push(text.to_string());
+        self.own_user_echoes.push((text.to_string(), false));
         self.push_user_row(&commands::echo_row(text, ""));
     }
 
     /// `/say-now`: the same user row, marked as taking effect immediately.
     pub fn push_user_now(&mut self, text: &str) {
-        self.own_user_echoes.push(text.to_string());
+        self.own_user_echoes.push((text.to_string(), false));
         self.push_user_row(&commands::echo_row(text, "  (now)"));
+    }
+
+    pub(super) fn push_user_queued(&mut self, text: &str) {
+        self.own_user_echoes.push((text.to_string(), true));
+        self.push_user_row(&commands::echo_row(text, "  (queued)"));
     }
 
     /// A user row from the log: unlike a local echo it must not raise the
@@ -238,9 +243,13 @@ impl App {
                 self.status.provider = provider.clone();
                 self.status.model = model.clone();
             }
-            EventBody::User { text, .. } => {
+            EventBody::User { text, delivery, .. } => {
                 let text = payload_text(text);
-                if let Some(index) = self.own_user_echoes.iter().position(|echo| echo == &text) {
+                if let Some(index) = self
+                    .own_user_echoes
+                    .iter()
+                    .position(|(echo, queued)| echo == &text && *queued == (delivery == "later"))
+                {
                     self.own_user_echoes.remove(index);
                 } else if !text.is_empty() {
                     self.push_user_row(&text);

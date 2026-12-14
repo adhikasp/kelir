@@ -290,3 +290,59 @@ fn kelir_owns_tool_work_before_prose_and_after_a_follow_up() {
     );
     assert!(text.contains("Everything passed."), "{text}");
 }
+
+#[test]
+fn narrow_and_resized_views_keep_the_speaker_in_sight_without_exporting_it() {
+    let (mut app, _incoming) = workspace();
+    app.push_user("Read me the long report.");
+    let report = format!(
+        "Report starts here. {}",
+        "A little more context. ".repeat(70)
+    );
+    app.push(Ev::Assistant { text: report });
+    for (width, height) in [(48, 14), (33, 10), (90, 18)] {
+        let screen = super::tui_output::render_into(&mut app, width, height);
+        assert!(
+            screen.lines().next().unwrap().contains("Kelir · continued"),
+            "{screen}"
+        );
+    }
+    assert!(!app.transcript_text().contains("continued"));
+    app.press(Press::Top);
+    let screen = super::tui_output::render_into(&mut app, 90, 18);
+    assert!(
+        !screen.lines().next().unwrap().contains("continued"),
+        "{screen}"
+    );
+}
+
+#[tokio::test]
+async fn a_queued_follow_up_is_a_user_message_and_is_not_echoed_twice() {
+    use kelir::log::event::{EventBody, LogEvent, Payload};
+    let (mut app, _incoming) = workspace();
+    busy(&mut app);
+    settle(&mut app, "Check the build", "Ready".into());
+    app.paste("Check the docs when ready.");
+    app.press(Press::Delivery);
+    key(&mut app, Key::Down);
+    key(&mut app, Key::Enter);
+    app.apply(kelir::tui::View::Log(LogEvent::new(
+        1,
+        EventBody::User {
+            text: Payload::text("Check the docs when ready."),
+            from: "tui".into(),
+            delivery: "later".into(),
+            attachments: Vec::new(),
+        },
+    )));
+    let text = app.transcript_text();
+    assert!(
+        text.contains("You\n› Check the docs when ready.  (queued)"),
+        "{text}"
+    );
+    assert_eq!(
+        text.matches("Check the docs when ready.").count(),
+        1,
+        "{text}"
+    );
+}

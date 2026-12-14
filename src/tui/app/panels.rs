@@ -126,7 +126,8 @@ impl App {
                             match &action {
                                 Action::Submit(text) => self.push_user(text),
                                 Action::SayNow(text) => self.push_user_now(text),
-                                _ => self.push_text(&action.line()),
+                                Action::Later(text) => self.push_user_queued(text),
+                                _ => {}
                             }
                             self.note.clear();
                             self.dispatch(&action);
