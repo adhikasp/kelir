@@ -340,6 +340,11 @@ impl App {
                 };
                 let ordinal = call.ordinal;
                 self.calls.insert(ordinal, call.clone());
+                // Tool activity belongs to Kelir even if it arrives before
+                // any prose, or just after a user sends a follow-up.
+                if !matches!(self.entries.last(), Some(Entry::Call(_))) {
+                    self.begin_reply();
+                }
                 self.append(Entry::Call(call));
                 if self.show_tail && self.tail_call.is_none() {
                     self.select_output(Some(ordinal));

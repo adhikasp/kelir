@@ -249,3 +249,44 @@ fn a_long_answer_uses_one_speaker_label_not_one_per_markdown_block() {
         "{text}"
     );
 }
+
+#[test]
+fn kelir_owns_tool_work_before_prose_and_after_a_follow_up() {
+    let (mut app, _incoming) = workspace();
+    app.push_user("Check the workspace.");
+    busy(&mut app);
+    settle(&mut app, "Check the workspace", "Clean".into());
+    settle(&mut app, "Read the report", "Ready".into());
+    app.push_user("Check the tests too.");
+    settle(&mut app, "Run the tests", "Passed".into());
+    app.push(Ev::Assistant {
+        text: "Everything passed.".into(),
+    });
+    let text = snap(&mut app, 80, 25);
+    let rows: Vec<_> = text
+        .lines()
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .collect();
+    assert!(
+        rows.windows(9).any(|rows| rows
+            == [
+                "You",
+                "› Check the workspace.",
+                "Kelir",
+                "Check the workspace",
+                "Read the report",
+                "You",
+                "› Check the tests too.",
+                "Kelir",
+                "Run the tests",
+            ]),
+        "{text}"
+    );
+    assert_eq!(
+        rows.iter().filter(|&&row| row == "Kelir").count(),
+        2,
+        "{text}"
+    );
+    assert!(text.contains("Everything passed."), "{text}");
+}
