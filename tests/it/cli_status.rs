@@ -140,11 +140,9 @@ fn drive(
         send(format!("m{i}").as_bytes());
         std::thread::sleep(Duration::from_millis(30));
         send(b"\r");
-        // The answer is the unique token ANS<i>; the done record follows it.
-        assert!(
-            has(&format!("ANS{i}"), crate::support::CEILING),
-            "turn {i} never answered"
-        );
+        // Wait for the turn's done status record, not the answer token: the
+        // screen diff only writes the cells that changed, so a repainted
+        // answer is not contiguous in the raw byte stream.
         let deadline = Instant::now() + crate::support::CEILING;
         loop {
             let seen = count(done);
