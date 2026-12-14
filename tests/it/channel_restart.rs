@@ -249,14 +249,23 @@ async fn r18_stop_is_done_and_not_replied_twice_across_restart() {
     let replies = test.lines(&test.replies);
     assert_eq!(replies.len(), 1, "exactly one stopped reply");
     assert_eq!(replies[0]["text"], "stopped");
+    // The reply file is written by the bridge before kelir records the done
+    // spool entry, so kill only after the entry is there.
+    let spool_path = test.sandbox.state.join("spool").join("fake.jsonl");
+    let started = std::time::Instant::now();
+    loop {
+        let spool = std::fs::read_to_string(&spool_path).unwrap_or_default();
+        if spool.contains("\"op\":\"done\"") {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(90),
+            "/stop must be done: {spool}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     driver.kill().await.ok();
     let _ = driver.wait().await;
-    let spool = std::fs::read_to_string(test.sandbox.state.join("spool").join("fake.jsonl"))
-        .unwrap_or_default();
-    assert!(
-        spool.contains("\"op\":\"done\""),
-        "/stop must be done: {spool}"
-    );
     let mut driver2 = test
         .spawn_driver(&mock.base_url(), &["--max-messages", "1"])
         .await;

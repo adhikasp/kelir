@@ -41,13 +41,19 @@ def poll():
     if not inbox:
         return
     try:
-        with open(inbox, "r", encoding="utf-8") as handle:
+        with open(inbox, "rb") as handle:
             handle.seek(offset)
             chunk = handle.read()
-            offset = handle.tell()
     except OSError:
         return
-    for line in chunk.splitlines():
+    # Only consume complete lines: a concurrent write can leave half a JSON
+    # line in the file, and advancing past it would drop the message.
+    end = chunk.rfind(b"\n")
+    if end < 0:
+        return
+    complete = chunk[:end + 1]
+    offset += len(complete)
+    for line in complete.decode("utf-8", errors="replace").splitlines():
         line = line.strip()
         if not line:
             continue
