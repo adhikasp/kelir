@@ -147,9 +147,9 @@ pub(super) fn state_row(screen: &str) -> &str {
         .unwrap_or("")
 }
 
-/// The facts row is the last non-empty line of a full-screen snapshot.
+/// The facts row sits immediately above the shortcut footer in these snapshots.
 pub(super) fn facts_row(screen: &str) -> &str {
-    screen.lines().last().unwrap_or("")
+    screen.lines().rev().nth(1).unwrap_or("")
 }
 
 /// The full-screen view keeps the input and facts at the bottom, with the
@@ -166,7 +166,10 @@ fn snapshot_the_idle_viewport() {
         "state row: {screen:?}"
     );
     assert!(rows.contains(&"›"));
-    assert!(rows.last().unwrap().starts_with("0 tok in"));
+    assert!(rows[0].contains("kelir / Session"));
+    assert!(facts_row(&screen).starts_with("0 tok in"));
+    assert!(rows.last().unwrap().contains("/ commands"));
+    assert!(rows.last().unwrap().contains("F1 help"));
 }
 
 #[test]
@@ -247,8 +250,7 @@ fn snapshot_an_error() {
     assert_eq!(facts.trim(), "test/model · 0 tok in", "{facts:?}");
 }
 
-/// Ctrl-O: the last call's output tail takes the whole area above the facts
-/// row, and the editor is out of the way while it is open.
+/// Ctrl-O: an identified, read-only output panel with its own close hint.
 #[test]
 fn snapshot_the_output_tail_view() {
     let dir = tempfile::tempdir().unwrap();
@@ -272,18 +274,14 @@ fn snapshot_the_output_tail_view() {
     app.press(tui::Press::ToggleTail);
     let screen = snapshot(&mut app);
     let rows: Vec<&str> = screen.lines().collect();
-    // The header names the call (design note §4), then the tail itself.
-    assert!(rows[0].contains("$ cargo test"), "{screen}");
-    assert_eq!(rows[1], "line one", "{screen}");
-    assert_eq!(rows[2], "line two", "{screen}");
-    assert_eq!(rows[3], "line three", "{screen}");
-    // The facts row is last and says how to close the overlay.
-    let facts = rows.last().unwrap();
-    assert!(facts.starts_with("tail (Ctrl-O closes)"), "{screen}");
-    assert!(
-        facts.starts_with("tail (Ctrl-O closes) · 0 tok in"),
-        "{facts}"
+    assert!(rows[0].contains("Tool output"), "{screen}");
+    assert!(rows[1].contains("$ cargo test"), "{screen}");
+    assert_eq!(
+        &rows[2..5],
+        &["line one", "line two", "line three"],
+        "{screen}"
     );
+    assert!(rows.last().unwrap().contains("Esc closes"), "{screen}");
     assert!(!screen.contains('›'), "the editor is hidden: {screen}");
     // Ctrl-O again closes it.
     app.press(tui::Press::ToggleTail);
