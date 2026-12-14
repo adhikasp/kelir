@@ -368,10 +368,13 @@ impl ChannelTest {
 #[tokio::test(flavor = "multi_thread")]
 async fn r14_max_active_should_allow_parallel_conversations() {
     let before = shell_count();
-    let gate = std::sync::Arc::new(tokio::sync::Notify::new());
+    // One gate per reply, opened with notify_one: a Notify permit is stored
+    // even if the request has not reached its await yet, unlike notify_waiters.
+    let gate_a = std::sync::Arc::new(tokio::sync::Notify::new());
+    let gate_b = std::sync::Arc::new(tokio::sync::Notify::new());
     let mock = Mock::start(vec![
-        Reply::Gated(gate.clone(), sse(&text_turn("first", 0))),
-        Reply::Gated(gate.clone(), sse(&text_turn("second", 0))),
+        Reply::Gated(gate_a.clone(), sse(&text_turn("first", 0))),
+        Reply::Gated(gate_b.clone(), sse(&text_turn("second", 0))),
     ])
     .await;
     let test = ChannelTest::new();
@@ -396,7 +399,8 @@ async fn r14_max_active_should_allow_parallel_conversations() {
     // Wait for both completion requests to be held by the mock. If they are
     // serialised, only one arrives and this times out.
     let both = wait_until_result(|| mock.request_count() >= 2, Duration::from_secs(30)).await;
-    gate.notify_waiters();
+    gate_a.notify_one();
+    gate_b.notify_one();
     if both.is_err() {
         driver.kill().await.ok();
         let _ = driver.wait().await;
