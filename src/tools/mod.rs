@@ -231,11 +231,13 @@ pub fn specs() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "compact",
-                "description": "Compact this session's context: the earlier conversation is replaced by a summary, keeping the task and the messages a human typed. Use it when the history has grown long and the details no longer matter. It applies at the next step.",
+                "description": "Compact this session's context: the earlier conversation is replaced by a summary, keeping the task and the messages a human typed. Use it when the history has grown long and the details no longer matter. It applies at the next step. With `provider` and `model`, it also hands the rest of the session to that provider/model after compacting (the summary itself is still written by the current model): use it to move from an expensive planning model to a cheaper implementation model, or back for review.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "focus": {"type": "string", "description": "What the summary must not lose (optional)."},
+                        "provider": {"type": "string", "description": "Provider to switch to after compacting (optional; needs `model`): `openrouter`, `opencode-go` or `local`."},
+                        "model": {"type": "string", "description": "Model id to switch to after compacting (optional). List what is available with `kelir models`."},
                         "description": {"type": "string", "description": "Short human-readable label for why the context is being compacted, at most 120 characters; it is what a human sees in the transcript instead of the raw arguments. The full arguments stay in the log, never in this field."}
                     },
                     "required": ["description"],
@@ -336,6 +338,19 @@ mod tests {
             spec["function"]["parameters"]["properties"]["focus"]["type"],
             "string"
         );
+        for field in ["provider", "model"] {
+            assert_eq!(
+                spec["function"]["parameters"]["properties"][field]["type"],
+                "string"
+            );
+            assert!(
+                !spec["function"]["parameters"]["required"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(field)),
+                "{field} is optional"
+            );
+        }
         assert_eq!(
             spec["function"]["parameters"]["additionalProperties"],
             false

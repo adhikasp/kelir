@@ -542,6 +542,7 @@ impl Session {
                     focus: None,
                     immediate: true,
                     metric: SizeMetric::Bytes,
+                    handoff: None,
                 });
                 let request = self.compact.request.take().expect("just set");
                 // Boxed because the summary itself streams: `compact` → `stream` → `compact`.

@@ -7,6 +7,23 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+### Added
+
+- **A `compact` tool call can hand the session to another provider/model after summarising.**
+  `compact` takes optional `provider` and `model`: the current model writes the summary (reusing
+  its cached prefix), then the next step runs on the target, so a planner can hand implementation
+  to a cheaper model and hand back for review. The target is validated when the call arrives (a
+  provider needs a model; an unknown provider or whitespace in the model is refused on the call and
+  nothing is queued), the `compacted` event records the handoff `provider`/`model`, and a resumed
+  session starts on the new model even if it crashed before the next step.
+- **`kelir models [TEXT]... [--provider NAME]... [--filter TEXT]... [--vision] [--tools]
+  [--refresh] [--json]`** lists every configured provider's models with the context window and
+  vision, tool, parallel-call and effort metadata the provider states. Providers are queried in
+  parallel; a fresh on-disk list cache answers without the network, `--refresh` forces a fetch, a
+  failed fetch falls back to the stale cache with a note, and positional words / `--filter` match
+  ids case-insensitively (all terms must match). Exit 0 when a selected provider answered, 1 when
+  none did, 2 on a bad provider or config.
+
 ## [0.3.0] - 2026-12-14
 
 ### Added

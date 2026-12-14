@@ -173,6 +173,8 @@ mod tests {
                 tokens_before: 900,
                 tokens_after: 120,
                 cache_restart: true,
+                provider: None,
+                model: None,
             },
             EventBody::Error {
                 location: "provider".into(),

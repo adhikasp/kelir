@@ -289,6 +289,7 @@ impl Session {
                             focus: focus.clone(),
                             immediate: true,
                             metric: SizeMetric::Tokens,
+                            handoff: None,
                         });
                     } else if matches!(pending.verb, Verb::Skills { .. }) {
                         // A skill named while idle has no boundary to wait

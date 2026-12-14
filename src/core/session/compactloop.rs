@@ -63,6 +63,7 @@ impl Session {
                         focus: None,
                         immediate: false,
                         metric,
+                        handoff: None,
                     });
                 }
             }
@@ -203,6 +204,8 @@ impl Session {
             tokens_before,
             tokens_after: 0,
             cache_restart: true,
+            provider: None,
+            model: None,
         };
         // The smallest possible result: an empty summary. If even that is not smaller, no summary
         // can be, so an automatic compaction declines before paying for one. Which comparison
@@ -316,8 +319,48 @@ impl Session {
         self.features
             .sources
             .forget_folded(&self.log.events, plan.through_seq, &plan.pinned_seqs);
+        // The compact tool's handoff happens after the summary: the current model wrote it (its cached
+        // prefix is what the summarising request reused), and the next step runs on the target model.
+        let mut handoff: Option<(String, String)> = None;
+        let mut handoff_error: Option<String> = None;
+        if let Some(target) = &request.handoff {
+            match self.swap_model(target) {
+                Ok(()) => {
+                    handoff = Some((
+                        self.provider.provider_name.clone(),
+                        self.provider.model.clone(),
+                    ));
+                }
+                Err(message) => handoff_error = Some(message),
+            }
+        }
+        if let Some((provider, model)) = &handoff
+            && let EventBody::Compacted {
+                provider: slot_provider,
+                model: slot_model,
+                ..
+            } = &mut body
+        {
+            *slot_provider = Some(provider.clone());
+            *slot_model = Some(model.clone());
+        }
         self.record(body)?;
         self.sync();
+        if let Some((provider, model)) = &handoff {
+            self.ui_note(format!("» handoff to {provider}/{model}"));
+        }
+        if let Some(message) = &handoff_error {
+            self.record(EventBody::Error {
+                location: "compact".into(),
+                message: message.clone(),
+                retryable: false,
+                status: None,
+                attempt: None,
+                retry_in_ms: None,
+            })?;
+            self.ui_note(format!("» handoff failed: {message}"));
+            self.sync();
+        }
         // The next trigger measures the compacted fold, not the old size.
         self.compact.last_prompt_tokens = None;
         self.compact.last_request_bytes = None;

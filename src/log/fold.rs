@@ -750,6 +750,8 @@ mod tests {
                 tokens_before: 100,
                 tokens_after: 10,
                 cache_restart: true,
+                provider: None,
+                model: None,
             },
         )
     }

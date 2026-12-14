@@ -207,8 +207,9 @@ fn the_embedded_reference_fits_its_size_budget() {
     // timebox section in `gates.md` (2026-12-01) took them to 152,946. 156 KB since the
     // request-body-too-big section in `troubleshooting.md` (2026-12-02) took them to 155,655. 157 KB
     // since the `send_reasoning` row in `config.md` (2026-12-13) took them to 159,866.
-    // 158 KB includes the provider-reported cost fields (2026-12-14).
-    assert!(total <= 158 * 1024, "the reference is {total} bytes");
+    // 158 KB included the provider-reported cost fields (2026-12-14). 160 KB since
+    // the compact handoff params and the `kelir models` CLI (2026-12-14).
+    assert!(total <= 160 * 1024, "the reference is {total} bytes");
 }
 
 // ------------------------------------------------------------- the base prompt

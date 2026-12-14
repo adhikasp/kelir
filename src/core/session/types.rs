@@ -236,6 +236,9 @@ pub(crate) struct CompactRequest {
     pub(crate) immediate: bool,
     /// The size a refusal is judged by, for the floor it sets. `Tokens` unless the byte trigger fired.
     pub(crate) metric: SizeMetric,
+    /// `provider/model` or `model` to switch to after the compaction lands (the `compact` tool's
+    /// handoff). The summary itself is still written by the current model.
+    pub(crate) handoff: Option<String>,
 }
 
 pub(crate) struct CompactedInfo {
@@ -290,8 +293,8 @@ pub(crate) enum CompactRun {
 
 /// The result the `compact` tool call itself gets: the work happens at the next
 /// boundary, not inside the call.
-pub(crate) fn compact_queued(focus: &Option<String>) -> String {
-    match focus {
+pub(crate) fn compact_queued(focus: &Option<String>, handoff: Option<&str>) -> String {
+    let base = match focus {
         Some(focus) => format!(
             "compaction queued (focus: {focus}): the earlier conversation is summarised at the \
              next step; the task and the messages a human typed stay verbatim"
@@ -299,6 +302,40 @@ pub(crate) fn compact_queued(focus: &Option<String>) -> String {
         None => "compaction queued: the earlier conversation is summarised at the next step; the \
                  task and the messages a human typed stay verbatim"
             .to_string(),
+    };
+    match handoff {
+        Some(target) => format!(
+            "{base}; then the session switches to {target} (the summary is written by the current model)"
+        ),
+        None => base,
+    }
+}
+
+/// The target a `compact` tool call's `provider`/`model` pair names. `provider` needs `model`
+/// because the provider's model list is the authority, not a default guessed from another.
+pub(crate) fn handoff_target(
+    provider: Option<&str>,
+    model: Option<&str>,
+) -> Result<Option<String>, String> {
+    let provider = provider.map(str::trim).filter(|value| !value.is_empty());
+    let model = model.map(str::trim).filter(|value| !value.is_empty());
+    let check = |model: &str| {
+        if model.chars().any(char::is_whitespace) {
+            Err(format!("invalid model `{model}`: contains whitespace"))
+        } else {
+            Ok(model.to_string())
+        }
+    };
+    match (provider, model) {
+        (None, None) => Ok(None),
+        (Some(_), None) => Err(
+            "`provider` needs `model` (a model id on that provider; `kelir models --provider <name>` lists them)"
+                .to_string(),
+        ),
+        (None, Some(model)) => check(model).map(Some),
+        (Some(provider), Some(model)) => {
+            check(model).map(|model| Some(format!("{provider}/{model}")))
+        }
     }
 }
 

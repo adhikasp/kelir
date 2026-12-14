@@ -627,3 +627,127 @@ async fn at_bytes_zero_turns_the_byte_trigger_off() {
         "a disabled byte trigger compacted: {log:?}"
     );
 }
+
+/// The `compact` tool's `provider`/`model` handoff: the summary is written by
+/// the current model, then the next step runs on the target provider/model and
+/// the `compacted` event records what the session moved to.
+#[tokio::test]
+async fn compact_tool_handoff_switches_provider_and_model_after_summarising() {
+    let mock = Mock::start(vec![
+        Reply::Sse(sse(&tool_turn(
+            "call_c",
+            "compact",
+            &json!({
+                "focus": "the api shape",
+                "provider": "opencode-go",
+                "model": "go/model"
+            }),
+        ))),
+        Reply::Sse(sse(&text_turn("SUMMARY: wrote the parser", 0))),
+        Reply::Sse(sse(&text_turn("done", 0))),
+    ])
+    .await;
+    let sandbox = Sandbox::new("compact_keep = 0\n");
+    let run = sandbox
+        .kelir(&mock.base_url(), &["run", "--json", "the task"], &[])
+        .await;
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+
+    let id = sandbox.only_session();
+    let log = sandbox.log(&id);
+    let compacted = events_of(&log, "compacted");
+    assert_eq!(compacted.len(), 1, "{log:?}");
+    assert_eq!(compacted[0]["provider"], "opencode-go");
+    assert_eq!(compacted[0]["model"], "go/model");
+
+    let settled = events_of(&log, "call_settled");
+    assert_eq!(settled.len(), 1, "{log:?}");
+    assert_eq!(settled[0]["outcome"], "ok");
+    let result = settled[0]["result"].as_str().unwrap();
+    assert!(
+        result.contains("switches to opencode-go/go/model"),
+        "{result}"
+    );
+
+    let steps = events_of(&log, "step_started");
+    assert_eq!(steps.len(), 2, "{steps:?}");
+    assert_eq!(steps[0]["provider"], "openrouter");
+    assert_eq!(steps[0]["model"], "test/model");
+    assert_eq!(steps[1]["provider"], "opencode-go");
+    assert_eq!(steps[1]["model"], "go/model");
+
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 3, "the model list call is not recorded");
+    assert_eq!(requests[0].body["model"], "test/model");
+    assert_eq!(
+        requests[1].body["model"], "test/model",
+        "the summary uses the current model"
+    );
+    assert_eq!(
+        requests[2].body["model"], "go/model",
+        "the next step uses the handoff target"
+    );
+    assert!(
+        all_contents(&requests[2])
+            .iter()
+            .any(|text| text.contains("SUMMARY: wrote the parser")),
+        "the summary is not in the request after the handoff"
+    );
+}
+
+/// A bad handoff target is an error on the tool call and leaves the session on
+/// its current provider/model; no compaction is queued.
+#[tokio::test]
+async fn compact_tool_handoff_rejects_a_bad_target_and_keeps_the_model() {
+    let mock = Mock::start(vec![
+        Reply::Sse(sse(&tool_turn(
+            "call_1",
+            "compact",
+            &json!({"provider": "nope", "model": "x"}),
+        ))),
+        Reply::Sse(sse(&tool_turn(
+            "call_2",
+            "compact",
+            &json!({"provider": "opencode-go"}),
+        ))),
+        Reply::Sse(sse(&text_turn("done", 0))),
+    ])
+    .await;
+    let sandbox = Sandbox::new("compact_keep = 0\n");
+    let run = sandbox
+        .kelir(&mock.base_url(), &["run", "--json", "the task"], &[])
+        .await;
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+
+    let log = sandbox.log(&sandbox.only_session());
+    assert!(events_of(&log, "compacted").is_empty(), "{log:?}");
+    let settled = events_of(&log, "call_settled");
+    assert_eq!(settled.len(), 2, "{log:?}");
+    assert_eq!(settled[0]["outcome"], "error");
+    assert!(
+        settled[0]["result"]
+            .as_str()
+            .unwrap()
+            .contains("unknown provider `nope`"),
+        "{}",
+        settled[0]["result"]
+    );
+    assert_eq!(settled[1]["outcome"], "error");
+    assert!(
+        settled[1]["result"]
+            .as_str()
+            .unwrap()
+            .contains("`provider` needs `model`"),
+        "{}",
+        settled[1]["result"]
+    );
+    let steps = events_of(&log, "step_started");
+    assert_eq!(steps.len(), 3, "{steps:?}");
+    for step in steps {
+        assert_eq!(step["provider"], "openrouter");
+        assert_eq!(step["model"], "test/model");
+    }
+    for request in mock.requests() {
+        assert_eq!(request.body["model"], "test/model");
+    }
+}
