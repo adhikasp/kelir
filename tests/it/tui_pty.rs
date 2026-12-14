@@ -90,6 +90,24 @@ pub(super) fn drive_idle_with_preamble(
     )
 }
 
+/// After the child exits, the pty reader can still receive the last frame:
+/// on Windows ConPTY is a separate process that flushes its render after the
+/// console app is gone. Wait until the stream has been quiet for a moment
+/// (bounded) before taking the final snapshot.
+pub(super) fn settle(screen: &Arc<Mutex<Vec<u8>>>) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut last = screen.lock().unwrap().len();
+    let mut quiet_since = Instant::now();
+    while Instant::now() < deadline && quiet_since.elapsed() < Duration::from_millis(150) {
+        std::thread::sleep(Duration::from_millis(20));
+        let now = screen.lock().unwrap().len();
+        if now != last {
+            last = now;
+            quiet_since = Instant::now();
+        }
+    }
+}
+
 /// True once some session under `state` has a line in its `events.jsonl`
 /// containing `needle` (a verb the TUI sent itself, for one).
 pub(super) fn wait_for_session_log(state: &std::path::Path, needle: &str, limit: Duration) -> bool {
@@ -290,6 +308,7 @@ pub(super) fn drive_pty_in_idle_or_turn(
     // The reader thread is blocked on the pty master; it dies with the
     // process, so it is not joined (joining would wait for an EOF that only
     // closing the writer can bring, and the writer is still held above).
+    settle(&screen);
     drop(reader_task);
     let screen = text(&screen);
     let sessions = state.join("sessions");

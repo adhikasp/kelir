@@ -810,7 +810,7 @@ session_end = { command = "git push" }
         let defs = from_skills(&found("metadata:\n  kelir-gate: turn_end"), &mut notes);
         assert_eq!(defs.len(), 1, "{notes:?}");
         assert!(
-            defs[0].command.starts_with("python3 "),
+            defs[0].command.starts_with(&format!("{} ", python())),
             "{:?}",
             defs[0].command
         );

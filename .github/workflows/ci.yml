@@ -67,6 +67,10 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Test
+        # PowerShell runs the two lines independently and reports only the last
+        # exit code, so a failing `cargo nextest` was hidden by a passing doc
+        # test; bash -e fails the step on either.
+        shell: bash
         run: |
           cargo nextest run --no-fail-fast -j 4
           cargo test --doc

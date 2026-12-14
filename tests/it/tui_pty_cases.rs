@@ -321,14 +321,21 @@ async fn the_tui_flushes_the_screen_and_leaves_the_resume_command() {
         )
     });
     // Left again, exactly once: a second `?1049l` would drop a buffer the app
-    // does not own.
-    assert_eq!(
-        run.screen.matches("\u{1b}[?1049l").count(),
-        1,
-        "the alternate screen is not left exactly once: {:?}",
-        run.screen
-    );
-    let leave = run.screen.find("\u{1b}[?1049l").unwrap();
+    // does not own. On Windows ConPTY absorbs the leave-alternate sequence
+    // itself (only `?1049h` reaches the outer terminal), so the count is a
+    // Unix-side protocol check; the flush ordering below still holds.
+    #[cfg(not(windows))]
+    let leave = {
+        assert_eq!(
+            run.screen.matches("\u{1b}[?1049l").count(),
+            1,
+            "the alternate screen is not left exactly once: {:?}",
+            run.screen
+        );
+        run.screen.find("\u{1b}[?1049l").unwrap()
+    };
+    #[cfg(windows)]
+    let leave = enter;
 
     // The screen is flushed after the buffer is left, and only the visible rows
     // are cleared: `2J` is the visible screen, `3J` would take the person's own
@@ -338,10 +345,18 @@ async fn the_tui_flushes_the_screen_and_leaves_the_resume_command() {
         .find("\u{1b}[2J")
         .unwrap_or_else(|| panic!("the screen was never flushed on exit: {:?}", run.screen));
     assert!(
+        enter <= flush,
+        "the screen was flushed before it was entered: {:?}",
+        run.screen
+    );
+    #[cfg(not(windows))]
+    assert!(
         leave < flush,
         "the screen was flushed inside the alternate buffer, not on the shell's: {:?}",
         run.screen
     );
+    #[cfg(windows)]
+    let _ = leave;
     assert!(
         !run.screen.contains("\u{1b}[3J"),
         "the person's scrollback was wiped: {:?}",
