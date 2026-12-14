@@ -91,7 +91,7 @@ impl ChannelTest {
                 "timed out waiting for {}: {lines:?}",
                 path.display()
             );
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
 
@@ -220,7 +220,7 @@ async fn one_fallback_on_failure() {
         "{:?}",
         replies[0]
     );
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
     assert_eq!(test.lines(&test.replies).len(), 1, "never a second reply");
     let _ = child.kill().await;
     let _ = child.wait().await;
@@ -333,11 +333,15 @@ async fn a_turn_that_already_replied_is_not_answered_twice() {
 /// it in the very next request, one turn answers both, and the spool holds nothing back.
 async fn a_message_during_a_turn_steers_it() {
     let test = ChannelTest::new();
+    let started = test.sandbox.cwd.join("steer-started");
+    let go = test.sandbox.cwd.join("steer-go");
+    let started_cmd = started.to_string_lossy().replace('\\', "/");
+    let go_cmd = go.to_string_lossy().replace('\\', "/");
     let mock = Mock::start(vec![
         Reply::Sse(sse(&tool_turn(
             "call_wait",
             "bash",
-            &json!({"command": "sleep 3"}),
+            &json!({"command": format!("touch '{started_cmd}'; while [ ! -f '{go_cmd}' ]; do sleep 0.05; done")}),
         ))),
         Reply::Sse(sse(&text_turn("answered both", 0))),
     ])
@@ -351,10 +355,10 @@ async fn a_message_during_a_turn_steers_it() {
     }))
     .await;
     let began = Instant::now();
-    while mock.request_count() < 1 && began.elapsed() < Duration::from_secs(20) {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+    while !started.exists() && began.elapsed() < Duration::from_secs(20) {
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(started.exists(), "the tool never started");
     test.inject(json!({
         "message_id": "m-2",
         "conversation_id": "chat-steer",
@@ -362,6 +366,17 @@ async fn a_message_during_a_turn_steers_it() {
         "content": "actually also do the other thing"
     }))
     .await;
+    // Wait for the fake channel to deliver the steering notification, then
+    // let the tool finish: the message must be queued as a `next` verb before
+    // the turn's next boundary.
+    test.wait_for(&test.events, |lines| {
+        lines
+            .iter()
+            .any(|line| line["kind"] == "inbound" && line["message_id"] == "m-2")
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    std::fs::write(&go, "go").unwrap();
     let replies = test
         .wait_for(&test.replies, |lines| !lines.is_empty())
         .await;

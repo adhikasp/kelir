@@ -15,21 +15,41 @@ use serde_json::{Value, json};
 /// ordering test cannot tell concurrent from sequential execution.
 #[tokio::test]
 async fn parallel_calls_really_overlap() {
+    // Each call waits for the other's start marker: a sequential runner has
+    // the first call time out without ever seeing the second, so overlap is
+    // proved by the handshake rather than a wall-clock threshold (a loaded
+    // Windows runner took 4.9 s to run two `done` calls).
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path();
+    let dir = path.to_string_lossy().replace('\\', "/");
+    let wait_for_other = |me: &str, other: &str| {
+        format!(
+            "touch '{dir}/{me}.started'; i=0; while [ ! -f '{dir}/{other}.started' ] && [ $i -lt 80 ]; do sleep 0.1; i=$((i+1)); done; if [ -f '{dir}/{other}.started' ]; then touch '{dir}/{me}.saw'; fi"
+        )
+    };
     let mock = Mock::start(vec![
         Reply::Sse(sse(&two_tool_turn(
-            ("c1", "bash", json!({"command": "sleep 2; echo one"})),
-            ("c2", "bash", json!({"command": "sleep 2; echo two"})),
+            (
+                "c1",
+                "bash",
+                json!({"command": wait_for_other("one", "two")}),
+            ),
+            (
+                "c2",
+                "bash",
+                json!({"command": wait_for_other("two", "one")}),
+            ),
         ))),
         Reply::Sse(sse(&text_turn("done", 0))),
     ])
     .await;
-    let started = Instant::now();
     let run = run_task(&mock, &["run", "--json", "go"], &[], None, "").await;
-    let wall = started.elapsed();
     assert_eq!(run.code, 0, "stderr: {}", run.stderr);
     assert!(
-        wall < Duration::from_millis(3800),
-        "two 2 s sleeps took {wall:?}: calls are not concurrent"
+        path.join("one.saw").exists() && path.join("two.saw").exists(),
+        "the calls did not overlap: one.saw={} two.saw={}",
+        path.join("one.saw").exists(),
+        path.join("two.saw").exists()
     );
 }
 

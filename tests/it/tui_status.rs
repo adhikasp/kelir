@@ -127,7 +127,7 @@ async fn the_tui_shows_the_retry_countdown_and_recovers() {
     let config = temp.path().join("config.toml");
     std::fs::write(
         &config,
-        "provider = \"openrouter\"\nmodel = \"test/model\"\n[retry]\nbase_ms = 3000\ncap_ms = 3000\nmax_attempts = 3\n",
+        "provider = \"openrouter\"\nmodel = \"test/model\"\n[retry]\nbase_ms = 1200\ncap_ms = 1200\nmax_attempts = 3\n",
     )
     .unwrap();
     let state = temp.path().join("state");

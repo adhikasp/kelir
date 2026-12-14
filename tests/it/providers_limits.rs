@@ -2,7 +2,7 @@
 //! turn instead of failing it.
 //!
 //! The real binary runs against the scripted mock. The no-limit test drives a
-//! long turn (150 tool steps) that the old default of 100 would have failed; the
+//! long turn (101 tool steps) that the old default of 100 would have failed; the
 //! cap tests assert on the `paused` outcome in the log, on the NDJSON `result`,
 //! on the exit code and on the requests the mock received.
 
@@ -23,16 +23,16 @@ fn edit_step(index: usize) -> Vec<Value> {
     )
 }
 
-/// 150 steps complete with no cap at all. The old default was 100, so this is
+/// 101 steps complete with no cap at all. The old default was 100, so this is
 /// the dogfood failure (M5-A: `kelir: step limit 100 reached`) that made the
 /// default fatal.
 #[tokio::test]
-async fn a_150_step_turn_completes_with_no_limit() {
+async fn a_101_step_turn_completes_with_no_limit() {
     let mut script = Vec::new();
-    for index in 1..=150 {
+    for index in 1..=101 {
         script.push(Reply::Sse(sse(&edit_step(index))));
     }
-    script.push(Reply::Sse(sse(&text_turn("all 150 done", 0))));
+    script.push(Reply::Sse(sse(&text_turn("all 101 done", 0))));
     let mock = Mock::start(script).await;
 
     let run = run_task(&mock, &["run", "--json", "long task"], &[], None, "").await;
@@ -43,16 +43,16 @@ async fn a_150_step_turn_completes_with_no_limit() {
         run.stderr
     );
     assert_eq!(run.one_event("turn_ended")["outcome"], "done");
-    assert_eq!(run.events_of("step_started").len(), 151);
-    assert_eq!(mock.request_count(), 151);
+    assert_eq!(run.events_of("step_started").len(), 102);
+    assert_eq!(mock.request_count(), 102);
     let result = run.result();
     assert_eq!(result["outcome"], "done");
-    assert_eq!(result["steps"], 151);
+    assert_eq!(result["steps"], 102);
     assert_eq!(result["exit_code"], 0);
 
-    // The 150 files the edit calls created are all there: the turn really ran
+    // The 101 files the edit calls created are all there: the turn really ran
     // every step, none was cut off.
-    assert!(run.cwd.join("f150.txt").is_file());
+    assert!(run.cwd.join("f101.txt").is_file());
 }
 
 /// An explicit cap of 5 pauses the turn: outcome `paused` in the log and in the

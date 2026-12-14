@@ -87,6 +87,9 @@ pub mod reap {
         let needle = format!("{RUN_ENV}={token}");
         let mut quiet = 0;
         for _ in 0..20 {
+            #[cfg(target_os = "macos")]
+            let table = crate::sys::proc::mac::process_table();
+            #[cfg(not(target_os = "macos"))]
             let table = process_table();
             let mut victims: std::collections::BTreeSet<u32> = std::collections::BTreeSet::new();
             let mut frontier = vec![root];
@@ -155,54 +158,6 @@ pub mod reap {
                 Some((pid, ppid, pgid))
             })
             .collect()
-    }
-
-    /// macOS has no `/proc`: libproc lists every pid and `proc_pidinfo` gives
-    /// its parent and process group without spawning `ps` (a gate-heavy run
-    /// paid a process spawn per sweep, seconds each on a loaded runner).
-    #[cfg(target_os = "macos")]
-    fn process_table() -> Vec<(u32, u32, u32)> {
-        // Safe: a null buffer with size 0 asks only for the pid count.
-        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
-        if count <= 0 {
-            return Vec::new();
-        }
-        let capacity = count as usize + 64;
-        let mut pids = vec![0 as libc::c_int; capacity];
-        // Safe: pids has capacity slots and buffersize is in bytes.
-        let count = unsafe {
-            libc::proc_listallpids(
-                pids.as_mut_ptr() as *mut libc::c_void,
-                (capacity * std::mem::size_of::<libc::c_int>()) as libc::c_int,
-            )
-        };
-        if count <= 0 {
-            return Vec::new();
-        }
-        pids.truncate((count as usize).min(capacity));
-        let me_uid = unsafe { libc::geteuid() };
-        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
-        let mut table = Vec::with_capacity(pids.len());
-        for pid in pids {
-            if pid <= 0 {
-                continue;
-            }
-            let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
-            // Safe: info is a zeroed, correctly sized proc_bsdinfo.
-            let got = unsafe {
-                libc::proc_pidinfo(
-                    pid,
-                    libc::PROC_PIDTBSDINFO,
-                    0,
-                    &mut info as *mut libc::proc_bsdinfo as *mut libc::c_void,
-                    size,
-                )
-            };
-            if got == size && (info.pbi_uid == me_uid || info.pbi_ruid == me_uid) {
-                table.push((info.pbi_pid, info.pbi_ppid, info.pbi_pgid));
-            }
-        }
-        table
     }
 
     /// The `kern.procargs2` bytes for one pid (argc, exec path, argv, env).

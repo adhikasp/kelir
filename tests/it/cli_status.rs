@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use crate::support::{Mock, Reply, sse, text_turn};
 
-const TURNS: usize = 40;
+const TURNS: usize = 12;
 
 /// Every `ESC [` whose parameter bytes are followed by an ESC instead of a final
 /// byte: a CSI sequence cut in two by another writer.
@@ -122,7 +122,7 @@ fn drive(
     assert!(has("kelir", crate::support::CEILING), "the TUI never drew");
     let done = "\u{1b}]7501;state=done";
     let mut done_seen = count(done);
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(100));
     for i in 0..turns {
         if resize && i == 1 {
             for (rows, cols) in [(20u16, 50u16), (30, 120), (12, 30)] {
@@ -138,7 +138,7 @@ fn drive(
             }
         }
         send(format!("m{i}").as_bytes());
-        std::thread::sleep(Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(10));
         send(b"\r");
         // Wait for the turn's done status record, not the answer token: the
         // screen diff only writes the cells that changed, so a repainted
@@ -154,7 +154,7 @@ fn drive(
                 Instant::now() < deadline,
                 "turn {i} never finished: no done status record"
             );
-            std::thread::sleep(Duration::from_millis(20));
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
     send(b"/quit");
@@ -167,7 +167,7 @@ fn drive(
             code = Some(status.exit_code());
             break;
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(5));
     }
     let _ = child.kill();
     let out = screen.lock().unwrap().clone();

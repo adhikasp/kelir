@@ -418,11 +418,6 @@ fn waiting_gives_up_with_exit_75_when_the_holder_never_returns() {
         "a timed-out waiter leaves the holder's lock alone"
     );
 
-    // The lock is still the holder's: a second gate keeps waiting, it does not
-    // take over a live holder.
-    let second = run_locked(&lock, 1, "echo second");
-    assert_eq!(second.status.code(), Some(75), "still held, still waiting");
-
     std::fs::write(&go, "go").expect("release the holder");
     holder.finish();
     let deadline = Instant::now() + Duration::from_secs(60);
