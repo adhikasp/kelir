@@ -7,6 +7,8 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-15
+
 ### Added
 
 - **A `compact` tool call can hand the session to another provider/model after summarising.**
