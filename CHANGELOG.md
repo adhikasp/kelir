@@ -7,6 +7,24 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-14
+
+### Added
+
+- The opt-in `task_budget` gate gives the agent a planning target and the active step cap for
+  self-contained file tasks. It encourages early implementation, checks on saved output and
+  keeping temporary files in scratch. It adds no model call. The target is advisory. Use
+  `--timeout` on named single-flight jobs to enforce a deadline. See `kelir docs gates`. (#22)
+
+### Changed
+
+- Shell calls wake when the command and its supervising process exit, avoiding two polling
+  delays on short commands. Background promotion and cleanup still use periodic checks. (#21)
+
+### Fixed
+
+- Separate declarations of the same built-in gate now retain their own settings. (#22)
+
 ## [0.2.0] - 2026-12-13
 
 ### Changed
