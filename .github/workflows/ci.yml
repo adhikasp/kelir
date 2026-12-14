@@ -78,11 +78,13 @@ jobs:
 
   # The suite is mostly waits on sleeps, pipes and child processes, so sharding
   # it across runners cuts wall time far more than adding threads on one
-  # 4-core box. macOS gets two shards; Linux and Windows get four. Use the
-  # Intel macOS image: `macos-latest` is arm64, whose hosted capacity backlog
-  # has been cancelling queued jobs after 15 minutes.
+  # 4-core box. macOS gets two shards; Linux and Windows get four. Every shard
+  # builds the same targets, so the incremental cache one shard saves is a
+  # full hit for the rest. Use the Intel macOS image: `macos-latest` is arm64,
+  # whose hosted capacity backlog has been cancelling queued jobs after 15
+  # minutes.
   test:
-    name: ${{ matrix.os }}${{ matrix.label || '' }} ${{ matrix.shard }}/${{ matrix.shards }}
+    name: ${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -92,11 +94,8 @@ jobs:
           - { os: ubuntu-latest, shard: 2, shards: 4, threads: 16 }
           - { os: ubuntu-latest, shard: 3, shards: 4, threads: 16 }
           - { os: ubuntu-latest, shard: 4, shards: 4, threads: 16 }
-          - { os: macos-15-intel, label: " it", target: "--test it", shard: 1, shards: 4, threads: 8 }
-          - { os: macos-15-intel, label: " it", target: "--test it", shard: 2, shards: 4, threads: 8 }
-          - { os: macos-15-intel, label: " it", target: "--test it", shard: 3, shards: 4, threads: 8 }
-          - { os: macos-15-intel, label: " it", target: "--test it", shard: 4, shards: 4, threads: 8 }
-          - { os: macos-15-intel, label: " lib", target: "--lib", shard: 1, shards: 1, threads: 8 }
+          - { os: macos-15-intel, shard: 1, shards: 2, threads: 8 }
+          - { os: macos-15-intel, shard: 2, shards: 2, threads: 8 }
           - { os: windows-latest, shard: 1, shards: 4, threads: 16 }
           - { os: windows-latest, shard: 2, shards: 4, threads: 16 }
           - { os: windows-latest, shard: 3, shards: 4, threads: 16 }
@@ -128,6 +127,20 @@ jobs:
       - name: Cache
         uses: Swatinem/rust-cache@v2
 
+      # Swatinem caches dependencies but strips workspace artifacts and
+      # incremental sessions. A whole-crate rebuild with no incremental cache
+      # is the slowest part of macOS CI (~2m); restoring the incremental
+      # sessions from the previous commit on this branch turns it into a
+      # rebase-style rebuild (~seconds locally, well under a minute there).
+      - name: Restore incremental cache
+        if: matrix.os != 'ubuntu-latest'
+        uses: actions/cache/restore@v4
+        with:
+          path: target/debug/incremental
+          key: incremental-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: |
+            incremental-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-
+
       - name: Install cargo-nextest
         uses: taiki-e/install-action@nextest
 
@@ -137,4 +150,17 @@ jobs:
           # The Intel macOS runner is the slowest box and flaked under 16
           # concurrent test processes; 8 keeps it busy without starving IPC.
           NEXTEST_TEST_THREADS: ${{ matrix.threads }}
-        run: cargo nextest run --no-fail-fast --profile ci ${{ matrix.target }} --partition count:${{ matrix.shard }}/${{ matrix.shards }}
+          # Swatinem/rust-cache exports CARGO_INCREMENTAL=0 for the whole job;
+          # override it for the cached platforms so the restored sessions are
+          # reused. Linux already builds fast from the dependency cache.
+          CARGO_INCREMENTAL: ${{ matrix.os != 'ubuntu-latest' && '1' || '0' }}
+        run: cargo nextest run --no-fail-fast --profile ci --partition count:${{ matrix.shard }}/${{ matrix.shards }}
+
+      # Only one shard writes the shared cache; the key includes the commit so
+      # a new commit restores the previous one through the prefix fallback.
+      - name: Save incremental cache
+        if: matrix.os != 'ubuntu-latest' && matrix.shard == 1 && success()
+        uses: actions/cache/save@v4
+        with:
+          path: target/debug/incremental
+          key: incremental-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}

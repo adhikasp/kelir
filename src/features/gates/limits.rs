@@ -105,19 +105,17 @@ pub mod reap {
                     victims.insert(*pid);
                 }
             }
-            for pid in marked_pids(&needle) {
+            for pid in marked_pids(&table, &needle) {
                 if pid != me {
                     victims.insert(pid);
                 }
             }
-            // A descendant can be reparented to init and become invisible to the parent-link walk before `ps` sees
-            // it with the run token. Tolerate a couple of empty passes for macOS `ps` lag, then stop. Linux /proc
-            // is a live kernel view, so one empty pass is already conclusive there and every clean gate avoids
-            // two extra 15 ms scans (a gate-heavy test with 80 vetoes paid 48 s of them).
+            // Both Linux `/proc` and macOS libproc/sysctl are live kernel views; a
+            // descendant that lost its parent link is still found by its process
+            // group or run token in the very same snapshot.
             if victims.is_empty() {
                 quiet += 1;
-                let needed = if cfg!(target_os = "linux") { 1 } else { 3 };
-                if quiet >= needed {
+                if quiet >= 1 {
                     return;
                 }
             } else {
@@ -130,9 +128,7 @@ pub mod reap {
                 }
                 // A process that was mid-fork during the sweep may only appear in the next one.
                 // Pause only after a kill, so a clean gate pays nothing.
-                std::thread::sleep(std::time::Duration::from_millis(
-                    if cfg!(target_os = "macos") { 50 } else { 10 },
-                ));
+                std::thread::sleep(std::time::Duration::from_millis(10));
             }
         }
     }
@@ -161,100 +157,144 @@ pub mod reap {
             .collect()
     }
 
-    /// macOS has no `/proc`: `ps` is the portable way to read the parent links and
-    /// process group. Only pid/ppid/pgid are parsed (no command line, no environment).
+    /// macOS has no `/proc`: libproc lists every pid and `proc_pidinfo` gives
+    /// its parent and process group without spawning `ps` (a gate-heavy run
+    /// paid a process spawn per sweep, seconds each on a loaded runner).
     #[cfg(target_os = "macos")]
     fn process_table() -> Vec<(u32, u32, u32)> {
-        let output = crate::sys::runner::std_command_name("ps")
-            .args(["-ax", "-o", "pid=,ppid=,pgid="])
-            .output();
-        let Ok(output) = output else {
-            return Vec::new();
-        };
-        if !output.status.success() {
+        // Safe: a null buffer with size 0 asks only for the pid count.
+        let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+        if count <= 0 {
             return Vec::new();
         }
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| {
-                let mut fields = line.split_whitespace();
-                let pid: u32 = fields.next()?.parse().ok()?;
-                let ppid: u32 = fields.next()?.parse().ok()?;
-                let pgid: u32 = fields.next()?.parse().ok()?;
-                Some((pid, ppid, pgid))
-            })
-            .collect()
-    }
-
-    /// macOS: one `ps` call lists both pids and their environments. The spelling is probed once
-    /// (first successful call wins) and cached; each reaper sweep then costs exactly one `ps`.
-    /// The alternatives are defensive: no CI log has shown a failure for any one spelling.
-    #[cfg(target_os = "macos")]
-    pub(crate) fn ps_args() -> &'static [&'static str] {
-        use std::sync::OnceLock;
-        static ARGS: OnceLock<&'static [&'static str]> = OnceLock::new();
-        ARGS.get_or_init(|| {
-            const CANDIDATES: [&[&str]; 3] = [
-                &["axww", "-E", "-o", "pid=,command="],
-                &["axww", "e", "-o", "pid=,command="],
-                &["axwwe", "-o", "pid=,command="],
-            ];
-            for args in CANDIDATES {
-                if crate::sys::runner::std_command_name("ps")
-                    .args(args)
-                    .output()
-                    .is_ok_and(|out| out.status.success())
-                {
-                    return args;
-                }
+        let capacity = count as usize + 64;
+        let mut pids = vec![0 as libc::c_int; capacity];
+        // Safe: pids has capacity slots and buffersize is in bytes.
+        let count = unsafe {
+            libc::proc_listallpids(
+                pids.as_mut_ptr() as *mut libc::c_void,
+                (capacity * std::mem::size_of::<libc::c_int>()) as libc::c_int,
+            )
+        };
+        if count <= 0 {
+            return Vec::new();
+        }
+        pids.truncate((count as usize).min(capacity));
+        let me_uid = unsafe { libc::geteuid() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let mut table = Vec::with_capacity(pids.len());
+        for pid in pids {
+            if pid <= 0 {
+                continue;
             }
-            // No spelling worked: keep one so a sweep still returns an empty set cheaply.
-            CANDIDATES[0]
-        })
-    }
-
-    #[cfg(target_os = "macos")]
-    fn marked_pids(needle: &str) -> std::collections::BTreeSet<u32> {
-        let Ok(output) = crate::sys::runner::std_command_name("ps")
-            .args(ps_args())
-            .output()
-        else {
-            return std::collections::BTreeSet::new();
-        };
-        if !output.status.success() {
-            return std::collections::BTreeSet::new();
+            let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+            // Safe: info is a zeroed, correctly sized proc_bsdinfo.
+            let got = unsafe {
+                libc::proc_pidinfo(
+                    pid,
+                    libc::PROC_PIDTBSDINFO,
+                    0,
+                    &mut info as *mut libc::proc_bsdinfo as *mut libc::c_void,
+                    size,
+                )
+            };
+            if got == size && (info.pbi_uid == me_uid || info.pbi_ruid == me_uid) {
+                table.push((info.pbi_pid, info.pbi_ppid, info.pbi_pgid));
+            }
         }
-        parse_marked_pids(&String::from_utf8_lossy(&output.stdout), needle)
+        table
     }
 
-    /// Pure parser for the `ps` output: a line starts with the pid, the rest
-    /// is the command and its `ps e` environment. Only whole entries count.
+    /// The `kern.procargs2` bytes for one pid (argc, exec path, argv, env).
     #[cfg(target_os = "macos")]
-    pub(crate) fn parse_marked_pids(ps: &str, needle: &str) -> std::collections::BTreeSet<u32> {
-        ps.lines()
-            .filter_map(|line| {
-                let mut fields = line.split_whitespace();
-                let pid: u32 = fields.next()?.parse().ok()?;
-                line.split_whitespace()
-                    .any(|entry| entry == needle)
-                    .then_some(pid)
+    fn proc_args(pid: u32) -> Option<Vec<u8>> {
+        let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid as libc::c_int];
+        let mut size = 0usize;
+        // Safe: a size query with no old buffer.
+        let queried = unsafe {
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                mib.len() as libc::c_uint,
+                std::ptr::null_mut(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if queried != 0 || size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; size];
+        // Safe: buf is size bytes and the kernel writes at most size.
+        let read = unsafe {
+            libc::sysctl(
+                mib.as_mut_ptr(),
+                mib.len() as libc::c_uint,
+                buf.as_mut_ptr() as *mut libc::c_void,
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        if read != 0 {
+            return None;
+        }
+        buf.truncate(size);
+        Some(buf)
+    }
+
+    /// Pure parser for `kern.procargs2`: a native int argc, the exec path,
+    /// zero padding, `argc` argv strings, then the NUL-separated environment.
+    /// Only a whole environment entry counts.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn procargs_has_env(buf: &[u8], needle: &str) -> bool {
+        let Some(head) = buf.get(..4) else {
+            return false;
+        };
+        let argc = i32::from_ne_bytes([head[0], head[1], head[2], head[3]]);
+        if argc < 0 {
+            return false;
+        }
+        let mut offset = 4;
+        let Some(end) = buf[offset..].iter().position(|&b| b == 0) else {
+            return false;
+        };
+        offset += end + 1;
+        while offset < buf.len() && buf[offset] == 0 {
+            offset += 1;
+        }
+        for _ in 0..argc {
+            let Some(end) = buf[offset..].iter().position(|&b| b == 0) else {
+                return false;
+            };
+            offset += end + 1;
+        }
+        buf[offset..]
+            .split(|&b| b == 0)
+            .any(|entry| entry == needle.as_bytes())
+    }
+
+    #[cfg(target_os = "macos")]
+    fn marked_pids(table: &[(u32, u32, u32)], needle: &str) -> std::collections::BTreeSet<u32> {
+        table
+            .iter()
+            .filter_map(|(pid, _, _)| {
+                proc_args(*pid)
+                    .is_some_and(|buf| procargs_has_env(&buf, needle))
+                    .then_some(*pid)
             })
             .collect()
     }
 
     #[cfg(target_os = "linux")]
-    fn marked_pids(needle: &str) -> std::collections::BTreeSet<u32> {
-        let Ok(entries) = std::fs::read_dir("/proc") else {
-            return std::collections::BTreeSet::new();
-        };
-        entries
-            .flatten()
-            .filter_map(|entry| {
-                let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
+    fn marked_pids(table: &[(u32, u32, u32)], needle: &str) -> std::collections::BTreeSet<u32> {
+        table
+            .iter()
+            .filter_map(|(pid, _, _)| {
                 std::fs::read(format!("/proc/{pid}/environ"))
                     .map(|bytes| bytes.split(|b| *b == 0).any(|e| e == needle.as_bytes()))
                     .unwrap_or(false)
-                    .then_some(pid)
+                    .then_some(*pid)
             })
             .collect()
     }
@@ -434,56 +474,45 @@ mod tests {
         assert!(!project_trusted(&inside, &[]));
     }
 
-    /// The macOS `ps e` parser matches whole fields only: a process that merely
-    /// mentions a prefix of the run token must never be swept.
+    /// The `kern.procargs2` parser reads the environment after `argc` argv
+    /// strings and matches whole entries only: the token in argv or as a prefix
+    /// of another variable must never identify a victim.
     #[cfg(target_os = "macos")]
     #[test]
-    fn the_macos_token_sweep_matches_only_exact_entries() {
-        let ps = concat!(
-            "  1 /sbin/launchd\n",
-            " 42 bash gate.sh KELIR_GATE_RUN=token123 HOME=/x\n",
-            " 43 sleep 3 KELIR_GATE_RUN=token1234\n",
-            " 44 echo KELIR_GATE_RUN=token123 done\n",
-            " 45 sh -c KELIR_GATE_RUN=token123 sleep\n",
-        );
-        let token = "KELIR_GATE_RUN=token123";
-        assert_eq!(
-            reap::parse_marked_pids(ps, token),
-            [42, 44, 45].into_iter().collect()
-        );
-        assert!(reap::parse_marked_pids(ps, "KELIR_GATE_RUN=zzz").is_empty());
-        // All three cached `ps` spellings feed the same pure parser; the sample
-        // output is identical whatever spelling produced it.
-        let spellings: [&[&str]; 3] = [
-            &["axww", "-E", "-o", "pid=,command="],
-            &["axww", "e", "-o", "pid=,command="],
-            &["axwwe", "-o", "pid=,command="],
-        ];
-        assert!(
-            spellings.contains(&reap::ps_args()),
-            "{:?}",
-            reap::ps_args()
-        );
-        for args in spellings {
-            let out = crate::sys::runner::std_command_name("ps")
-                .args(args)
-                .output()
-                .unwrap();
-            let text = String::from_utf8_lossy(&out.stdout);
-            assert!(
-                reap::parse_marked_pids(&text, "KELIR_GATE_RUN=not-a-real-token").is_empty(),
-                "args={args:?}"
-            );
-            assert_eq!(
-                reap::parse_marked_pids(ps, token),
-                [42, 44, 45].into_iter().collect(),
-                "args={args:?}"
-            );
+    fn the_macos_procargs_parser_matches_only_whole_env_entries() {
+        fn procargs(argc: i32, argv: &[&str], env: &[&str]) -> Vec<u8> {
+            let mut buf = Vec::new();
+            buf.extend_from_slice(&argc.to_ne_bytes());
+            buf.extend_from_slice(b"/bin/sh\0\0\0");
+            for arg in argv {
+                buf.extend_from_slice(arg.as_bytes());
+                buf.push(0);
+            }
+            for entry in env {
+                buf.extend_from_slice(entry.as_bytes());
+                buf.push(0);
+            }
+            buf
         }
+        let token = "KELIR_GATE_RUN=token123";
+        let buf = procargs(
+            2,
+            &["sh", token],
+            &[
+                "HOME=/x",
+                token,
+                "KELIR_GATE_RUN=token1234",
+                "PREFIX=KELIR_GATE_RUN=token123",
+            ],
+        );
+        assert!(reap::procargs_has_env(&buf, token));
+        assert!(!reap::procargs_has_env(&buf, "KELIR_GATE_RUN=zzz"));
+        let argv_only = procargs(2, &["sh", token], &["HOME=/x"]);
+        assert!(!reap::procargs_has_env(&argv_only, token));
     }
 
-    /// Linux: the sweep finds a process that left the group by its token.
-    #[cfg(target_os = "linux")]
+    /// Linux and macOS: the sweep finds a process that left the group by its token.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[test]
     fn the_sweep_kills_a_setsid_process_that_carries_the_token() {
         use std::os::unix::process::CommandExt as _;

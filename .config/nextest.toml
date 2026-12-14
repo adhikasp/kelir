@@ -62,9 +62,9 @@ max-threads = 2
 max-threads = 4
 
 [[profile.ci.overrides]]
-filter = 'test(/^tui::tui_pty/) | test(/^tui::tui_scroll::full_screen/) | test(/^cli::cli_status::/)'
+filter = 'test(/^tui::tui_pty/) | test(/^tui::tui_scroll::full_screen/) | test(/^tui::tui_status/) | test(/^tui::tui_window/) | test(/^cli::cli_status::/)'
 test-group = 'pty-ci'
 
 [[profile.ci.overrides]]
-filter = 'test(/^bg::/) | test(/^tools::tools_bg::/) | test(/^tools::tools_process::/) | test(/^resume::resume_jobs::/) | test(/^resume::resume_edges::/) | test(/^resume::gates_adversarial::/) | test(/^gates::/) | test(/^children::children_tree::the_(eleventh_live_child|seventeenth_live_descendant)/)'
+filter = 'test(/^bg::/) | test(/^tools::tools_bg::/) | test(/^tools::tools_process::/) | test(/^resume::resume_jobs::/) | test(/^resume::resume_edges::/) | test(/^resume::gates_adversarial::/) | test(/^gates::/) | test(/^channel::channel_core::channel_e2e_pyramid/) | test(/^children::children_tree::the_(eleventh_live_child|seventeenth_live_descendant)/)'
 test-group = 'process-heavy-ci'
