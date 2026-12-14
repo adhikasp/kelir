@@ -17,8 +17,10 @@ slow-timeout = { period = "90s", terminate-after = 4 }
 # A leaked child process fails the run. AGENTS.md makes "no leaked processes" a
 # hard rule, and nextest does not enforce it by default: the test passed, the
 # run exited 0 and the gate went green with a stray process on the dev box
-# (buildinfra-review S5). The short period only has to notice, not to wait.
-leak-timeout = { period = "100ms", result = "fail" }
+# (buildinfra-review S5). A real leaked kelir process lives for seconds, so a
+# 500 ms grace costs nothing there while avoiding macos' false LKFAIL on pure
+# tests under a saturated 16-thread run.
+leak-timeout = { period = "500ms", result = "fail" }
 
 # PTY tests drive a real terminal, one process per test, and the two cli_status
 # tests are the same kind (they fork the TUI in a pty). Four of those at once
@@ -64,5 +66,5 @@ filter = 'test(/^tui::tui_pty/) | test(/^tui::tui_scroll::full_screen/) | test(/
 test-group = 'pty-ci'
 
 [[profile.ci.overrides]]
-filter = 'test(/^bg::/) | test(/^tools::tools_bg::/) | test(/^tools::tools_process::/) | test(/^resume::resume_jobs::/) | test(/^resume::resume_edges::/) | test(/^resume::gates_adversarial::/) | test(/^gates::/)'
+filter = 'test(/^bg::/) | test(/^tools::tools_bg::/) | test(/^tools::tools_process::/) | test(/^resume::resume_jobs::/) | test(/^resume::resume_edges::/) | test(/^resume::gates_adversarial::/) | test(/^gates::/) | test(/^children::children_tree::the_(eleventh_live_child|seventeenth_live_descendant)/)'
 test-group = 'process-heavy-ci'
