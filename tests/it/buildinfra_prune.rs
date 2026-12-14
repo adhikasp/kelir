@@ -335,7 +335,7 @@ fn five_gates_at_once_run_strictly_one_at_a_time() {
 L='{base}/c.lock'; LOG='{base}/order'; : > "$LOG"
 for i in 1 2 3 4 5; do
   KELIR_GATE_LOCK="$L" bash '{gate_lock}' --timeout 300 -- \
-    bash -c 'echo "start-"$0 >> "$1"; sleep 0.6; echo "end-"$0 >> "$1"' "$i" "$LOG" &
+    bash -c 'echo "start-"$0 >> "$1"; sleep 0.15; echo "end-"$0 >> "$1"' "$i" "$LOG" &
 done
 wait
 cat "$LOG"

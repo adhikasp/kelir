@@ -330,7 +330,7 @@ pub fn harden_process() -> Result<(), String> {
 
 /// The command has exited; stay as the tree's owner while the tree still has a process in it, so the
 /// owner's death can take those leftovers down with one `killpg`.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn linger(owner: &Owner) {
     // A `kelir bg run` job has no owner to watch: nothing to protect it from,
     // so the shim exits with the command.
@@ -363,10 +363,10 @@ fn linger(owner: &Owner) {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub const LINGER_MAX: Duration = Duration::from_secs(1);
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(unix))]
 fn linger(_owner: &Owner) {}
 
 struct Owner {
