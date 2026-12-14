@@ -286,11 +286,6 @@ impl Theme {
         Style::default().add_modifier(Modifier::DIM)
     }
 
-    /// A terminal-palette chrome row; reversible for both light and dark themes.
-    pub fn rail(self) -> Style {
-        Style::default().add_modifier(Modifier::REVERSED)
-    }
-
     /// Reversed video, the only "background" kelir uses (it inverts correctly
     /// on a light terminal too).
     pub fn chip(self) -> Style {

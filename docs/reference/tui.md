@@ -20,15 +20,16 @@ buffer and its image chips).
 | area | what it holds |
 |---|---|
 | header (when space allows) | identifies the session or open panel |
-| transcript (remaining rows) | the owned, reflowed transcript; `PageUp`/`PageDown` and `Home`/`End` move through it, and a `N new lines` marker appears when output lands while the reader is away from the tail |
+| transcript (remaining rows) | the owned, reflowed transcript with speaker labels and low-emphasis tool rows; `PageUp`/`PageDown` and `Home`/`End` move through it, and a `N new lines` marker appears when output lands while the reader is away from the tail |
 | state (1) | `● idle · ready`, `⠹ thinking 12s · waiting for the provider · esc stops`, … |
-| editor (1+) | `› your message` in the user colour (cyan); the prompt dims while the agent works. Long prompts wrap onto the next editor row (prompt only on the first row) and the editor **grows** with the wrapped text (up to a cap) so the whole message is visible; the window scrolls to keep the cursor visible |
+| editor (1+) | `› your message` with a cyan prompt marker; the text uses the terminal's normal reading colour. Long prompts wrap onto the next editor row (prompt only on the first row) and the editor **grows** with the wrapped text (up to a cap) so the whole message is visible; the window scrolls to keep the cursor visible |
 | facts (1) | the session title (from the first prompt), `model · 1.5k tok` — steps and cache are not ambient |
 | key hints (when space allows) | shows what Enter, Tab, Esc or End will do in the current context |
 | completion (0–8) | the `/` popup, above the editor, taking its rows from the transcript |
 
-The view reflows from its source entries on resize and keeps the reader's
-scroll position; no finished turn is written into the terminal's scrollback.
+The workspace is centered in very wide terminals to keep long lines readable.
+The view reflows from its source entries on resize and keeps the same transcript
+entry in view; no finished turn is written into the terminal's scrollback.
 The kitty keyboard protocol, bracketed paste and raw mode are pushed on entry
 and popped on exit.
 
@@ -46,9 +47,9 @@ named after the session; before a first prompt, facts shows only model + tokens.
 
 ## The banner
 
-The banner is `kelir · provider · model`, `session <id>`, `cwd <path>`, the
-first-run hint (type `/` to browse commands or use `F1` for shortcuts), the step cap when set, and
-a `resumed …` line after a resume. It carries **no** window line — that is not
+The banner identifies the provider and working directory, followed by the step
+cap when set and a `resumed …` line after a resume. An unused session quietly
+invites the first message; the welcome is not part of the transcript. It carries **no** window line — that is not
 ambient — and `state` reports `window`, `window_source` and `window_note` for
 whoever asks. The one exception is a window that is **not** the provider's,
 because that silently changes when the session compacts: a fallback (an offline
@@ -93,13 +94,16 @@ paused → `blocked`, error → `error`, done → `done`, idle → `idle`.
 
 | key | does |
 |---|---|
-| Enter | send; while working it is a `say` (the prompt dims to say so) |
+| Enter | send; during a run it delivers at the next step |
 | Alt-Enter, Shift-Enter, Ctrl-J | newline (the kitty protocol makes Shift-Enter survive nested terminals such as Herdr) |
 | Esc | dismiss the command list or close the active panel before it can stop the turn |
 | F1 | open/close the shortcut sheet without sending or clearing your draft |
-| Ctrl-C once | stop the turn; twice within 1 s quits |
-| Ctrl-O | preview the last call’s output (`Esc`/`Ctrl-O` closes, without sending or changing the draft) |
+| F2 | choose how to send while working; continue a paused run or review input after an error |
+| Ctrl-C once | stop the turn; twice within 1 s quits (an open panel closes first) |
+| Ctrl-F | find visible text in this session (case insensitive); Up/Down selects a result, Enter jumps, Esc cancels |
+| Ctrl-O | inspect completed calls; Left/Right switch calls, Up/Down and PageUp/PageDown scroll, Esc closes |
 | Ctrl-L | redraw |
+| Ctrl-A / Ctrl-E | move to the start/end of the editor row |
 | Ctrl-K / Ctrl-U | cut to end of line / clear |
 | Ctrl-Backspace | delete the word before the cursor (a chip is one element) |
 | Ctrl-Delete, Alt-Backspace | delete the word after the cursor |
@@ -115,6 +119,23 @@ paused → `blocked`, error → `error`, done → `done`, idle → `idle`.
 | Tab | accept the highlighted completion row |
 | ↑ / ↓ | history (first line ↑, last line ↓); while the popup is open they walk it, and `Esc` closes it |
 | Backspace on an image chip | removes the whole chip and deletes its file (a plain Backspace on text still deletes one character) |
+
+## Using a session
+
+- To steer a run, write a follow-up and press **F2**. Send it at the next step
+  (the safe default), queue it until the current turn ends, or explicitly stop
+  the running calls before sending it. The picker never sends when it opens;
+  Enter confirms. If work ends while you choose, the draft stays in the composer.
+- **Ctrl-F** searches the rows of the current transcript, including styled Markdown.
+  It starts on the newest matching row. Enter jumps there and closes the search;
+  Esc returns to the previous reading position. The prompt is never used as the
+  search field. Use End after a jump to follow fresh output again.
+- **Ctrl-O** opens the newest completed call. Browse earlier calls without putting
+  their output in the transcript. The inspector reads only the saved tail and
+  displays retained inline output when there is no output file.
+- When paused, **F2** lets you send `continue` without consuming a draft.
+  After an error, **F2** brings back the previous plain-text input if the composer is empty.
+  Review or edit it; nothing is resent automatically.
 
 ## `/` commands
 

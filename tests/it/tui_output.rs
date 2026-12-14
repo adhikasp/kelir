@@ -165,7 +165,7 @@ fn snapshot_the_idle_viewport() {
         rows.iter().any(|r| r.starts_with(" ● idle · ready")),
         "state row: {screen:?}"
     );
-    assert!(rows.contains(&"›"));
+    assert!(rows.contains(&"› Message Kelir"));
     assert!(rows[0].contains("kelir / Session"));
     assert!(facts_row(&screen).starts_with("0 tok in"));
     assert!(rows.last().unwrap().contains("/ commands"));

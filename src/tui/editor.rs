@@ -452,12 +452,12 @@ impl Editor {
                     if index > 0 {
                         self.split_line();
                     }
-                    for c in segment.chars() {
-                        let row = self.row;
-                        let col = self.char_to_byte(row, self.col);
-                        self.lines[row].insert(col, c);
-                        self.col += 1;
-                    }
+                    let row = self.row;
+                    let col = self.char_to_byte(row, self.col);
+                    // Insert the segment in one operation; inserting character by
+                    // character makes ordinary pasted logs quadratic.
+                    self.lines[row].insert_str(col, segment);
+                    self.col += segment.chars().count();
                 }
                 Outcome::Edited
             }

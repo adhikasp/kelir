@@ -150,9 +150,6 @@ pub(crate) async fn drive(opts: Options) -> u8 {
         if let Some(line) = session.features.models.banner_line() {
             banner.push(tui::BannerLine::dim(line));
         }
-        banner.push(tui::BannerLine::plain(
-            "Start with a message. Type / to browse commands or press F1 for shortcuts.",
-        ));
         // The cap is worth a banner line only when one is set: the status line
         // carries the count ("step 3/5") while a turn runs.
         if let Some(cap) = session.cfg.max_steps {

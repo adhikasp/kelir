@@ -11,6 +11,7 @@ pub mod editor;
 mod editor_impl;
 mod keys;
 pub mod markdown;
+mod panels;
 pub mod scrollback;
 mod terminal;
 pub mod theme;
@@ -28,7 +29,7 @@ use crate::ipc::Response;
 use crate::tui::activity::Kind;
 use crate::tui::theme::Theme;
 
-pub use app::{App, Entry};
+pub use app::{App, Entry, Speaker};
 pub use keys::{Press, WHEEL_ROWS, translate, translate_mouse};
 
 /// An out-of-log note shown exactly like a log note. The session records the

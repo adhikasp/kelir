@@ -29,6 +29,23 @@ mod entry;
 mod events;
 mod input;
 mod layout;
+mod panels;
+
+/// The two voices of a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Speaker {
+    You,
+    Kelir,
+}
+
+impl Speaker {
+    pub(in crate::tui) fn label(self) -> &'static str {
+        match self {
+            Self::You => "You",
+            Self::Kelir => "Kelir",
+        }
+    }
+}
 
 /// One transcript item. Source text is kept so a resize can reflow every row
 /// from the event that made it: nothing is lost and nothing is written twice.
@@ -36,8 +53,10 @@ mod layout;
 pub enum Entry {
     /// Assistant prose, rendered as markdown at the current width.
     Markdown(String),
-    /// The human's own words, in the user colour.
+    /// The human's own words.
     User(String),
+    /// A change of speaker, rendered once rather than before every paragraph.
+    Speaker(Speaker),
     Plain(String),
     Dim(String),
     Error(String),
@@ -60,6 +79,7 @@ impl Entry {
             | Self::Plain(text)
             | Self::Dim(text)
             | Self::Error(text) => text.clone(),
+            Self::Speaker(speaker) => speaker.label().into(),
             Self::Settled { text, .. } => text.clone(),
             Self::Call(call) => call.head.clone(),
         }
@@ -81,6 +101,8 @@ pub struct App {
     /// the last markdown entry until the assistant message settles.
     draft: String,
     draft_entry: Option<usize>,
+    draft_rows: std::ops::Range<usize>,
+    speaker: Option<Speaker>,
     /// The markdown splitter for the block currently streaming.
     stream: Stream,
     /// The transcript's top row; `usize::MAX` means "follow the bottom".
@@ -92,6 +114,10 @@ pub struct App {
     pub tail: String,
     pub show_tail: bool,
     pub(super) help_top: Option<usize>,
+    pub(super) find: Option<super::panels::Find>,
+    pub(super) delivery: Option<super::panels::Delivery>,
+    pub(super) tail_call: Option<u64>,
+    pub(super) tail_scroll: Option<usize>,
     pub call_ordinal: u64,
     calls: HashMap<u64, CallLine>,
     /// The call intents already painted, keyed by id, so a settlement can reuse their names.
@@ -111,7 +137,7 @@ pub struct App {
     absorbed: std::collections::HashSet<String>,
     pub note: String,
     retry_deadline: Option<Instant>,
-    last_out: Option<String>,
+    finished_answer: Option<String>,
     last_ctrl_c: Option<Instant>,
     status_records: Vec<String>,
     pub quit: bool,
@@ -146,8 +172,10 @@ impl App {
         verbs: mpsc::UnboundedSender<Incoming>,
         token: String,
     ) -> Self {
+        let mut editor = Editor::default();
+        editor.set_width(width);
         Self {
-            editor: Editor::default(),
+            editor,
             theme: Theme::plain(),
             activity: Activity::idle(Instant::now()),
             status: Status::default(),
@@ -157,6 +185,8 @@ impl App {
             cached_rows: Vec::new(),
             draft: String::new(),
             draft_entry: None,
+            draft_rows: 0..0,
+            speaker: None,
             stream: Stream::new(),
             scroll: None,
             pending_new: 0,
@@ -164,6 +194,10 @@ impl App {
             tail: String::new(),
             show_tail: false,
             help_top: None,
+            find: None,
+            delivery: None,
+            tail_call: None,
+            tail_scroll: None,
             call_ordinal: 0,
             calls: HashMap::new(),
             call_starts: HashMap::new(),
@@ -178,7 +212,7 @@ impl App {
             absorbed: std::collections::HashSet::new(),
             note: String::new(),
             retry_deadline: None,
-            last_out: None,
+            finished_answer: None,
             last_ctrl_c: None,
             status_records: Vec::new(),
             quit: false,

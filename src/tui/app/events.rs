@@ -32,11 +32,15 @@ impl App {
         if let Some(index) = self.draft_entry.take()
             && index < self.entries.len()
         {
-            let old_draft = std::mem::take(&mut self.draft);
-            let rows = view::entry_lines(self, &Entry::Markdown(old_draft), self.width).len();
             self.entries.remove(index);
-            let keep = self.cached_rows.len().saturating_sub(rows);
-            self.cached_rows.truncate(keep);
+            // Another message or tool can land after the live block. Remove
+            // that block's rows, not the last rows in the whole transcript.
+            let start = self.draft_rows.start.min(self.cached_rows.len());
+            let end = self.draft_rows.end.min(self.cached_rows.len());
+            self.cached_rows.drain(start..end);
+            self.taken_rows = self
+                .taken_rows
+                .saturating_sub(self.taken_rows.min(end).saturating_sub(start));
         }
         self.draft.clear();
     }
@@ -47,11 +51,13 @@ impl App {
         }
         self.clear_draft();
         if !text.trim().is_empty() {
-            self.separate();
+            self.begin_reply();
+            let entry = Entry::Markdown(text.clone());
+            let rows = view::entry_lines(self, &entry, self.width);
+            let start = self.cached_rows.len();
+            self.draft_rows = start..start + rows.len();
             self.draft_entry = Some(self.entries.len());
-            self.entries.push(Entry::Markdown(text.clone()));
-            let rows =
-                view::entry_lines(self, &self.entries[self.draft_entry.unwrap()], self.width);
+            self.entries.push(entry);
             self.cached_rows.extend(rows);
         }
         self.draft = text;

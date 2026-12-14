@@ -2,67 +2,72 @@
 use crate::tui::app::*;
 
 impl App {
-    /// The view is owned now: a resize rebuilds every row from its entry and
-    /// keeps the reader where they were. The first visible row is mapped from
-    /// the old row count to the new one, so a wider (shorter) window neither
-    /// clears a deliberate scroll nor leaves a stale absolute top.
+    /// A height change does not move the reading anchor. On width changes,
+    /// anchor to the same transcript entry, not a fraction of the whole log.
     pub fn set_size(&mut self, width: usize, height: usize) {
         let width = width.max(1);
-        if self.width == width && self.height == height {
+        self.height = height;
+        if self.width == width {
             return;
         }
-        let max = self
-            .cached_rows
-            .len()
-            .saturating_sub(self.viewport_height());
-        let followed = self.scroll.is_none();
-        let first = if followed {
+        let anchor = self.scroll.and_then(|top| {
+            let mut offset = top;
+            for (index, entry) in self.entries.iter().enumerate() {
+                let rows = view::entry_lines(self, entry, self.width).len();
+                if offset < rows {
+                    return Some((index, offset));
+                }
+                offset -= rows;
+            }
             None
-        } else {
-            Some(self.scroll.unwrap_or(0).min(max))
-        };
+        });
         self.width = width;
-        self.height = height;
         self.editor.set_width(width);
-        self.rewrap();
-        if let Some(top) = first {
-            let new_max = self
-                .cached_rows
-                .len()
-                .saturating_sub(self.viewport_height());
-            // Keep the same fraction of the transcript visible, not the same
-            // numeric row: a narrower width produces more rows.
-            let fraction = if max == 0 {
-                0.0
-            } else {
-                top as f64 / max as f64
-            };
-            self.scroll = Some((fraction * new_max as f64) as usize);
+        if let Some(row) = self.reflow(anchor) {
+            self.scroll = Some(row);
+        }
+        if let Some(find) = &mut self.find {
+            find.scan(&self.cached_rows, true);
         }
     }
 
     /// Rebuild every rendered row at the current width. The source entries are
     /// untouched, so this can be called on every resize without drift.
     pub fn rewrap(&mut self) {
-        let taken = self.taken_rows;
+        self.reflow(None);
+    }
+
+    fn reflow(&mut self, anchor: Option<(usize, usize)>) -> Option<usize> {
         let mut rows = Vec::new();
-        for entry in &self.entries {
-            rows.extend(view::entry_lines(self, entry, self.width));
+        let mut top = None;
+        for (index, entry) in self.entries.iter().enumerate() {
+            let lines = view::entry_lines(self, entry, self.width);
+            if let Some((want, offset)) = anchor
+                && want == index
+            {
+                top = Some(rows.len() + offset.min(lines.len().saturating_sub(1)));
+            }
+            if self.draft_entry == Some(index) {
+                self.draft_rows = rows.len()..rows.len() + lines.len();
+            }
+            rows.extend(lines);
         }
         self.cached_rows = rows;
-        self.taken_rows = taken.min(self.cached_rows.len());
+        self.taken_rows = self.taken_rows.min(self.cached_rows.len());
+        top
     }
+
     pub(super) fn append(&mut self, entry: Entry) {
         let was_scrolled_away =
             self.scroll.is_some() && !self.at_bottom(usize::MAX, self.viewport_height());
+        let lines = view::entry_lines(self, &entry, self.width);
         if !was_scrolled_away {
             self.scroll = None;
             self.pending_new = 0;
         } else {
-            self.pending_new += view::entry_lines(self, &entry, self.width).len();
+            self.pending_new += lines.len();
         }
         self.entries.push(entry);
-        let lines = view::entry_lines(self, self.entries.last().unwrap(), self.width);
         self.cached_rows.extend(lines);
     }
 
@@ -96,7 +101,7 @@ impl App {
     pub(super) fn scroll_by(&mut self, delta: isize, viewport: usize) {
         let rows = self.cached_rows.len();
         let max = rows.saturating_sub(viewport);
-        let current = self.scroll.unwrap_or(max);
+        let current = self.scroll_top(rows, viewport);
         let next = (current as isize + delta).clamp(0, max as isize) as usize;
         self.scroll = (next < max).then_some(next);
         if next >= max {
@@ -143,6 +148,9 @@ impl App {
 
     /// The text of the last answer, for Ctrl-Y's OSC 52 copy.
     pub fn last_answer(&self) -> String {
+        if let Some(answer) = &self.finished_answer {
+            return answer.clone();
+        }
         self.entries
             .iter()
             .rev()

@@ -35,9 +35,30 @@ impl App {
     /// A user row from the log: unlike a local echo it must not raise the
     /// counter that suppresses the log copy (attach has no local echo).
     pub(super) fn push_user_row(&mut self, text: &str) {
+        self.speak(Speaker::You);
         for line in text.lines() {
             self.append(Entry::User(line.to_string()));
         }
+    }
+
+    pub(super) fn speak(&mut self, speaker: Speaker) {
+        if self.speaker != Some(speaker) {
+            self.separate();
+            self.append(Entry::Speaker(speaker));
+            self.speaker = Some(speaker);
+        }
+    }
+
+    /// Give paragraphs air, but keep a new speaker attached to their first line.
+    pub(super) fn begin_reply(&mut self) {
+        self.speak(Speaker::Kelir);
+        if !matches!(self.entries.last(), Some(Entry::Speaker(Speaker::Kelir))) {
+            self.separate();
+        }
+    }
+
+    pub(in crate::tui) fn fresh(&self) -> bool {
+        self.speaker.is_none() && self.activity.kind == Kind::Idle && self.cached_rows.len() <= 8
     }
 
     pub fn push_lines(&mut self, lines: Vec<Line<'static>>) {
@@ -64,7 +85,7 @@ impl App {
         // The stream's tail was rendered as a draft entry; the finished text
         // replaces it rather than following it (or the answer appears twice).
         self.clear_draft();
-        self.separate();
+        self.begin_reply();
         let index = self.entries.len();
         self.entries.push(Entry::Markdown(text.to_string()));
         let lines = view::entry_lines(self, &self.entries[index], self.width);
@@ -106,7 +127,7 @@ impl App {
             .iter()
             .map(|row| row.line(self.theme, &crate::tui::markdown::NoHighlight))
             .collect();
-        self.separate();
+        self.begin_reply();
         self.cached_rows.extend(lines.iter().cloned());
         self.entries.push(Entry::Settled {
             text,
@@ -138,6 +159,7 @@ impl App {
                 let from = self.stream.delivered_bytes();
                 let settled = self.stream.settle(layout, 3);
                 if !settled.is_empty() {
+                    self.speak(Speaker::Kelir);
                     let to = self.stream.delivered_bytes();
                     let text = self.stream.open().get(from..to).unwrap_or("").to_string();
                     let lines: Vec<Line<'static>> = settled
@@ -239,6 +261,11 @@ impl App {
                     && index < self.entries.len()
                 {
                     self.entries.remove(index);
+                    if let Some(draft) = &mut self.draft_entry
+                        && *draft > index
+                    {
+                        *draft -= 1;
+                    }
                     self.rewrap();
                 }
                 self.status.phase = Phase::Working;
@@ -312,9 +339,12 @@ impl App {
                     tail,
                     elapsed: None,
                 };
-                self.last_out = Some(call.out_path.clone()).filter(|path| !path.is_empty());
-                self.calls.insert(call.ordinal, call.clone());
+                let ordinal = call.ordinal;
+                self.calls.insert(ordinal, call.clone());
                 self.append(Entry::Call(call));
+                if self.show_tail && self.tail_call.is_none() {
+                    self.select_output(Some(ordinal));
+                }
             }
             EventBody::TurnEnded {
                 outcome,
@@ -328,6 +358,9 @@ impl App {
                 self.stream = Stream::new();
                 self.activity.turn_ended(now, outcome);
                 let final_text = payload_text(final_text);
+                if outcome == "done" && !final_text.trim().is_empty() {
+                    self.finished_answer = Some(final_text.clone());
+                }
                 if outcome == "paused"
                     && let Some(reason) = view::pause_reason(&final_text)
                 {

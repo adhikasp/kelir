@@ -186,6 +186,8 @@ a file is missing or an entry is stale.
 | `src/tui/editor_impl.rs` | the editor's line and cursor helpers (split for the 800-line cap) |
 | `src/tui/terminal.rs` | terminal setup, teardown and restore |
 | `src/tui/chrome.rs` | persistent controls, shortcut sheet and panel chrome |
+| `src/tui/panels.rs` | Transcript search, tool output and send-option panels |
+| `src/tui/app/panels.rs` | Keyboard interaction scoped to each panel |
 | `src/tui/activity.rs` | the state row's activity machine |
 | `src/tui/theme.rs` | every style and glyph, with `NO_COLOR` and ASCII fallbacks |
 | `src/tui/markdown/mod.rs` | the agent's markdown renderer |

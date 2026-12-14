@@ -17,11 +17,10 @@ pub(super) fn bar(theme: Theme, frame: &mut Frame, area: Rect, label: &str, deta
     let padding = rest.saturating_sub(scrollback::display_width(&detail) + 1);
     frame.render_widget(
         Paragraph::new(Line::from(vec![
-            Span::styled(label, theme.strong()),
+            Span::styled(label, theme.user().patch(theme.strong())),
             Span::raw(" ".repeat(padding)),
-            Span::raw(detail),
-        ]))
-        .style(theme.rail()),
+            Span::styled(detail, theme.dim()),
+        ])),
         area,
     );
 }
@@ -29,6 +28,10 @@ pub(super) fn bar(theme: Theme, frame: &mut Frame, area: Rect, label: &str, deta
 pub(super) fn header(app: &App, frame: &mut Frame, area: Rect) {
     let scope = if app.help_top.is_some() {
         "Shortcuts"
+    } else if app.find.is_some() {
+        "Find"
+    } else if app.delivery.is_some() {
+        "Send options"
     } else if app.show_tail {
         "Tool output"
     } else {
@@ -39,7 +42,15 @@ pub(super) fn header(app: &App, frame: &mut Frame, area: Rect) {
         frame,
         area,
         &format!("kelir / {scope}"),
-        "F1 help",
+        if scope == "Session" {
+            if area.width >= 39 {
+                "Ctrl+F find   F1 help"
+            } else {
+                "F1 help"
+            }
+        } else {
+            ""
+        },
     );
 }
 
@@ -56,14 +67,27 @@ pub(super) fn guide(app: &App, frame: &mut Frame, area: Rect) {
             },
         )
     } else if app.scroll_position().is_some() {
-        ("Reading history".to_string(), "End follows   F1 help")
+        ("Reading history".to_string(), "End follows   Ctrl+F find")
     } else if app.activity.kind.working() {
         (
-            "Working".to_string(),
-            if width >= 73 {
-                "Enter send   Shift+Enter newline   Esc stop   F1 help"
+            "Follow-up".to_string(),
+            if width >= 67 {
+                "Enter next step   F2 send options   Esc stop"
+            } else if width >= 44 {
+                "F2 send options   Esc stop"
             } else {
-                "Esc stop  F1 help"
+                "F2 options   Esc stop"
+            },
+        )
+    } else if app.activity.kind == super::activity::Kind::Paused {
+        ("Paused".into(), "F2 continue   F1 help")
+    } else if app.activity.kind == super::activity::Kind::Error {
+        (
+            "After an error".into(),
+            if width >= 53 {
+                "F2 edit last input   Enter send"
+            } else {
+                "F2 edit input"
             },
         )
     } else {
@@ -79,6 +103,35 @@ pub(super) fn guide(app: &App, frame: &mut Frame, area: Rect) {
         )
     };
     bar(app.theme, frame, area, &label, keys);
+}
+
+/// A quiet invitation on an unused session. It is presentation, not a
+/// synthetic turn: it disappears when the conversation starts.
+pub(super) fn welcome(app: &App, frame: &mut Frame, area: Rect, used: usize) {
+    if !app.fresh() || area.width < 28 || (area.height as usize).saturating_sub(used) < 4 {
+        return;
+    }
+    let room = area.height.saturating_sub(used as u16);
+    let y = area.y + used as u16 + (room.saturating_sub(4) / 3);
+    let title = if area.width >= 43 {
+        "What are we working on?"
+    } else {
+        "Ready when you are."
+    };
+    let detail = if area.width >= 55 {
+        "Start with a question, a change, or a failing test."
+    } else {
+        "Write a message below to begin."
+    };
+    frame.render_widget(
+        Paragraph::new(vec![
+            Line::from(Span::styled(title, app.theme.strong())),
+            Line::default(),
+            Line::from(Span::styled(detail, app.theme.dim())),
+        ])
+        .centered(),
+        Rect::new(area.x, y, area.width, 3),
+    );
 }
 
 pub(super) fn help_lines(theme: Theme, width: usize) -> Vec<Line<'static>> {
@@ -108,8 +161,16 @@ pub(super) fn help_lines(theme: Theme, width: usize) -> Vec<Line<'static>> {
     group(
         "Write & steer",
         &[
-            ("Enter", "Send the message"),
+            ("Enter", "Send the message (next step during a run)"),
+            (
+                "F2",
+                "Choose when to send a follow-up, or recover a paused run",
+            ),
             ("Shift+Enter / Ctrl+J", "Insert a newline"),
+            (
+                "Ctrl+A / Ctrl+E",
+                "Move to the start / end of the current row",
+            ),
             (
                 "Up / Down",
                 "Recall earlier drafts; browse when commands are open",
@@ -123,7 +184,14 @@ pub(super) fn help_lines(theme: Theme, width: usize) -> Vec<Line<'static>> {
         &[
             ("PageUp / PageDown", "Move through the transcript"),
             ("Home / End", "Jump to the beginning or follow new output"),
-            ("Ctrl+O", "Preview the last tool output"),
+            (
+                "Ctrl+F",
+                "Find text in this session; Enter jumps to the match",
+            ),
+            (
+                "Ctrl+O",
+                "Browse completed tool output; Left/Right switch calls",
+            ),
             ("Ctrl+Y", "Copy the last answer"),
             ("Ctrl+Shift+Y", "Save the transcript to a file"),
         ],

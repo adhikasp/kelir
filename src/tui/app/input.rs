@@ -4,6 +4,14 @@ use crate::tui::*;
 
 impl App {
     pub fn press(&mut self, press: Press) {
+        if self.find.is_some() {
+            self.press_find(press);
+            return;
+        }
+        if self.delivery.is_some() {
+            self.press_delivery(press);
+            return;
+        }
         if let Some(top) = self.help_top {
             let page = self.height.saturating_sub(3).max(1);
             let last = super::super::chrome::help_lines(self.theme, self.width)
@@ -22,21 +30,18 @@ impl App {
             return;
         }
         if self.show_tail {
-            match press {
-                Press::Stop | Press::ToggleTail | Press::CtrlC => self.show_tail = false,
-                Press::Help => {
-                    self.show_tail = false;
-                    self.help_top = Some(0);
-                }
-                _ => {}
-            }
+            self.press_output(press);
             return;
         }
-        if press == Press::Help {
-            self.help_top = Some(0);
-            return;
+        match press {
+            Press::Help => self.help_top = Some(0),
+            Press::Find => self.find = Some(super::super::panels::Find::default()),
+            Press::Delivery => self.open_delivery(),
+            _ => self.press_composer(press),
         }
+    }
 
+    fn press_composer(&mut self, press: Press) {
         // The popup owns three keys while it is open: Tab accepts the
         // highlighted row, Up/Down walk the list (instead of the history), and
         // Esc closes it instead of stopping the turn. Everything else edits the
@@ -87,6 +92,11 @@ impl App {
                 } else if matches!(key, Key::Char(_) | Key::Paste(_) | Key::Clear) {
                     self.note.clear();
                 }
+                if key == Key::Clear {
+                    for chip in self.editor.take_chips() {
+                        self.discard_chip(&chip);
+                    }
+                }
                 let typed = matches!(key, Key::Char(c) if !c.is_control());
                 match self.editor.handle(key) {
                     Outcome::Submitted(text) => self.submit(&text),
@@ -107,7 +117,7 @@ impl App {
                 },
             },
             // Handled above: Tab never reaches the editor.
-            Press::Complete | Press::Help => {}
+            Press::Complete | Press::Help | Press::Find | Press::Delivery => {}
             Press::CtrlC => self.ctrl_c(),
             Press::ToggleTail => self.toggle_tail(),
             Press::Stop => {
@@ -187,11 +197,9 @@ impl App {
             Err(message) => self.note = crate::util::one_line_visible(&message, 60),
             Ok(bytes) => {
                 if let Some(saved) = self.save_clipboard(&bytes) {
-                    self.press(Press::Edit(Key::Chip(Chip::new(
-                        saved.seq,
-                        &saved.rel,
-                        &saved.pointer,
-                    ))));
+                    self.editor
+                        .insert_chip(Chip::new(saved.seq, &saved.rel, &saved.pointer));
+                    self.refresh_completion();
                 }
             }
         }
@@ -297,7 +305,11 @@ impl App {
     }
 
     pub fn paste(&mut self, text: &str) {
-        if self.help_top.is_some() || self.show_tail {
+        if self.find.is_some() {
+            self.press_find(Press::Edit(Key::Paste(text.to_string())));
+            return;
+        }
+        if self.help_top.is_some() || self.show_tail || self.delivery.is_some() {
             return;
         }
         if let Some(paste) = attachments::pasted_image(text)
@@ -375,12 +387,7 @@ impl App {
     }
 
     pub fn submit(&mut self, line: &str) {
-        let chips = self.editor.take_chips();
-        let mut text = line.to_string();
-        for chip in &chips {
-            text = text.replace(&chip.label, &chip.pointer);
-        }
-        text = self.absorb_image_paths(&text);
+        let text = self.submitted_text(line);
         match commands::parse(&text) {
             Ok(Parsed::Action(action)) => {
                 // A skill the session discovered is known here by name only:
@@ -431,6 +438,15 @@ impl App {
                 }
             }
         }
+    }
+
+    pub(super) fn submitted_text(&mut self, line: &str) -> String {
+        let chips = self.editor.take_chips();
+        let mut text = line.to_string();
+        for chip in &chips {
+            text = text.replace(&chip.label, &chip.pointer);
+        }
+        self.absorb_image_paths(&text)
     }
 
     pub fn absorb_image_paths(&mut self, text: &str) -> String {
@@ -508,19 +524,10 @@ impl App {
     }
 
     pub fn toggle_tail(&mut self) {
+        self.show_tail = !self.show_tail;
         if self.show_tail {
-            self.show_tail = false;
-            return;
+            self.select_output(self.calls.keys().max().copied());
         }
-        let text = match &self.last_out {
-            Some(path) => match view::read_tail(std::path::Path::new(path), view::TAIL_BYTES) {
-                Ok(text) => text,
-                Err(error) => format!("cannot read {path}: {error}"),
-            },
-            None => "no tool output yet".to_string(),
-        };
-        self.tail = text;
-        self.show_tail = true;
     }
 
     pub fn last_call(&self) -> Option<&CallLine> {

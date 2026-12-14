@@ -17,7 +17,7 @@ use crate::tui::theme::Theme;
 use crate::tui::tools_view;
 
 use super::Status;
-use super::app::{App, Entry};
+use super::app::{App, Entry, Speaker};
 
 /// The editor prompt's width (`› `), which the cursor's column includes.
 pub const PROMPT_WIDTH: usize = 2;
@@ -224,7 +224,8 @@ pub fn last_line(text: &str) -> String {
 /// The colour a transcript entry's plain text gets.
 pub fn entry_style(app: &App, entry: &Entry) -> ratatui::style::Style {
     match entry {
-        Entry::User(_) => app.theme.user(),
+        Entry::User(_) => app.theme.prose(),
+        Entry::Speaker(_) => app.theme.strong(),
         Entry::Dim(_) => app.theme.dim(),
         Entry::Error(_) => app.theme.error(),
         Entry::Plain(_) | Entry::Markdown(_) | Entry::Settled { .. } | Entry::Call(_) => {
@@ -245,6 +246,14 @@ pub fn markdown_rows(text: &str, width: usize, theme: Theme) -> Vec<Line<'static
 /// One transcript entry, rendered at `width`.
 pub fn entry_lines(app: &App, entry: &Entry, width: usize) -> Vec<Line<'static>> {
     match entry {
+        Entry::Speaker(speaker) => vec![Line::from(Span::styled(
+            speaker.label(),
+            if *speaker == Speaker::You {
+                app.theme.user().patch(app.theme.strong())
+            } else {
+                app.theme.strong()
+            },
+        ))],
         Entry::Settled {
             width: at, lines, ..
         } if *at == width => lines.clone(),
@@ -337,15 +346,28 @@ pub fn layout_with(area: Rect, editor_rows: u16, popup: u16) -> Areas {
 /// Paint one frame. Everything on screen comes from `App`; the terminal's own
 /// scrollback is never touched, and the mouse is never captured.
 pub fn render(app: &mut App, frame: &mut Frame) {
-    let area = frame.area();
+    let full = frame.area();
+    // Keep paragraphs comfortable at ultrawide terminal sizes. Center the
+    // workspace, not the prose; prompts and responses share a left edge.
+    let width = full.width.min(112);
+    let area = Rect::new(
+        full.x + (full.width - width) / 2,
+        full.y,
+        width,
+        full.height,
+    );
     app.set_size(area.width as usize, area.height as usize);
     let editor_rows = app.editor.visual_rows().len().min(MAX_EDITOR_ROWS as usize) as u16;
     let areas = layout_with(area, editor_rows, popup_rows(app));
     super::chrome::header(app, frame, areas.header);
     if let Some(top) = app.help_top {
         super::chrome::help(app, frame, area, areas.header.height, top);
+    } else if let Some(find) = &app.find {
+        super::panels::render_find(app, frame, area, areas.header.height, find);
+    } else if let Some(delivery) = app.delivery {
+        super::panels::render_delivery(app, frame, area, areas.header.height, delivery);
     } else if app.show_tail {
-        render_tail(app, frame, area, areas.header.height);
+        super::panels::render_output(app, frame, area, areas.header.height);
     } else {
         let count = app.cached_rows.len();
         let top = app.scroll_top(count, areas.transcript.height as usize);
@@ -354,6 +376,7 @@ pub fn render(app: &mut App, frame: &mut Frame) {
             Paragraph::new(app.cached_rows[top..end].to_vec()),
             areas.transcript,
         );
+        super::chrome::welcome(app, frame, areas.transcript, end.saturating_sub(top));
         render_editor(app, frame, areas.editor);
         render_state(app, frame, areas.state);
         render_facts(app, frame, areas.facts);
@@ -438,11 +461,7 @@ fn render_editor(app: &mut App, frame: &mut Frame, area: Rect) {
         return;
     }
     let theme = app.theme;
-    let prompt_style = if app.activity.kind.working() {
-        theme.dim()
-    } else {
-        theme.user()
-    };
+    let prompt_style = theme.user().patch(theme.strong());
     app.editor.set_width(area.width as usize);
     let (first, visible) = app.editor.display_window(area.height as usize);
     let visual = app.editor.visual_rows();
@@ -459,7 +478,16 @@ fn render_editor(app: &mut App, frame: &mut Frame, area: Rect) {
             .skip(row.start)
             .take(row.end - row.start)
             .collect();
-        spans.extend(chip_spans(app, &line, theme));
+        if row.first && app.editor.is_empty() && area.width >= 28 {
+            let hint = if app.activity.kind.working() {
+                "Write a follow-up"
+            } else {
+                "Message Kelir"
+            };
+            spans.push(Span::styled(hint, theme.dim()));
+        } else {
+            spans.extend(chip_spans(app, &line, theme));
+        }
         text.push(Line::from(spans));
     }
     frame.render_widget(Paragraph::new(text), area);
@@ -487,48 +515,18 @@ fn chip_spans(app: &App, line: &str, theme: Theme) -> Vec<Span<'static>> {
         match earliest {
             Some((at, chip)) => {
                 if at > 0 {
-                    spans.push(Span::styled(rest[..at].to_string(), theme.user()));
+                    spans.push(Span::styled(rest[..at].to_string(), theme.prose()));
                 }
                 spans.push(Span::styled(chip.label.clone(), theme.chip()));
                 rest = &rest[at + chip.label.len()..];
             }
             None => {
-                spans.push(Span::styled(rest.to_string(), theme.user()));
+                spans.push(Span::styled(rest.to_string(), theme.prose()));
                 break;
             }
         }
     }
     spans
-}
-
-/// The Ctrl-O overlay: the last call's header and output tail, dim.
-fn render_tail(app: &App, frame: &mut Frame, screen: Rect, header: u16) {
-    let height = screen.height.saturating_sub(header);
-    if height == 0 {
-        return;
-    }
-    let area = Rect::new(screen.x, screen.y + header, screen.width, height - 1);
-    let mut lines = Vec::new();
-    if let Some(call) = app.last_call() {
-        lines.push(call.line(app.theme, area.width as usize));
-    }
-    lines.extend(
-        scrollback::wrap(&app.tail, area.width as usize)
-            .into_iter()
-            .map(Line::from),
-    );
-    let start = lines.len().saturating_sub(area.height as usize);
-    frame.render_widget(
-        Paragraph::new(lines.split_off(start)).style(app.theme.dim()),
-        area,
-    );
-    super::chrome::bar(
-        app.theme,
-        frame,
-        Rect::new(area.x, area.y + area.height, area.width, 1),
-        "Tool output",
-        "Esc closes  /expand opens in transcript",
-    );
 }
 
 /// The state row: glyph, word, elapsed, detail — dim while idle, cyan while
@@ -563,7 +561,7 @@ fn render_state(app: &App, frame: &mut Frame, area: Rect) {
     frame.render_widget(Paragraph::new(line), area);
 }
 
-fn line_text(line: &Line<'_>) -> String {
+pub(super) fn line_text(line: &Line<'_>) -> String {
     line.spans
         .iter()
         .map(|span| span.content.as_ref())
