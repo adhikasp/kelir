@@ -650,7 +650,10 @@ mod tests {
             "cmd",
             vec!["/C".to_string(), "echo hello".to_string()],
             "ping -n 30 127.0.0.1 > NUL",
-            "powershell -NoProfile -Command 1..5000 | % { 'x' }",
+            // No quotes inside: `cmd /C` strips one outer pair and runs the rest.
+            // (The old powershell pipeline had a bare `%`, which cmd rejected
+            // as a command, so the run produced no output and passed vacuously.)
+            "for /L %i in (1,1,200) do @echo 12345678901234567890",
         );
         let spec = Spec::new(program, args);
         let finished = run_blocking(&spec).unwrap();
@@ -725,13 +728,10 @@ mod tests {
     async fn a_timed_out_child_leaves_no_tree_and_reports_it() {
         let dir = tempfile::tempdir().unwrap();
         let flag = dir.path().join("flag");
+        #[cfg(windows)]
+        let script = "ping -n 30 127.0.0.1 > NUL & echo alive > flag".to_string();
         #[cfg(unix)]
         let script = format!("(sleep 2; touch '{}') & sleep 30", flag.to_string_lossy());
-        #[cfg(windows)]
-        let script = format!(
-            "cmd /C \"ping -n 30 127.0.0.1 > NUL & echo alive > '{}'\"",
-            flag.to_string_lossy()
-        );
         // On Windows every child must be in a named Job or `run` refuses to start it (an
         // unowned tree could not be killed on timeout); cfg-shaped so neither OS needs `mut`.
         #[cfg(unix)]
@@ -743,6 +743,8 @@ mod tests {
         let spec = Spec {
             timeout: Some(Duration::from_millis(400)),
             job_name: Some(format!("kelir-timeout-test-{}", std::process::id())),
+            // Relative `flag` avoids quoting a path through `cmd /C`.
+            cwd: Some(dir.path().to_path_buf()),
             ..Spec::new("cmd", vec!["/C".into(), script])
         };
         let started = Instant::now();

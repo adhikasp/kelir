@@ -115,6 +115,30 @@ impl Screen {
                     }
                 }
             }
+            'X' => {
+                // ECH: erase n characters from the cursor, leaving them blank.
+                let end = (self.col + first.max(1)).min(self.width);
+                let row = &mut self.cells[self.row];
+                for cell in &mut row[self.col..end] {
+                    *cell = ' ';
+                }
+            }
+            'P' => {
+                // DCH: delete n characters at the cursor, shifting the rest left.
+                let n = first.max(1).min(self.width - self.col);
+                let row = &mut self.cells[self.row];
+                row.drain(self.col..self.col + n);
+                row.extend(vec![' '; n]);
+            }
+            '@' => {
+                // ICH: insert n blanks at the cursor, shifting the rest right.
+                let n = first.max(1).min(self.width - self.col);
+                let row = &mut self.cells[self.row];
+                for _ in 0..n {
+                    row.insert(self.col, ' ');
+                }
+                row.truncate(self.width);
+            }
             'K' => {
                 let (from, to) = match first {
                     1 => (0, self.col.min(self.width - 1) + 1),
