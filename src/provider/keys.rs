@@ -16,8 +16,12 @@ use std::time::{Duration, Instant};
 
 use crate::config::{ProviderConfig, ProviderKind};
 
-/// How long `opencode auth export` (or a `key_cmd`) may take before the whole process tree is killed.
+/// How long a configured `key_cmd` may take before the whole process tree is killed.
 pub const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long the built-in opencode credential-store read may take. On Windows the Node/npm shim
+/// can take several seconds to start even when the local store is healthy.
+pub const OPENCODE_STORE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long a provider's `refresh_cmd` may take. It is a real model call (`opencode run` on a free
 /// model), not a store read, so the 5 s `AUTH_TIMEOUT` is too tight; this is still a bound, not an
@@ -166,7 +170,18 @@ pub const REFRESH_FIX: &str =
 /// Resolve the key for one provider and store it on the config (in memory).
 pub fn resolve(provider: &mut ProviderConfig) -> Result<Credential, String> {
     let env = |name: &str| crate::envs::named(name);
-    let run = |argv: &[String]| run_command(argv, AUTH_TIMEOUT);
+    let run = |argv: &[String]| {
+        let is_store_read = argv
+            .iter()
+            .map(String::as_str)
+            .eq(["opencode", "auth", "export", "opencode"]);
+        let timeout = if is_store_read {
+            OPENCODE_STORE_TIMEOUT
+        } else {
+            AUTH_TIMEOUT
+        };
+        run_command(argv, timeout)
+    };
     let refresh = |argv: &[String]| run_command(argv, REFRESH_TIMEOUT);
     let credential = resolve_with(provider, &env, &run, &refresh)?;
     // The one place the secret lands: memory, on the config the client holds.
@@ -180,8 +195,9 @@ pub fn resolve(provider: &mut ProviderConfig) -> Result<Credential, String> {
 /// The resolution with the environment and the command runners injected, so the precedence
 /// rules are unit-testable without touching this process's env or spawning anything.
 ///
-/// `run` reads a key source (bounded by [`AUTH_TIMEOUT`]); `refresh` runs the provider's
-/// `refresh_cmd` (bounded by [`REFRESH_TIMEOUT`]), which is a different kind of process.
+/// `run` reads a configured key source (bounded by [`AUTH_TIMEOUT`]) or the built-in opencode
+/// store (bounded by [`OPENCODE_STORE_TIMEOUT`]); `refresh` runs the provider's `refresh_cmd`
+/// (bounded by [`REFRESH_TIMEOUT`]), which is a different kind of process.
 pub fn resolve_with(
     provider: &ProviderConfig,
     env: &dyn Fn(&str) -> Option<String>,
@@ -329,13 +345,22 @@ fn read_store(run: &dyn Fn(&[String]) -> Result<String, String>) -> Result<Crede
         .map(str::to_string)
         .collect();
     let stdout = run(&argv).map_err(|error| {
-        // The fix belongs in the message: a machine without opencode has two
-        // answers, install it or name the key explicitly.
-        format!(
-            "provider `opencode-go`: opencode's credential store: {error}\
-             (install opencode and run `opencode auth login`, or set {GO_ENV}\
-             / `[providers.opencode-go] key_cmd`)"
-        )
+        // A timeout says nothing about whether the stored credential is valid. Do not send the
+        // user through login when the problem is only a slow CLI startup.
+        if error.contains("did not answer within") {
+            format!(
+                "provider `opencode-go`: opencode's credential store could not be read: {error}; \
+                 credential state is unknown (set {GO_ENV} or `[providers.opencode-go] key_cmd` \
+                 to use another source)"
+            )
+        } else {
+            // A machine without opencode has two answers: install it or name the key explicitly.
+            format!(
+                "provider `opencode-go`: opencode's credential store: {error}\
+                 (install opencode and run `opencode auth login`, or set {GO_ENV}\
+                 / `[providers.opencode-go] key_cmd`)"
+            )
+        }
     })?;
     let token = parse_auth_export(&stdout)
         .map_err(|error| format!("provider `opencode-go`: opencode's credential store: {error}"))?;
