@@ -99,6 +99,9 @@ to be used.
 
 Each request's token counts arrive in the stream's `usage` chunk and are
 recorded per step in the `usage` event, so a session's totals are the sum of its log.
+When present, provider `usage.cost` is logged as `cost_usd` and summed in status;
+missing costs remain unknown (never estimated). OpenRouter is asked to include it,
+and OpenCode Go is recorded when its response supplies it.
 
 ## Adding a provider
 

@@ -11,6 +11,9 @@ pub struct Usage {
     pub completion_tokens: u64,
     pub cached_tokens: u64,
     pub cache_write_tokens: u64,
+    /// Provider-reported request charge in USD, when supplied in the response.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowance: Option<Value>,
     /// `compact` for a summarising request, otherwise absent.

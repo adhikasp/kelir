@@ -20,6 +20,7 @@ pub fn test_usage(prompt: u64, completion: u64, cached: u64, kind: Option<&str>)
         completion_tokens: completion,
         cached_tokens: cached,
         cache_write_tokens: 0,
+        cost_usd: None,
         allowance: None,
         kind: kind.map(str::to_string),
     }
@@ -100,6 +101,7 @@ mod tests {
                     completion_tokens: 5,
                     cached_tokens: 4,
                     cache_write_tokens: 2,
+                    cost_usd: Some(0.00125),
                     allowance: None,
                     kind: None,
                 }),
@@ -109,6 +111,7 @@ mod tests {
                 completion_tokens: 60,
                 cached_tokens: 0,
                 cache_write_tokens: 0,
+                cost_usd: None,
                 allowance: None,
                 kind: Some("compact".into()),
             }),

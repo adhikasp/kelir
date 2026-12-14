@@ -1876,23 +1876,20 @@ original commits and reviews remain in git history.
 - A SIGKILL can still leave a grandchild running; a shim's whole tree is in one process group (Unix) or Job Object (Windows) and dies with it (1f16d55).
 - A job's liveness and its recorded start time are both checked: a recycled pid or a zombie is not the shim that wrote a status file (774038f).
 
-## Cost removed (P2C, 2026-11-21)
+## Provider-reported cost (2026-12-14)
 
-The rewrite drops cost tracking rather than carrying it across (#9 decision 3).
-The maintainer's 35 sessions hold 1,925 `usage` events and every one has no
-usable cost, so the price table, its estimates and the `warn_cost` warning were
-display-only. The deviation from the old SPEC is deliberate:
+P2C (2026-11-21) removed price-table estimates because the saved sessions had no
+usable provider costs. Keep that rule for estimates, but record exact reported
+cost when available:
 
-- `usage` events keep `prompt_tokens`, `completion_tokens`, `cached_tokens`,
-  `cache_write_tokens` and `allowance?`; `cost` and `cost_source` are gone with
-  no reader for logs that still have them.
-- The token tally a resumed session folds from `events.jsonl` drives compaction
-  and `warn_prompt_tokens`. The cache-hit ratio stays in `ls`, `status` and job
-  STATUS; no display now claims a dollar amount.
-- `[prices]` and `warn_cost` are ordinary unknown config keys. `src/spend.rs`
-  became `src/usage.rs` with tokens and status only.
-- The built-in delegation skill says children use tokens and shows the
-  cache-hit ratio, not a spend figure.
+- OpenRouter requests ask for `usage.include`; OpenCode Go and other compatible
+  providers are read opportunistically when their usage response contains
+  `cost`.
+- Events store that amount as optional `cost_usd`. A resumed tally sums only
+  reported values and exposes the number of requests that supplied one. Missing
+  amounts stay unknown; old logs remain valid and are not repriced.
+- `[prices]` and `warn_cost` remain removed. No model price table or inferred
+  cost is used.
 
 ## Signed status and child links removed (P2A, 2026-11-21)
 
