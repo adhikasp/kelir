@@ -114,7 +114,14 @@ fn drive(
         out.write_all(bytes).unwrap();
         out.flush().unwrap();
     };
+    let count = |needle: &str| -> usize {
+        String::from_utf8_lossy(&screen.lock().unwrap())
+            .matches(needle)
+            .count()
+    };
     assert!(has("kelir", crate::support::CEILING), "the TUI never drew");
+    let done = "\u{1b}]7501;state=done";
+    let mut done_seen = count(done);
     std::thread::sleep(Duration::from_millis(300));
     for i in 0..turns {
         if resize && i == 1 {
@@ -138,6 +145,19 @@ fn drive(
             has(&format!("ANS{i}"), crate::support::CEILING),
             "turn {i} never answered"
         );
+        let deadline = Instant::now() + crate::support::CEILING;
+        loop {
+            let seen = count(done);
+            if seen > done_seen {
+                done_seen = seen;
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "turn {i} never finished: no done status record"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
     send(b"/quit");
     std::thread::sleep(Duration::from_millis(100));

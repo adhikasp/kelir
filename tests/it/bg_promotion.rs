@@ -30,7 +30,7 @@ fn pid_alive(pid: u32) -> bool {
             .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
             .output();
         match output {
-            Ok(output) => String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()),
+            Ok(output) => String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\"")),
             // No tasklist on this box: fall back to "assume it died", the
             // behavioural checks below are the real proof.
             Err(_) => false,
@@ -789,6 +789,14 @@ async fn a_job_started_from_a_console_less_parent_runs_and_leaves_nothing_behind
         );
         let pid = status["pid"].as_u64().expect("the command's pid") as u32;
         let shim = status["shim"].as_u64().expect("the shim's pid") as u32;
+        // The status file says `exited` when the shim observes the exit; the
+        // process objects can still be winding down on a loaded Windows box.
+        wait_until(
+            "the job's pids to exit after its status says exited",
+            Duration::from_secs(10),
+            || !pid_alive(pid) && !pid_alive(shim),
+        )
+        .await;
         assert!(!pid_alive(pid), "the command outlived its job (pid {pid})");
         assert!(!pid_alive(shim), "the shim outlived its job (pid {shim})");
     }

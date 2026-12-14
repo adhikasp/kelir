@@ -235,14 +235,20 @@ pub(super) fn drive_pty_in_idle_or_turn(
         false
     };
     // The composer shows its first letter capitalised (`hello` is painted as
-    // `Hello`), so the echo check cannot be case-sensitive.
+    // `Hello`) and ConPTY inserts cursor moves between runs, so compare the
+    // visible text with case and whitespace removed.
     let wait_for_echo = |screen: &Arc<Mutex<Vec<u8>>>, needle: &str, limit: Duration| -> bool {
-        let needle = needle.to_lowercase();
+        let compact = |text: &str| -> String {
+            text.chars()
+                .filter(|c| !c.is_whitespace())
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        let needle = compact(needle);
         let deadline = Instant::now() + limit;
         while Instant::now() < deadline {
             let raw = text(screen);
-            if raw.to_lowercase().contains(&needle) || plain(&raw).to_lowercase().contains(&needle)
-            {
+            if compact(&plain(&raw)).contains(&needle) {
                 return true;
             }
             std::thread::sleep(Duration::from_millis(20));
