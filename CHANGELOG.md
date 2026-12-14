@@ -7,6 +7,21 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-15
+
+### Fixed
+
+- Commands that name `pkill` or `pgrep` take the script-file route even when short, so the
+  pattern is not in the shim's or `bash -c`'s argv and cannot signal its own supervising shell.
+- `edit` accepts `overwrite: true` with `new` to replace or create a whole file without matching
+  `old`; a missing file with a non-empty `old` says how to create it, and an `old` that misses
+  names the closest line. The tool schema documents `overwrite`.
+- A shell `unexpected EOF while looking for matching` quoting/backtick error gets its own notice
+  instead of the cut-heredoc hint, and a truncation marker in a successful command's output or
+  source text no longer triggers a false "cut short" notice.
+- The timebox prompt parser ignores retrospective phrases (`last 24h`, `past 30m`, `24h ago`)
+  instead of starting a timebox from them.
+
 ## [0.4.0] - 2026-12-15
 
 ### Added

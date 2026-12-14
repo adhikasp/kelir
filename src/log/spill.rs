@@ -34,33 +34,42 @@ const TRUNCATION_MARKERS: [&str; 3] = [
 
 /// The notice the model gets when its output looks truncated.
 pub fn truncation_notice(text: &str, exit_code: Option<i32>) -> Option<&'static str> {
-    if looks_cut(text, exit_code) {
+    if !looks_cut(text, exit_code) {
+        return None;
+    }
+    // `unexpected EOF while looking for matching` is an unclosed quote or backtick, not a cut
+    // heredoc: the heredoc fix (write the file with `edit`, empty `old`) is the wrong advice for
+    // a syntax error in a one-line command.
+    let quote = text.lines().any(|line| {
+        shell_diagnostic(line) && line.contains("unexpected EOF while looking for matching")
+    });
+    let heredoc = text.lines().any(|line| {
+        shell_diagnostic(line) && (line.contains("here-document") || line.contains("heredoc"))
+    });
+    if quote && !heredoc {
         return Some(
-            "[kelir: your command may have been cut short: write big files with `edit` \
-             (empty `old`) instead of a heredoc, and check the exit code of each command.]",
+            "[kelir: the shell could not parse this command: an unclosed quote or backtick \
+             (\u{27}, \", or \u{60}). Fix the quoting (or write the file with `edit`) and run it again.]",
         );
     }
-    None
+    Some(
+        "[kelir: your command may have been cut short: write big files with `edit` \
+         (empty `old`) instead of a heredoc, and check the exit code of each command.]",
+    )
 }
 
 /// Does this output look like a command that was **cut**, rather than one that merely printed a marker
 /// (: `git grep "unexpected EOF" src` made the model re-read a command that was never cut)?
 fn looks_cut(text: &str, exit_code: Option<i32>) -> bool {
     let failed = exit_code.is_some_and(|code| code != 0);
-    let lines: Vec<&str> = text
-        .lines()
+    text.lines()
         .filter(|line| !line.trim().is_empty())
-        .collect();
-    let start = lines.len().saturating_sub(NOTICE_LINES);
-    lines.iter().enumerate().any(|(index, line)| {
-        if !TRUNCATION_MARKERS
-            .iter()
-            .any(|marker| line.contains(marker))
-        {
-            return false;
-        }
-        shell_diagnostic(line) || failed || index >= start
-    })
+        .any(|line| {
+            TRUNCATION_MARKERS
+                .iter()
+                .any(|marker| line.contains(marker))
+                && (shell_diagnostic(line) || failed)
+        })
 }
 
 /// Is this line a shell's own message about the command (`bash: …`, `sh: -c: line 3: …`) rather than
@@ -83,7 +92,9 @@ fn shell_diagnostic(line: &str) -> bool {
     known || rest.to_ascii_lowercase().starts_with("warning:")
 }
 
-/// How many trailing lines count as "the end" of a command's output when the command succeeded.
+/// How many trailing lines used to count as "the end" of a command's output. Kept for callers
+/// that imported it; `looks_cut` no longer assumes a marker near the tail is a cut, because a
+/// grep, `sed`, or `cat` of source/tests routinely prints one successfully.
 pub const NOTICE_LINES: usize = 3;
 
 /// Line count from a streaming read: newlines, plus one for an unterminated
@@ -533,10 +544,10 @@ mod tests {
         // From a command that failed, a marker anywhere is the notice's case: a
         // failure is at least worth a look at the bytes that ran.
         assert!(truncation_notice(&text, Some(1)).is_some());
-        // A grep hit is not a shell diagnostic, but a marker in a successful command's *last* lines still
-        // counts: the notice is a cheap hint at the tail, and that is enough (the reviewer's wording: "exit
+        // A grep/sed hit is not a shell diagnostic, even in a successful command's last lines:
+        // reading source that quotes the marker must not be told its command was cut.
         let last = ["a", "b", "c", "d", "src/x.rs:1: \"unexpected EOF\""].join("\n");
-        assert!(truncation_notice(&last, Some(0)).is_some());
+        assert_eq!(truncation_notice(&last, Some(0)), None);
     }
 
     /// A cut heredoc is the case the notice is for: the shell says so, it usually still exits 0, and bash
@@ -564,7 +575,14 @@ mod tests {
         // heredoc, so there is no nameless form to detect; see the PR review evidence.
         // The `sh` variant of the same message, without `warning:`.
         let dash = ["sh: -c: line 1: unexpected EOF while looking for matching `\"'"].join("\n");
-        assert!(truncation_notice(&dash, Some(2)).is_some());
+        let notice = truncation_notice(&dash, Some(2)).expect("a shell parse error is noticed");
+        assert!(notice.contains("unclosed quote"), "{notice}");
+        assert!(!notice.contains("heredoc"), "{notice}");
+        assert!(
+            truncation_notice(&early, Some(0))
+                .unwrap()
+                .contains("heredoc")
+        );
         // A failed command's marker, wherever it is.
         let failed = ["a", "b", "boom: unexpected EOF", "more", "tail"].join("\n");
         assert!(truncation_notice(&failed, Some(1)).is_some());
@@ -572,8 +590,16 @@ mod tests {
         // shell's own line: quiet.
         let mid = ["a", "b", "prose: unexpected EOF", "c", "d", "e", "the end"].join("\n");
         assert_eq!(truncation_notice(&mid, Some(0)), None);
-        // A successful command whose last lines carry the marker: a notice.
+        // A successful command whose last lines carry the marker in prose is quiet.
         let tail = ["doing work", "line", "still: unexpected EOF"].join("\n");
-        assert!(truncation_notice(&tail, Some(0)).is_some());
+        assert_eq!(truncation_notice(&tail, Some(0)), None);
+        // Quoting source that contains a shell-style marker line is quiet too (what a read of
+        // `spill.rs` tests prints).
+        let source = [
+            "    fn a_shell_diagnostic_is_noticed() {",
+            "        let dash = [\"sh: -c: line 1: unexpected EOF while looking for matching",
+        ]
+        .join("\n");
+        assert_eq!(truncation_notice(&source, Some(0)), None);
     }
 }

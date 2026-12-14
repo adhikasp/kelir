@@ -1,4 +1,10 @@
 //! Full-screen TUI scroll, resize and restore driven in a real PTY.
+//!
+//! Unix only: on Windows the ConPTY layer owns mouse reporting and the
+//! alternate screen (it consumes `?1000h`/`?1006h` and `?1049l` instead of
+//! passing them to the outer terminal), so neither the wheel-input path nor
+//! the restore-sequence assertions describe what a Windows terminal sees.
+#![cfg(not(windows))]
 #![allow(clippy::pedantic, clippy::nursery)]
 
 use super::tui_output::plain;

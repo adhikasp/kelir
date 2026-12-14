@@ -198,7 +198,7 @@ pub fn specs() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "edit",
-                "description": "Replace exact strings in one file. One change: `old` + `new`. Several: `edits`, applied in order against the evolving text, all or none. Each `old` matches exactly once unless `replace_all`. An empty `old` creates a missing file. Line endings are preserved. Prefer this to a python/sed patch, which can fail with exit 0.",
+                "description": "Replace exact strings in one file. One change: `old` + `new`. Several: `edits`, applied in order against the evolving text, all or none. Each `old` matches exactly once unless `replace_all`. An empty `old` creates a missing file. `overwrite: true` with `new` replaces (or creates) the whole file without matching `old`. Line endings are preserved. Prefer this to a python/sed patch, which can fail with exit 0.",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -207,6 +207,7 @@ pub fn specs() -> Vec<Value> {
                         "old": {"type": "string", "description": "Exact text to replace; empty creates a missing file."},
                         "new": {"type": "string", "description": "Replacement text."},
                         "replace_all": {"type": "boolean", "description": "Replace every occurrence."},
+                        "overwrite": {"type": "boolean", "description": "With `new` only: replace (or create) the whole file without matching `old`."},
                         "edits": {
                             "type": "array",
                             "description": "Several changes, in order; all or none.",

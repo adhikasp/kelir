@@ -602,7 +602,7 @@ pub fn budget_in_prompt(prompt: &str) -> Option<Duration> {
     let lower = prompt.to_lowercase();
     let mut total = 0u64;
     let mut found = false;
-    for (at, number, unit) in quantities(prompt) {
+    for (at, end, number, unit) in quantities(prompt) {
         let short = unit.len() == 1;
         let upper = unit.chars().next().is_some_and(char::is_uppercase);
         // `at` is a byte offset in the original text; lowercasing can change byte
@@ -610,6 +610,22 @@ pub fn budget_in_prompt(prompt: &str) -> Option<Duration> {
         let cued = lower
             .get(..at)
             .is_some_and(|head| CUES.iter().any(|cue| head.contains(cue)));
+        // "the last 24h", "over the past 30m", "24h ago" report the past, not a budget.
+        let retrospective = lower.get(..at).is_some_and(|head| {
+            let head = head.trim_end();
+            ["last", "past", "previous", "prev"].iter().any(|word| {
+                head.ends_with(word)
+                    && !head[..head.len() - word.len()]
+                        .chars()
+                        .next_back()
+                        .is_some_and(char::is_alphanumeric)
+            })
+        }) || lower
+            .get(end..)
+            .is_some_and(|tail| tail.trim_start().starts_with("ago"));
+        if retrospective {
+            continue;
+        }
         // A single upper-case letter is a magnitude (`115M`, `2G`) unless a cue
         // says the phrase is a clock: "within 45M" is 45 minutes.
         if !short && !cued {
@@ -632,8 +648,8 @@ pub fn budget_in_prompt(prompt: &str) -> Option<Duration> {
         .filter(|d| !d.is_zero())
 }
 
-/// Every `<number> <unit>` in `text`, as `(byte offset, number, unit)`.
-fn quantities(text: &str) -> Vec<(usize, u64, String)> {
+/// Every `<number> <unit>` in `text`, as `(start, end, number, unit)` byte offsets and value.
+fn quantities(text: &str) -> Vec<(usize, usize, u64, String)> {
     let bytes = text.as_bytes();
     let mut found = Vec::new();
     let mut at = 0;
@@ -657,7 +673,12 @@ fn quantities(text: &str) -> Vec<(usize, u64, String)> {
         while unit_at < bytes.len() && bytes[unit_at].is_ascii_alphabetic() {
             unit_at += 1;
         }
-        found.push((start, number, text[unit_start..unit_at].to_string()));
+        found.push((
+            start,
+            unit_at,
+            number,
+            text[unit_start..unit_at].to_string(),
+        ));
         at = if unit_at > at { unit_at } else { at + 1 };
     }
     found
@@ -693,7 +714,7 @@ mod tests {
 
     #[test]
     fn a_budget_is_read_the_way_people_write_it() {
-        let cases: [(&str, Option<u64>); 13] = [
+        let cases: [(&str, Option<u64>); 17] = [
             ("research this, you have 30 minutes", Some(1800)),
             ("do x, you have 30 min", Some(1800)),
             ("you've got 1h30m to dig", Some(5400)),
@@ -708,7 +729,13 @@ mod tests {
             ("no clock at all", None),
             ("you have 0 minutes", None),
             ("you have 1h and 1h", Some(7200)),
+            // Retrospective phrases are what happened, not a budget.
+            ("check the last 24h of sessions", None),
+            ("what happened over the past 30m", None),
+            ("summarize the previous 2 hours", None),
+            ("look at the 24h ago window", None),
         ];
+        let cases = cases;
         for (prompt, want) in cases {
             assert_eq!(
                 budget_in_prompt(prompt).map(|d| d.as_secs()),

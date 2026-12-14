@@ -755,10 +755,19 @@ async fn a_job_started_from_a_console_less_parent_runs_and_leaves_nothing_behind
     }
 
     let statuses = || -> Vec<Value> {
+        // One directory per job: `<calls>/<id>/<id>.status`.
         std::fs::read_dir(&bg)
             .into_iter()
             .flatten()
             .flatten()
+            .filter(|job| job.path().is_dir())
+            .flat_map(|job| {
+                std::fs::read_dir(job.path())
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .collect::<Vec<_>>()
+            })
             .filter(|entry| entry.file_name().to_string_lossy().ends_with(".status"))
             .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
             .filter_map(|text| serde_json::from_str::<Value>(&text).ok())

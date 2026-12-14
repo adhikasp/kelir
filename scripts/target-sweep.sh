@@ -79,20 +79,28 @@ case "$min_mb" in
 '' | *[!0-9]*) die "--min-mb must be a whole number of megabytes, not '$min_mb'" ;;
 esac
 
-script_dir=$(cd "$(dirname "$0")" && pwd -P) || die "cannot resolve the script's own directory"
+# Print a directory's absolute, symlink-resolved path in the form git uses for
+# worktree listings. On Windows (Git Bash / MSYS) `pwd -P` prints `/c/...` while
+# `git worktree list` prints `C:/...`; `pwd -W` matches git. Elsewhere it fails
+# and `pwd -P` is the answer.
+abs() {
+	(cd "$1" 2>/dev/null && { pwd -W 2>/dev/null || pwd -P; })
+}
+
+script_dir=$(abs "$(dirname "$0")") || die "cannot resolve the script's own directory"
 if [ -z "$repo" ]; then
 	repo=$(git -C "$script_dir/.." rev-parse --show-toplevel 2>/dev/null) || die "not inside a git checkout (use --repo DIR)"
 fi
-repo=$(cd "$repo" 2>/dev/null && pwd -P) || die "--repo is not a directory: ${repo:-}"
+repo=$(abs "$repo") || die "--repo is not a directory: ${repo:-}"
 git -C "$repo" rev-parse --git-common-dir >/dev/null 2>&1 || die "not a git checkout: $repo"
 
 # The worktree this script runs from is never a candidate: it is the checkout
 # whose target/ the caller may be measuring against, and its own build is the
 # one most likely to be live. The caller's cwd gets the same protection.
-self=$(cd "$script_dir/.." && pwd -P) || exit 2
-cwd_top=$(git -C "$(pwd -P)" rev-parse --show-toplevel 2>/dev/null || true)
+self=$(abs "$script_dir/..") || exit 2
+cwd_top=$(git -C "$(pwd)" rev-parse --show-toplevel 2>/dev/null || true)
 if [ -n "$cwd_top" ]; then
-	cwd_top=$(cd "$cwd_top" && pwd -P)
+	cwd_top=$(abs "$cwd_top")
 fi
 
 # `find -newer` wants a file, and the cut-off has to be computed the same way on
@@ -199,6 +207,8 @@ while IFS= read -r line; do
 	"worktree "*)
 		flush
 		path=${line#worktree }
+		# The directory may be gone (prunable); then keep the path as git gave it.
+		resolved=$(abs "$path" 2>/dev/null) && [ -n "$resolved" ] && path=$resolved
 		locked=0
 		prunable=0
 		;;

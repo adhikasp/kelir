@@ -15,8 +15,13 @@ use super::buildinfra_gate::{bash, repo};
 const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n";
 
 fn fwd(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace(std::path::MAIN_SEPARATOR, "/")
+    // Canonicalize: on a Windows CI runner TEMP is the 8.3 short path
+    // (`C:\Users\RUNNER~1\...`) while the sweep script's `pwd -P` prints the
+    // long name; the lines the script prints must be matched by the real path.
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let text = real.to_string_lossy();
+    let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
+    text.replace(std::path::MAIN_SEPARATOR, "/")
 }
 
 fn text(out: &Output) -> String {

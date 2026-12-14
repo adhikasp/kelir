@@ -127,6 +127,15 @@ pub fn always_script() -> bool {
     cfg!(windows)
 }
 
+/// Commands that name `pkill` or `pgrep` take the file route even when short: the argument
+/// route carries the command text in `bash -c <cmd>` and in the shim's `--cmd` argv, so a
+/// `pkill -f <pattern>` matches its own supervising shell and shim and kills them mid-call
+/// (50 of 75 pkill calls ended `unknown` in the 2026-12 session review).
+fn self_matching(cmd: &str) -> bool {
+    let lower = cmd.to_ascii_lowercase();
+    lower.contains("pkill") || lower.contains("pgrep")
+}
+
 /// Write `cmd` to `dir/<cmd.sh|cmd.bat|cmd.ps1>` and return the path, with the shell args the
 /// shim should run (§[`ShellInput::Script`]).
 pub fn write_script(
@@ -243,7 +252,7 @@ pub fn decide(
         Some(Switch::Posix { .. }) if !raw_cr() => cmd.replace("\r\n", "\n"),
         _ => cmd.to_string(),
     };
-    if !always_file && cmd.len() <= SHELL_CMD_MAX {
+    if !always_file && !self_matching(cmd) && cmd.len() <= SHELL_CMD_MAX {
         return Ok(ShellInput::Argument(cmd.to_string()));
     }
     // An empty command is not worth a file, and `bash cmd.sh` on a file with one newline is not the same
@@ -387,6 +396,23 @@ mod tests {
             assert!(!bat.contains("\r\r"));
             assert!(!bat.contains("\n\n"));
         }
+    }
+
+    #[test]
+    fn pkill_and_pgrep_take_the_file_route_even_when_short() {
+        let dir = temp("pkill");
+        for cmd in ["pkill -f 'uvicorn app.main:app'", "pgrep -af kelir bg-shim"] {
+            match decide(cmd, &bash(), &dir, "", false).unwrap() {
+                ShellInput::Script { path, .. } => {
+                    assert_eq!(path, dir.join(SCRIPT_NAME_UNIX), "{cmd}")
+                }
+                other => panic!("{cmd}: {other:?}"),
+            }
+        }
+        assert_eq!(
+            decide("echo hi", &bash(), &dir, "", false).unwrap(),
+            ShellInput::Argument("echo hi".to_string())
+        );
     }
 
     /// A shell kelir cannot hand a file to is left alone where the argument route is safe (Unix), and

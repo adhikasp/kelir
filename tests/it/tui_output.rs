@@ -92,8 +92,9 @@ pub(super) fn plain(screen: &str) -> String {
                     }
                 }
                 // A differential repaint writes runs at absolute cursor
-                // positions; consecutive runs are separate screen words.
-                if matches!(final_byte, 'H' | 'f' | 'A' | 'B') {
+                // positions; consecutive runs are separate screen words. ConPTY
+                // (Windows) also encodes the run's spaces as CursorForward.
+                if matches!(final_byte, 'H' | 'f' | 'A' | 'B' | 'C' | 'D' | 'G' | 'd') {
                     out.push(' ');
                 }
             }
