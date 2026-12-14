@@ -244,9 +244,9 @@ async fn a_self_spawning_gate_is_bounded_and_gone_after_the_run() {
 /// 1000 sequential `gate` events, never more than the cap alive, no bash ran.
 #[tokio::test]
 async fn a_thousand_gated_tool_calls_in_one_stream() {
-    // Gate reaping is deliberately slow (20 x 25 ms per veto), so the default
-    // count is smaller on slower platforms; REVIEW_N sets an explicit count
-    // for a local stress run.
+    // Each veto still spawns a gate shell, so the default count is smaller
+    // on slower platforms; REVIEW_N sets an explicit count for a local stress
+    // run.
     #[cfg(target_os = "linux")]
     const DEFAULT_N: usize = 80;
     #[cfg(not(target_os = "linux"))]
@@ -277,9 +277,9 @@ before_tool = { name = 'veto', command = \"echo '{\\\"decision\\\":\\\"deny\\\",
 ".to_string();
     let sandbox = Sandbox::new(&config);
     let started = Instant::now();
-    // Gate reaping now takes up to 20 x 25 ms per veto, so 150 calls need
-    // longer than the shared 90 s ceiling; this stress test is about the
-    // stream, not about meeting that ceiling.
+    // A loaded runner can spend longer than the shared 90 s ceiling on 150
+    // sequential gate spawns; this stress test is about the stream, not about
+    // meeting that ceiling.
     let out = sandbox
         .kelir_with_ceiling(
             &mock.base_url(),
