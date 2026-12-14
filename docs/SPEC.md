@@ -558,7 +558,7 @@ about the old provider, not the new one.
   reading `opencode.db`; no OAuth refresh of kelir's own, because opencode rotates the refresh
   token and a second refresher would break the account it shares with kelir. The `opencode`
   executable is found on `PATH` (`.exe`/`.cmd`/`.bat`/`.com` on Windows, a `.cmd` shim through
-  `COMSPEC /C`), run with no console window, no inherited stdin, a 5 s bound and the whole tree
+  `COMSPEC /C`), run with no console window, no inherited stdin, a 30 s bound and the whole tree
   killed by pid if it overruns; its output is never echoed and is read up to 64 MiB, past which
   the read fails with a clear message. The dev box measures the read at
   ~0.33–0.39 s (worst cold ~1.7 s), so session start pays it once, before the first request.
