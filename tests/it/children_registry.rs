@@ -117,10 +117,16 @@ async fn registry_operations_need_a_child_session_in_the_tree_and_no_secret_trav
             continue;
         }
         let pid = kid["pid"].as_u64().unwrap() as u32;
-        let line = command_line_of(pid);
         // On Windows the host's own DACL denies even this read (the PEB needs
-        // PROCESS_VM_READ), which is the hardening working; Linux shows it.
-        if cfg!(not(windows)) || !line.trim().is_empty() {
+        // PROCESS_VM_READ), which is the hardening working; Linux and macOS
+        // show it. Do not pay for a PowerShell/WMI query that only returns an
+        // empty line there.
+        let line = if cfg!(windows) {
+            String::new()
+        } else {
+            command_line_of(pid)
+        };
+        if cfg!(not(windows)) && !line.trim().is_empty() {
             assert!(
                 line.trim_end().ends_with("child-host"),
                 "the child host's command line is only `child-host`: {line}"

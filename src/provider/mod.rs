@@ -296,6 +296,9 @@ impl Client {
         }
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(20))
+            // Streaming chunks are small writes; Nagle would hold them for the
+            // peer's delayed ACK.
+            .tcp_nodelay(true)
             .build()
             .map_err(|error| ProviderError::new(format!("http client: {error}"), false))?;
         Ok(Self {
