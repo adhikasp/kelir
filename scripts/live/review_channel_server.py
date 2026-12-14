@@ -22,6 +22,10 @@ sent = set()
 # inbox offset; one line must never interleave with another.
 write_lock = threading.Lock()
 poll_lock = threading.Lock()
+# Channel notifications are user traffic: an MCP client is only listening for
+# them after the initialize handshake. The poller starts then, so an injected
+# message cannot race ahead of the initialize response and get dropped.
+ready = threading.Event()
 
 
 def send(message):
@@ -40,6 +44,8 @@ def note(kind, **fields):
 
 def poll():
     global offset, last_check
+    if not ready.is_set():
+        return
     now = time.monotonic()
     if now - last_check < 0.05:
         return
@@ -78,6 +84,7 @@ def poll():
 
 
 def tick():
+    ready.wait()
     while True:
         time.sleep(0.05)
         poll()
@@ -109,6 +116,7 @@ def main():
                 "capabilities": {"tools": {}},
                 "serverInfo": {"name": "review-channel", "version": "0"}}})
         elif method == "notifications/initialized":
+            ready.set()
             poll()
         elif method == "tools/list":
             schema = {
