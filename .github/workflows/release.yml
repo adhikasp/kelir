@@ -265,6 +265,7 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+      actions: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -308,3 +309,11 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "kelir $TAG" \
             --notes-file notes.md
+      # crates.io Trusted Publishing rejects workflow_run, and the release was
+      # made with GITHUB_TOKEN (which starts no workflows), so dispatch the
+      # crates-io workflow explicitly; workflow_dispatch is a trusted-publisher
+      # trigger.
+      - name: Publish to crates.io
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run crates-io.yml --repo "$GITHUB_REPOSITORY" --ref "${{ github.event.repository.default_branch }}"
