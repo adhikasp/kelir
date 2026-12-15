@@ -5,7 +5,7 @@ name: crates-io
 # crates.io Trusted Publishing: there is no stored token. The job exchanges a
 # GitHub OIDC token for a short-lived crates.io token. The publisher is set on
 # the crate's crates.io settings page (owner adhikasp, repo kelir, workflow
-# crates-io.yml, environment crates-io).
+# crates-io.yaml, environment crates-io).
 #
 # `release.yml` creates the GitHub Release with the default GITHUB_TOKEN, and
 # events created by that token do not start workflows, so its publish job also

@@ -9,7 +9,7 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ### Added
 
-- Every release is also published to crates.io by `.github/workflows/crates-io.yml`
+- Every release is also published to crates.io by `.github/workflows/crates-io.yaml`
   through a crates.io Trusted Publisher (no stored token), right after the release
   workflow finishes.
 
