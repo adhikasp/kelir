@@ -76,13 +76,12 @@ jobs:
       - name: Doctests
         run: cargo test --doc
 
-  # The suite is mostly waits on sleeps, pipes and child processes, so sharding
-  # it across runners cuts wall time far more than adding threads on one
-  # 4-core box. macOS gets two shards; Linux and Windows get four. Every shard
-  # builds the same targets, so the incremental cache one shard saves is a
-  # full hit for the rest. Use the Intel macOS image: `macos-latest` is arm64,
-  # whose hosted capacity backlog has been cancelling queued jobs after 15
-  # minutes.
+  # The suite is mostly waits on sleeps, pipes and child processes. More jobs
+  # multiply cache downloads and runner setup across the same shared cache
+  # service, so two shards per OS is the sweet spot after the tests were sped
+  # up: one shard's suite now fits in about a minute. Use the Intel macOS
+  # image: `macos-latest` is arm64, whose hosted capacity backlog has been
+  # cancelling queued jobs after 15 minutes.
   test:
     name: ${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }}
     runs-on: ${{ matrix.os }}
@@ -90,16 +89,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, shard: 1, shards: 4, threads: 16 }
-          - { os: ubuntu-latest, shard: 2, shards: 4, threads: 16 }
-          - { os: ubuntu-latest, shard: 3, shards: 4, threads: 16 }
-          - { os: ubuntu-latest, shard: 4, shards: 4, threads: 16 }
-          - { os: macos-15-intel, shard: 1, shards: 2, threads: 8 }
-          - { os: macos-15-intel, shard: 2, shards: 2, threads: 8 }
-          - { os: windows-latest, shard: 1, shards: 4, threads: 16 }
-          - { os: windows-latest, shard: 2, shards: 4, threads: 16 }
-          - { os: windows-latest, shard: 3, shards: 4, threads: 16 }
-          - { os: windows-latest, shard: 4, shards: 4, threads: 16 }
+          - { os: ubuntu-latest, shard: 1, shards: 2, threads: 16 }
+          - { os: ubuntu-latest, shard: 2, shards: 2, threads: 16 }
+          - { os: macos-15-intel, shard: 1, shards: 2, threads: 12 }
+          - { os: macos-15-intel, shard: 2, shards: 2, threads: 12 }
+          - { os: windows-latest, shard: 1, shards: 2, threads: 16 }
+          - { os: windows-latest, shard: 2, shards: 2, threads: 16 }
     steps:
       - uses: actions/checkout@v7
         with:
