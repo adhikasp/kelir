@@ -8,15 +8,15 @@ name: crates-io
 # crates-io.yml, environment crates-io).
 #
 # `release.yml` creates the GitHub Release with the default GITHUB_TOKEN, and
-# events created by that token do not start workflows, so this listens for the
-# release workflow finishing (`workflow_run`) rather than for
-# `release: published`. Pull-request runs of the release workflow are ignored,
-# the version must already have a GitHub Release, and a version that is already
-# on crates.io is a no-op so a retry or a duplicate event is harmless.
+# events created by that token do not start workflows, so its publish job also
+# dispatches this workflow with `gh workflow run`. crates.io rejects the
+# `workflow_run` trigger, so the triggers are `release` (a release made by hand)
+# and `workflow_dispatch` (the release workflow and retries). The version must
+# already have a GitHub Release and be absent from crates.io, so a duplicate
+# dispatch is a no-op.
 on:
-  workflow_run:
-    workflows: [release]
-    types: [completed]
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -31,10 +31,7 @@ env:
 
 jobs:
   publish:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event != 'pull_request')
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'release'
     runs-on: ubuntu-latest
     environment: crates-io
     permissions:
@@ -42,8 +39,6 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
       - name: Decide
         id: plan
