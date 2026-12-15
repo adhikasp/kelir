@@ -146,7 +146,9 @@ Pass `--version vX.Y.Z` / `--dir DIR` (`-Version` / `-Dir` in PowerShell) to pin
 release or choose the directory. To check by hand, download the archive and
 `SHA256SUMS` from the release page and run `sha256sum --check --ignore-missing SHA256SUMS`;
 `gh attestation verify <archive> -R adhikasp/kelir` also checks that the archive was built
-by this repository's release workflow. Building from source needs the nightly pinned in
+by this repository's release workflow. From [crates.io](https://crates.io/crates/kelir) with a
+nightly toolchain (the source uses `#![feature]`; see `rust-toolchain.toml`):
+`cargo install kelir --locked`. Building from source needs the same nightly pinned in
 `rust-toolchain.toml`: `cargo install --git https://github.com/adhikasp/kelir --locked`.
 
 ```sh
@@ -310,8 +312,9 @@ other powerful local tool:
 
 ## Status
 
-kelir is young: version 0.1.0, not yet on crates.io, and dogfooded daily on Linux
-and Windows, with CI on all three platforms. Expect sharp edges and fast change.
+kelir is young, dogfooded daily on Linux and Windows, with CI on all three platforms,
+and every release is published to [crates.io](https://crates.io/crates/kelir). Expect
+sharp edges and fast change.
 
 ## Documentation
 
