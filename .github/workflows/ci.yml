@@ -78,11 +78,12 @@ jobs:
 
   # The suite is mostly waits on sleeps, pipes and child processes, so sharding
   # it across runners cuts wall time far more than adding threads on one
-  # 4-core box. macOS gets two shards; Linux and Windows get four. Every shard
-  # builds the same targets, so the incremental cache one shard saves is a
-  # full hit for the rest. Use the Intel macOS image: `macos-latest` is arm64,
-  # whose hosted capacity backlog has been cancelling queued jobs after 15
-  # minutes.
+  # 4-core box. Every shard builds the same targets, so the incremental cache
+  # one shard saves is a full hit for the rest. macOS gets four shards too:
+  # two Intel shards still spent ~40s in tests each, and cache restore/compile
+  # dominate less than the extra runner minutes. Use the Intel macOS image:
+  # `macos-latest` is arm64, whose hosted capacity backlog has been cancelling
+  # queued jobs after 15 minutes.
   test:
     name: ${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }}
     runs-on: ${{ matrix.os }}
@@ -94,8 +95,10 @@ jobs:
           - { os: ubuntu-latest, shard: 2, shards: 4, threads: 16 }
           - { os: ubuntu-latest, shard: 3, shards: 4, threads: 16 }
           - { os: ubuntu-latest, shard: 4, shards: 4, threads: 16 }
-          - { os: macos-15-intel, shard: 1, shards: 2, threads: 8 }
-          - { os: macos-15-intel, shard: 2, shards: 2, threads: 8 }
+          - { os: macos-15-intel, shard: 1, shards: 4, threads: 8 }
+          - { os: macos-15-intel, shard: 2, shards: 4, threads: 8 }
+          - { os: macos-15-intel, shard: 3, shards: 4, threads: 8 }
+          - { os: macos-15-intel, shard: 4, shards: 4, threads: 8 }
           - { os: windows-latest, shard: 1, shards: 4, threads: 16 }
           - { os: windows-latest, shard: 2, shards: 4, threads: 16 }
           - { os: windows-latest, shard: 3, shards: 4, threads: 16 }
