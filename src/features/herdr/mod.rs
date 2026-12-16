@@ -1,7 +1,7 @@
 //! Herdr's agent status: one OSC 7501 record per status change.
 //! Herdr (the desktop app whose terminals run in `herdr-core`) shows a pane's agent state
 //! from what the program writes to its terminal.
-//! The record this Herdr accepts is exactly
+//! OSC 7501 identifies the app. OSC 0 carries its independently changing title.
 
 pub mod ctx;
 
@@ -39,6 +39,7 @@ pub fn record(state: State) -> String {
     let mut out = String::from(OSC_7501);
     out.push_str("state=");
     out.push_str(state.word());
+    out.push_str(":app=kelir");
     out.push_str(ST);
     out
 }
@@ -173,7 +174,7 @@ mod tests {
         herdr.report(State::Blocked);
         assert_eq!(
             sink_text(&sink),
-            "\u{1b}]7501;state=blocked\u{1b}\\",
+            "\u{1b}]7501;state=blocked:app=kelir\u{1b}\\",
             "the pause word this Herdr accepts"
         );
         // A telegram bridge keeps `blocked` for a pause; it only remaps `done`.

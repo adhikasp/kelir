@@ -120,15 +120,15 @@ impl Session {
             );
             let _ = lock.flush();
         }
+        if let EventBody::SessionTitle { title } = &event.body {
+            self.log.titled = true;
+            self.report_title(title);
+        }
         self.tally.observe(event.seq, &event.body);
         self.log.events.push(event.clone());
         // Name the session from its first prompt: deterministic, no model call.
         if let Some(title) = title {
-            self.log.titled = true;
-            self.record(EventBody::SessionTitle {
-                title: title.clone(),
-            })?;
-            self.report_title(&title);
+            self.record(EventBody::SessionTitle { title })?;
         }
         Ok(event)
     }

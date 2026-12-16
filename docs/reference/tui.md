@@ -31,7 +31,9 @@ on screen before the TUI is not ours to erase.
 
 The session title (a short summary of the first prompt, a `session_title`
 event) fills the facts row and is the terminal/OSC title, so a Herdr pane is
-named after the session; before a first prompt, facts shows only the model.
+named after the session. Each new title replaces the previous one, including
+on resume. OSC 7501 reports `app=kelir` so a tab manager can identify Kelir
+in a split. The host controls tab naming and manual overrides.
 
 ## The banner
 
@@ -160,6 +162,10 @@ empty assistant text between calls) is not prose and splits nothing. The human's
 own words are cyan (ANSI 6) so a long session scans by what was asked — a palette
 that remaps it light loses contrast, which is a reason to change the palette.
 
+Successful `say`, `later`, `view` and `bg` acknowledgements stay in the log.
+Rejected requests remain visible. Image pointers appear as `[image N]` in
+the conversation. Prompt titles use the question, or `Image` for an image alone. Viewing one keeps adjacent tool rows together.
+
 ## Tool lines
 
 A successful call shows only what it did. A failed one adds the exit code
@@ -178,6 +184,10 @@ Every native tool call (`bash`, `edit`, `compact`) requires a short
 settled line, the live `⠹ …` row and headless output — instead of raw
 arguments. The full arguments stay in the log. Otherwise `$ <command>`,
 `edit <path>` or `compact <focus>`. Prose is the only default-weight text.
+
+A promoted call says `background`. When the job settles, one row shows its ID
+and outcome. The agent receives the command and output preview. Use Ctrl-O
+or `/expand last` to inspect the output when the job is the latest call.
 
 ## Markdown
 

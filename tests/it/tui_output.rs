@@ -114,9 +114,7 @@ pub(super) fn plain(screen: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Every OSC 7501 record in a byte stream, exactly as it went out. Herdr
-/// 0.1.21 requires `ESC ] 7501 ; state=<word> ESC \` with nothing else, so the
-/// whole record is the assertion.
+/// Complete OSC 7501 records, including the app identity.
 pub(super) fn herdr_records(screen: &str) -> Vec<String> {
     let mut records = Vec::new();
     let mut rest = screen;
@@ -503,4 +501,177 @@ async fn kelir_tui_refuses_a_task_before_it_opens_the_terminal() {
         run.stderr
     );
     assert_eq!(mock.request_count(), 0, "nothing was sent to a provider");
+}
+
+#[test]
+fn compact_activity() {
+    use kelir::features::{attachments, bg};
+    use kelir::log::event::*;
+    let mut app = new_app();
+    let path = "attachments/1-clipboard.png";
+    let prompt = format!(
+        "{} Why is the preview blank?",
+        attachments::pointer(path, Some((1280, 720)), 8192)
+    );
+    app.push_user(&prompt);
+    let mut send = |body| app.apply(tui::View::Log(LogEvent::new(1, body)));
+    send(EventBody::User {
+        text: Payload::text(prompt.clone()),
+        from: "tui".into(),
+        delivery: "next".into(),
+        attachments: vec![json!(path)],
+    });
+    send(EventBody::SessionTitle {
+        title: title_from_prompt(&prompt),
+    });
+    for (name, from, boundary) in [("say", "tui", "queued"), ("view", "tool", "now")] {
+        send(EventBody::Verb {
+            name: name.into(),
+            from: from.into(),
+            boundary: boundary.into(),
+            args: json!({}).into(),
+            error: None,
+        });
+    }
+    for (id, label, outcome) in [
+        ("1", "Inspect the screenshot", "ok"),
+        ("2", "Build the preview", "promoted"),
+    ] {
+        send(call_start(
+            id,
+            "tool",
+            CallInfo {
+                name: "bash".into(),
+                input: Some(json!({"description":label}).into()),
+                ..Default::default()
+            },
+        ));
+        send(call_settle(id, "tool", outcome, CallSettle::default()));
+        if id == "1" {
+            send(EventBody::Source {
+                kind: "attachment".into(),
+                name: path.into(),
+                path: Some(path.into()),
+                text: None,
+            });
+        }
+    }
+    let mut job = bg::Status::new(
+        "2",
+        "bash",
+        "npm run build",
+        std::path::Path::new("calls/2/out"),
+    );
+    job.state = "cancelled".into();
+    send(bg::started_body(&job));
+    send(bg::settled_body(&job));
+    send(EventBody::User {
+        text: Payload::text(bg::wake_text(&job)),
+        from: "job".into(),
+        delivery: "next".into(),
+        attachments: vec![],
+    });
+    let screen = render_into(&mut app, 72, 24);
+    assert_eq!(screen.matches("› [image 1]").count(), 1);
+    assert!(screen.contains("Inspect the screenshot\n  Build the preview"));
+    assert!(screen.contains("Background job 2"));
+    assert!(screen.contains("cancelled"));
+    assert_eq!(app.status.title, "Why is the preview blank?");
+    assert_eq!(app.last_call().unwrap().out_path, "calls/2/out");
+    for noise in [
+        "attachments/",
+        "»",
+        "null",
+        "command:",
+        "npm run",
+        "output:",
+        "✗",
+    ] {
+        assert!(!screen.contains(noise), "{screen}");
+    }
+}
+
+#[test]
+fn background_output_is_available_on_demand_while_a_tool_runs() {
+    use kelir::features::bg;
+    use kelir::log::event::*;
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out");
+    std::fs::write(&out, "build details").unwrap();
+    for (state, exit, verdict) in [
+        ("exited", Some(0), "done"),
+        ("exited", Some(7), "exit 7"),
+        ("lost", None, "lost"),
+    ] {
+        let mut app = new_app();
+        let mut job = bg::Status::new("bg_1", "job", "build", &out);
+        job.state = state.into();
+        job.exit_code = exit;
+        for body in [
+            call_start("tool", "tool", CallInfo::default()),
+            bg::settled_body(&job),
+            EventBody::User {
+                text: Payload::text(bg::wake_text(&job)),
+                from: "job".into(),
+                delivery: "next".into(),
+                attachments: vec![],
+            },
+        ] {
+            app.apply(tui::View::Log(LogEvent::new(1, body)));
+        }
+        assert_eq!(app.status.running, 1);
+        let screen = render_at(&mut app, 32);
+        assert!(
+            screen
+                .lines()
+                .any(|line| line.contains("Background") && line.contains(verdict)),
+            "{screen}"
+        );
+        assert!(!screen.contains("build details"));
+        app.expand(None);
+        assert!(snapshot(&mut app).contains("build details"));
+    }
+}
+
+#[test]
+fn chips_survive_replay_and_refused_views_are_visible() {
+    use kelir::log::event::*;
+    let mut app = new_app();
+    let prompt = "[image: attachments/2-a.png] [image: attachments/3-b.png] [image: example]";
+    for body in [
+        EventBody::User {
+            text: Payload::text(prompt),
+            from: "ctl".into(),
+            delivery: "now".into(),
+            attachments: vec![],
+        },
+        EventBody::Verb {
+            name: "view".into(),
+            from: "tool".into(),
+            boundary: "rejected".into(),
+            args: json!({}).into(),
+            error: Some("missing image".into()),
+        },
+    ] {
+        app.apply(tui::View::Log(LogEvent::new(1, body)));
+    }
+    let screen = snapshot(&mut app);
+    assert!(screen.contains("› [image 2] [image 3] [image: example]"));
+    assert!(screen.contains("missing image"));
+}
+
+#[test]
+fn newer_session_titles_reach_the_footer_and_the_terminal() {
+    use kelir::log::event::*;
+    let mut app = new_app();
+    for (seq, title) in [(1, "First question"), (2, "Preview layout")] {
+        app.apply(tui::View::Log(LogEvent::new(
+            seq,
+            EventBody::SessionTitle {
+                title: title.into(),
+            },
+        )));
+        assert_eq!(app.take_status_records(), [format!("\x1b]0;{title}\x1b\\")]);
+        assert!(facts_row(&snapshot(&mut app)).contains(title));
+    }
 }

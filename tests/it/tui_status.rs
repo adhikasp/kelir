@@ -47,8 +47,8 @@ async fn the_tui_reports_an_error_to_herdr() {
     assert_eq!(
         herdr_records(&run.screen),
         vec![
-            "\u{1b}]7501;state=working\u{1b}\\".to_string(),
-            "\u{1b}]7501;state=error\u{1b}\\".to_string(),
+            "\u{1b}]7501;state=working:app=kelir\u{1b}\\".to_string(),
+            "\u{1b}]7501;state=error:app=kelir\u{1b}\\".to_string(),
         ],
         "screen: {:?}",
         run.screen
@@ -99,8 +99,8 @@ async fn the_tui_reports_a_paused_turn_to_herdr() {
     assert_eq!(
         herdr_records(&run.screen),
         vec![
-            "\u{1b}]7501;state=working\u{1b}\\".to_string(),
-            "\u{1b}]7501;state=blocked\u{1b}\\".to_string(),
+            "\u{1b}]7501;state=working:app=kelir\u{1b}\\".to_string(),
+            "\u{1b}]7501;state=blocked:app=kelir\u{1b}\\".to_string(),
         ],
         "a provider pause waits for a human too: screen {:?}",
         run.screen
@@ -251,8 +251,8 @@ async fn the_tui_reports_a_pause_to_herdr_as_blocked() {
     assert_eq!(
         herdr_records(&run.screen),
         vec![
-            "\u{1b}]7501;state=working\u{1b}\\".to_string(),
-            "\u{1b}]7501;state=blocked\u{1b}\\".to_string(),
+            "\u{1b}]7501;state=working:app=kelir\u{1b}\\".to_string(),
+            "\u{1b}]7501;state=blocked:app=kelir\u{1b}\\".to_string(),
         ],
         "a pause is not `idle`: it waits for a human; screen: {:?}",
         run.screen

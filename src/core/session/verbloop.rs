@@ -292,11 +292,6 @@ impl Session {
                     let Some(text) = self.gates_prompt(text, &from).await? else {
                         return Ok(());
                     };
-                    // A message from anywhere but this UI gets echoed, so a
-                    // steering `ctl say` is visible in the pane it steers.
-                    if pending.from != "tui" {
-                        self.ui_note(format!("› {}", crate::util::one_line_visible(&text, 200)));
-                    }
                     // The text carries the pointers; the list carries the paths they name, so a reader (and a
                     // later tool) can see which images a message was about without parsing prose .
                     let attachments = crate::features::attachments::paths_in(&text)

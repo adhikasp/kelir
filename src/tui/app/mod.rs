@@ -282,6 +282,14 @@ impl App {
 
     /// Set the title from the session log (a resumed session already has one).
     pub fn set_title(&mut self, title: String) {
+        // Older logs clipped the raw pointer before the question.
+        let title = if title.starts_with("[image: attachments/") && !title.contains(']') {
+            "Image".to_string()
+        } else {
+            crate::features::attachments::prompt_subject(&title)
+                .trim()
+                .to_owned()
+        };
         self.status.title = title.clone();
         self.status_records.push(herdr::title_record(&title));
     }

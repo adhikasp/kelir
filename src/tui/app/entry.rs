@@ -41,7 +41,7 @@ impl App {
     /// counter that suppresses the log copy (attach has no local echo).
     pub(super) fn push_user_row(&mut self, text: &str) {
         self.speak(Speaker::You);
-        for line in text.lines() {
+        for line in crate::features::attachments::display_prompt(text).lines() {
             self.append(Entry::User(line.to_string()));
         }
     }
@@ -210,9 +210,11 @@ impl App {
             }
             Live::Reply(response) => {
                 if response.ok {
-                    let quiet = matches!(response.verb.as_deref(), Some("say" | "later" | "model"))
-                        || (response.verb.as_deref() == Some("stop")
-                            && response.applies.as_deref() == Some("dropped"));
+                    let quiet = matches!(
+                        response.verb.as_deref(),
+                        Some("say" | "later" | "model" | "view" | "bg")
+                    ) || (response.verb.as_deref() == Some("stop")
+                        && response.applies.as_deref() == Some("dropped"));
                     if !quiet {
                         let verb = response.verb.unwrap_or_else(|| "verb".into());
                         let applies = response.applies.unwrap_or_else(|| "queued".into());
@@ -252,8 +254,17 @@ impl App {
                 self.status.provider = provider.clone();
                 self.status.model = model.clone();
             }
-            EventBody::User { text, delivery, .. } => {
+            EventBody::User {
+                text,
+                from,
+                delivery,
+                ..
+            } => {
                 let text = payload_text(text);
+                // The preceding bg settlement owns the row and its expandable output.
+                if from == "job" && text.starts_with("[bg job ") && text.contains("\noutput: ") {
+                    return;
+                }
                 if let Some(index) = self
                     .own_user_echoes
                     .iter()
@@ -261,7 +272,7 @@ impl App {
                 {
                     self.own_user_echoes.remove(index);
                 } else if !text.is_empty() {
-                    self.push_user_row(&text);
+                    self.push_user_row(&commands::echo_row(&text, ""));
                 }
             }
             EventBody::StepStarted {
@@ -329,12 +340,15 @@ impl App {
                     .tool_started(now, &view::call_label(&start.info.name, &input));
             }
             EventBody::CallSettled(settle) => {
-                let (name, input) = self
-                    .call_starts
-                    .remove(&settle.id)
-                    .unwrap_or_else(|| (settle.kind.clone(), serde_json::Value::Null));
-                self.status.running = self.status.running.saturating_sub(1);
-                self.activity.tool_settled(now);
+                let (name, input) = if settle.kind == "tool" {
+                    self.status.running = self.status.running.saturating_sub(1);
+                    self.activity.tool_settled(now);
+                    self.call_starts
+                        .remove(&settle.id)
+                        .unwrap_or_else(|| (settle.kind.clone(), serde_json::Value::Null))
+                } else {
+                    (settle.kind.clone(), serde_json::Value::Null)
+                };
                 self.call_ordinal += 1;
                 let tail = settle.tail.clone().unwrap_or_else(|| {
                     settle
@@ -346,8 +360,22 @@ impl App {
                 let call = CallLine {
                     ordinal: self.call_ordinal,
                     name: name.clone(),
-                    head: view::call_head(&name, &input),
-                    outcome: settle.outcome.clone(),
+                    head: if settle.kind == "bg" {
+                        format!("Background job {}", settle.id)
+                    } else if input.is_null() {
+                        format!("{name} {}", settle.id)
+                    } else {
+                        view::call_head(&name, &input)
+                    },
+                    outcome: if settle.kind == "bg" {
+                        match settle.state.as_deref().unwrap_or(&settle.outcome) {
+                            "exited" => "ok".into(),
+                            "cancelled" => "stopped".into(),
+                            state => state.into(),
+                        }
+                    } else {
+                        settle.outcome.clone()
+                    },
                     exit_code: settle.exit_code,
                     bytes: settle.bytes.unwrap_or_default(),
                     lines: settle.lines.unwrap_or_default(),
@@ -414,6 +442,7 @@ impl App {
                 };
                 self.push_text(&text);
             }
+            EventBody::Source { kind, .. } if kind == "attachment" => {}
             EventBody::Source {
                 kind,
                 name,
@@ -440,7 +469,7 @@ impl App {
                     }
                     (None, None) => "in context".to_string(),
                 };
-                self.push_text(&format!("· {kind} {name}: {detail}"));
+                self.push_dim_text(&format!("  {kind} {name}: {detail}"));
             }
             EventBody::Verb {
                 name,
@@ -455,8 +484,11 @@ impl App {
                     self.activity
                         .failed(now, &crate::util::one_line_visible(&message, 60));
                     self.append(Entry::Error(format!("kelir: {message}")));
-                } else if !matches!(name.as_str(), "status" | "observe" | "model") {
-                    self.push_text(&format!("» {name} ({from}) · {boundary}"));
+                } else if !matches!(
+                    name.as_str(),
+                    "status" | "observe" | "model" | "say" | "later" | "view" | "bg"
+                ) {
+                    self.push_dim_text(&format!("  {name} ({from}) · {boundary}"));
                 }
             }
             EventBody::SessionEnded { reason } => {

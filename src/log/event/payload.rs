@@ -17,7 +17,8 @@ pub fn now_ts() -> String {
 
 /// A session's title, derived deterministically from its first prompt.
 pub fn title_from_prompt(prompt: &str) -> String {
-    let first = after_envelope(prompt)
+    let visible = crate::features::attachments::prompt_subject(after_envelope(prompt));
+    let first = visible
         .lines()
         .find(|line| !line.trim().is_empty())
         .unwrap_or("");

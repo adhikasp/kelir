@@ -81,13 +81,17 @@ impl CallLine {
     /// A failure is an error outcome or a non-zero exit; a cancelled call is
     /// not a failure (the human asked for it).
     pub fn failed(&self) -> bool {
-        !self.cancelled() && (self.outcome != "ok" || self.exit_code.is_some_and(|code| code != 0))
+        !self.cancelled()
+            && self.outcome != "promoted"
+            && (self.outcome != "ok" || self.exit_code.is_some_and(|code| code != 0))
     }
 
     /// Only outcomes that need attention have a right-hand verdict.
     pub fn verdict(&self, theme: Theme) -> String {
         let mut parts = Vec::new();
-        if self.failed() {
+        if self.outcome == "promoted" {
+            parts.push("background".into());
+        } else if self.failed() {
             if let Some(code) = self.exit_code {
                 parts.push(format!("{} exit {code}", theme.glyphs.error()));
             } else {
@@ -95,6 +99,8 @@ impl CallLine {
             }
         } else if self.cancelled() {
             parts.push(format!("{} cancelled", theme.glyphs.stopped()));
+        } else if self.name == "bg" {
+            parts.push("done".into());
         }
         parts.join(" · ")
     }
