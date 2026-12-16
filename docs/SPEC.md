@@ -300,6 +300,13 @@ No shell reimplementation. **A call running past 10 minutes is promoted to the b
 killed** (outcome `promoted`; work in flight is never destroyed by a clock). A later optional
 `supervised` mode can use the agshell brush-core trap trick to see inside loops and subshells.
 
+On Linux under a user systemd manager, the bg shim wraps each command tree in a transient user
+scope (`systemd-run --scope --collect`) with `MemoryHigh` / `MemoryMax` / `MemorySwapMax` (defaults
+`4G` / `6G` / `2G`; `KELIR_TOOL_MEMORY_*` overrides or `off`). The kernel or `systemd-oomd` then
+kills only that call's scope, not the whole slice that holds every Herdr pane; the shim stays
+outside the scope and still writes the call's status. Without a reachable user manager the
+command runs directly, as on macOS and Windows.
+
 ## Big outputs
 
 Any tool result over **10 KB** reaches the model as a notice instead: byte and line counts, the

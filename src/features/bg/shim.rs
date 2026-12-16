@@ -146,23 +146,30 @@ pub async fn shim_main(args: BgShimArgs) -> u8 {
             }
         },
     };
-    let mut command = crate::sys::runner::tokio_command(&argv[0]);
+    let mut program_args = Vec::new();
     match &shell_input {
         crate::sys::shell::ShellInput::Argument(cmd) => {
-            command.args(&argv[1..]).arg(cmd);
+            program_args.extend_from_slice(&argv[1..]);
+            program_args.push(cmd.clone());
         }
         crate::sys::shell::ShellInput::Script { path, keep_switch } => {
             // The switch is kept for a shell that needs one even with a file (`cmd.exe /C <script>`, `pwsh -File
             // <script>`): dropping `/C` starts an interactive cmd.exe, which runs nothing and exits 0.
             let rest =
                 crate::sys::shell::script_args(&args.shell_args, keep_switch.as_deref(), path);
-            command.args(&rest);
+            program_args.extend(rest);
             // A reader of the status file (and the model, in a `bg` report) gets a reference, never a 40 KB
             // command; `cmd.sh` has the bytes.
             status.cmd = crate::util::truncate_chars(args.cmd.trim(), 300);
             status.cmd_path = Some(path_string(path));
         }
     }
+    // On Linux with a user systemd manager this puts just the command tree in a
+    // transient memory-limited scope; systemd-oomd then kills that scope and not
+    // the whole `app.slice`, while the shim stays alive to write the status.
+    let (program, program_args) = crate::sys::scope::wrap(argv[0].clone(), program_args);
+    let mut command = crate::sys::runner::tokio_command(&program);
+    command.args(&program_args);
     command
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::from(out_file))
@@ -255,7 +262,7 @@ pub async fn shim_main(args: BgShimArgs) -> u8 {
     loop {
         if let Ok(Some(exit)) = child.try_wait() {
             status.state = STATE_EXITED.into();
-            status.exit_code = exit.code();
+            status.exit_code = exit_code(&exit);
             status.finished = Some(crate::log::event::now_ts());
             if let Err(error) = status.write(&status_file) {
                 eprintln!("kelir bg-shim: cannot write the status file: {error}");
@@ -456,10 +463,35 @@ pub(crate) fn kill_tree(pid: u32, job: &Option<String>) {
     }
 }
 
+/// The command's exit code as a shell reports it: a process killed by a
+/// signal is 128 + the signal, never `None` (which the bash tool cannot tell
+/// from a missing status and would otherwise mask with the shim's own 0).
+fn exit_code(status: &std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        status
+            .code()
+            .or_else(|| status.signal().map(|signal| 128 + signal))
+    }
+    #[cfg(not(unix))]
+    {
+        status.code()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write as _;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signaled_exit_is_the_shell_code_not_a_missing_status() {
+        use std::os::unix::process::ExitStatusExt as _;
+        let signaled = std::process::ExitStatus::from_raw(9);
+        assert_eq!(exit_code(&signaled), Some(137));
+    }
 
     #[test]
     fn output_handles_are_writable_by_both_streams() {

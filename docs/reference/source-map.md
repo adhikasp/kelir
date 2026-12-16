@@ -83,6 +83,7 @@ a file is missing or an entry is stale.
 |---|---|
 | `src/sys/mod.rs` | the process boundary: the only way `src/` starts a process |
 | `src/sys/runner.rs` | the one child runner (the only `Command::new` in `src/`) |
+| `src/sys/scope.rs` | Linux per-command systemd scope with memory limits |
 | `src/sys/shell.rs` | how a command reaches the shell: as an argument or a script file |
 | `src/sys/signals.rs` | Ctrl-C / SIGTERM as the session's own `stop` |
 | `src/sys/proc/mod.rs` | tool-child process grouping, so a stop kills the whole tree |

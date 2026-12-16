@@ -17,3 +17,6 @@ mod tools_bg_promotion;
 
 #[path = "tools_bg_processes.rs"]
 mod tools_bg_processes;
+
+#[path = "tools_scope.rs"]
+mod tools_scope;
