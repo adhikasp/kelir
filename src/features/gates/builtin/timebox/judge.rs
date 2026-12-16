@@ -70,12 +70,15 @@ pub fn body(model: &str, input: &JudgeInput) -> serde_json::Value {
     let mut criteria = serde_json::Map::new();
     criteria.insert(
         "none".into(),
-        serde_json::json!("No message sets a time budget."),
+        serde_json::json!("No message tells the agent how long it may work."),
     );
     for (index, _) in input.messages.iter().enumerate() {
         criteria.insert(
             format!("m{}", index + 1),
-            serde_json::json!(format!("Message {} sets the time budget.", index + 1)),
+            serde_json::json!(format!(
+                "Message {} tells the agent how long it may work.",
+                index + 1
+            )),
         );
     }
     let mut state = String::new();
@@ -101,7 +104,7 @@ pub fn body(model: &str, input: &JudgeInput) -> serde_json::Value {
         "governs".into(),
         serde_json::json!({
             "type": "choice",
-            "instructions": "One of these messages may set a time budget on the work. Which message, if any, sets the budget that governs now? A later message that states its own budget replaces an earlier one; a later message that only steers, corrects or adds context keeps the earlier budget running.",
+            "instructions": "A time budget is the person telling the agent how long it may keep working (for example \"you have 30 minutes\" or \"timebox 1 hour\"). Which message, if any, states the budget that governs now? A duration that is part of the task's subject (a video timestamp, a clip or excerpt length such as \"truncate the first 1 minute 30s\", a rule name, a price, a count, \"the last 24h\") is NOT a time budget on the work. A later message that states its own budget replaces an earlier one; a later message that only steers, corrects or adds context keeps the earlier budget running.",
             "criteria": criteria,
         }),
     );
@@ -109,7 +112,7 @@ pub fn body(model: &str, input: &JudgeInput) -> serde_json::Value {
         "budget".into(),
         serde_json::json!({
             "type": "choice",
-            "instructions": "How long is the budget that governs? Money amounts, counts, versions and product names are not durations.",
+            "instructions": "How long is the time budget that governs? Choose the bucket for the stated budget only. Money amounts, counts, versions, product names and durations that are part of the task's subject are not durations of the work.",
             "criteria": budgets,
         }),
     );
@@ -146,7 +149,11 @@ pub fn body(model: &str, input: &JudgeInput) -> serde_json::Value {
 }
 
 /// Read one decisions answer into a [`Reading`]. A missing, refused or untyped
-/// answer is "not answered", never a verdict.
+/// answer is "not answered", never a verdict, and so is a choice the model was
+/// not sure of: the API always names some choice key even when the question does
+/// not apply (a flat spread over seventeen buckets for a prompt with no clock).
+pub const MIN_CHOICE_CONFIDENCE: f64 = 0.5;
+
 pub fn parse_answers(value: &serde_json::Value) -> Reading {
     let answers = value.get("answers");
     let choice = |question: &str| -> Option<(String, f64)> {
@@ -163,8 +170,8 @@ pub fn parse_answers(value: &serde_json::Value) -> Reading {
             .unwrap_or(0.0);
         Some((pick, p))
     };
-    let governs = choice("governs");
-    let budget = choice("budget");
+    let governs = choice("governs").filter(|(_, p)| *p >= MIN_CHOICE_CONFIDENCE);
+    let budget = choice("budget").filter(|(_, p)| *p >= MIN_CHOICE_CONFIDENCE);
     let movement = choice("move").map(|(pick, _)| pick);
     let done = answers
         .and_then(|a| a.get("done"))
@@ -349,6 +356,10 @@ mod tests {
             .unwrap_or_default();
         assert!(governs.contains("replaces"), "{governs}");
         assert!(governs.contains("only steers"), "{governs}");
+        assert!(
+            governs.contains("NOT a time budget"),
+            "a duration in the task's subject is not a clock: {governs}"
+        );
         let budget = body["questions"]["budget"]["instructions"]
             .as_str()
             .unwrap_or_default();
@@ -453,11 +464,41 @@ mod tests {
         // A key the model made up supplies no window, so the parser decides.
         let made_up = answers(serde_json::json!({
             "answers": {
-                "governs": {"type": "choice", "choice": "m1"},
+                "governs": {"type": "choice", "choice": "m1",
+                            "probabilities": {"m1": 0.9}},
                 "budget": {"type": "choice", "choice": "twelve_minutes"}
             }
         }));
         assert_eq!(made_up.budget, None);
         assert_eq!(made_up.source, Some(1));
+    }
+
+    #[test]
+    fn a_unsure_or_flat_answer_is_no_window() {
+        // The free decider always names a bucket even when no message set a
+        // clock; on this turn its top bucket held only 0.18 of the spread and
+        // the gate still made it a 4h/90m/12h timebox. A choice below half
+        // probability is not an answer.
+        let flat = answers(serde_json::json!({
+            "answers": {
+                "governs": {"type": "choice", "choice": "m1",
+                            "probabilities": {"m1": 0.84, "none": 0.16}},
+                "budget": {"type": "choice", "choice": "n60",
+                           "probabilities": {"n60": 0.18, "n90": 0.10},
+                           "confidence": 0.13}
+            }
+        }));
+        assert_eq!(flat.budget, None, "a flat budget spread is no clock");
+        // An unsure "this message sets the budget" is no answer either.
+        let unsure = answers(serde_json::json!({
+            "answers": {
+                "governs": {"type": "choice", "choice": "m1",
+                            "probabilities": {"m1": 0.35, "none": 0.65}},
+                "budget": {"type": "choice", "choice": "n30",
+                           "probabilities": {"n30": 0.99}}
+            }
+        }));
+        assert_eq!(unsure.source, None);
+        assert_eq!(unsure.budget, None);
     }
 }

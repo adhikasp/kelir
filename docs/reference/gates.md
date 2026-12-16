@@ -136,13 +136,18 @@ is ignored with a warning).
      `ts` of the message the model named, so a mid-turn "also check Indonesia"
      does not restart a 30-minute window that started at the first prompt.
      Not English-specific and not fooled by numbers that are not durations
-     (`115M, 200M and 340M` IDR is not 655 minutes).
+     (`115M, 200M and 340M` IDR is not 655 minutes) or by a duration that is the
+     task's subject ("truncate the first 1 minute 30s" is not a clock on the
+     work). A choice answer whose probability is below 0.5 is not an answer: the
+     decider always names some bucket, so a flat spread over the buckets leaves
+     no window.
    - **Cost and failure:** the default model is free and takes ~0.6 s. A call
      that fails, answers `http 4xx/5xx`, or exceeds `timeout_ms` is recorded as a
      gate `error` and the gate falls back to the text parser, then to `duration`
      (which `only_when_asked` turns off). `parser = "text"` skips the call
-     entirely: a phrase is then a clock when it uses a short unit or follows
-     "you have"/"you've got"/"timebox"/"within", so "the 5 minute rule" stays a
+     entirely: a phrase is then a clock when it follows "you have"/"you've
+     got"/"timebox"/"within" or the message is only a duration like `1h30m`, so
+     "the first 1 minute 30s" is task content, "the 5 minute rule" stays a
      topic and `115M` is money.
    - **An honest early end:** if `done` is at least `stop_when_done` and a quarter
      of the window has run, the turn ends early and the reason says `ended

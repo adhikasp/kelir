@@ -589,10 +589,11 @@ fn human(duration: Duration) -> String {
 
 /// The budget a prompt states, as a person means it.
 ///
-/// A phrase counts when its unit is the short form (`30m`, `90s`, `2h`), or when
-/// one of [`CUES`] comes before it, so "you have 30 minutes" is a clock and
-/// "explain the 5 minute rule" is a topic. Several phrases add up (`1h30m`); a
-/// bare number with no unit is not a duration and is skipped.
+/// A phrase counts when one of [`CUES`] comes before it (`you have 30 minutes`,
+/// `timebox: 90s`), or when the prompt is nothing but durations (`1h30m`), so
+/// "explain the 5 minute rule" is a topic and "truncate the first 1 minute 30s"
+/// is task content. Several phrases add up; a bare number with no unit is not a
+/// duration and is skipped.
 ///
 /// The unit is read **before** the text is lowercased: `115M` is 115 million, not
 /// 115 minutes, and a single upper-case letter is a money or size marker unless a
@@ -600,9 +601,13 @@ fn human(duration: Duration) -> String {
 /// timebox (2026-12-01).
 pub fn budget_in_prompt(prompt: &str) -> Option<Duration> {
     let lower = prompt.to_lowercase();
+    let spans = quantities(prompt);
+    // A prompt that is nothing but durations ("1h30m") is a budget by itself:
+    // there is no sentence for the number to be part of.
+    let bare = only_durations(prompt, &spans);
     let mut total = 0u64;
     let mut found = false;
-    for (at, end, number, unit) in quantities(prompt) {
+    for (at, end, number, unit) in spans {
         let short = unit.len() == 1;
         let upper = unit.chars().next().is_some_and(char::is_uppercase);
         // `at` is a byte offset in the original text; lowercasing can change byte
@@ -626,11 +631,14 @@ pub fn budget_in_prompt(prompt: &str) -> Option<Duration> {
         if retrospective {
             continue;
         }
-        // A single upper-case letter is a magnitude (`115M`, `2G`) unless a cue
-        // says the phrase is a clock: "within 45M" is 45 minutes.
-        if !short && !cued {
+        // A duration is a clock only when a cue introduces it or the whole
+        // prompt is durations; otherwise it is the task's subject ("truncate
+        // the first 1 minute 30s", "the 5 minute rule"), not a limit on work.
+        if !cued && !bare {
             continue;
         }
+        // A single upper-case letter is a magnitude (`115M`, `2G`) unless a cue
+        // says the phrase is a clock: "within 45M" is 45 minutes.
         if upper && short && !cued {
             continue;
         }
@@ -684,6 +692,23 @@ fn quantities(text: &str) -> Vec<(usize, usize, u64, String)> {
     found
 }
 
+/// Whether nothing but durations, spacing and punctuation is left once the
+/// quantity spans are removed ("1h30m" yes, "truncate the first 30s" no).
+fn only_durations(text: &str, spans: &[(usize, usize, u64, String)]) -> bool {
+    let mut rest = String::new();
+    let mut at = 0usize;
+    for (start, end, _, _) in spans {
+        if let Some(chunk) = text.get(at..*start) {
+            rest.push_str(chunk);
+        }
+        at = *end;
+    }
+    if let Some(chunk) = text.get(at..) {
+        rest.push_str(chunk);
+    }
+    !rest.chars().any(char::is_alphanumeric)
+}
+
 /// `duration` from the config: a string as a person writes it, or integer seconds.
 fn parse_value(value: &toml::Value) -> Result<Duration, String> {
     match value {
@@ -714,7 +739,7 @@ mod tests {
 
     #[test]
     fn a_budget_is_read_the_way_people_write_it() {
-        let cases: [(&str, Option<u64>); 17] = [
+        let cases: [(&str, Option<u64>); 21] = [
             ("research this, you have 30 minutes", Some(1800)),
             ("do x, you have 30 min", Some(1800)),
             ("you've got 1h30m to dig", Some(5400)),
@@ -734,6 +759,14 @@ mod tests {
             ("what happened over the past 30m", None),
             ("summarize the previous 2 hours", None),
             ("look at the 24h ago window", None),
+            // A duration that is the task's subject is not a clock on the work.
+            (
+                "Can you just do the first 1 minute 30s, feed the model that. Just truncate the rest",
+                None,
+            ),
+            ("truncate the clip at 30s", None),
+            ("show me the 90s intro", None),
+            ("summarize the 10:00 to 20:00 part", None),
         ];
         for (prompt, want) in cases {
             assert_eq!(

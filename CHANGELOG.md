@@ -7,6 +7,17 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- The timebox gate no longer invents a clock out of a task-content duration: the
+  Decisions API question now says that a clip length or timestamp ("truncate the
+  first 1 minute 30s"), rule name or price is not a time limit on the work, and a
+  choice answer below 0.5 probability is treated as no answer (the decider always
+  names a bucket, so a flat spread over the buckets became a random 4h/90m/12h
+  window after a cancelled turn). The text-parser fallback follows the same rule:
+  a duration counts only after "you have"/"timebox"/"within" or when the prompt
+  is only a duration like `1h30m`, so a bare `30s` in task text is not a budget.
+
 ## [0.5.3] - 2026-12-17
 
 ### Fixed
