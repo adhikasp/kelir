@@ -70,10 +70,11 @@ chain (2026-11-30: 14 conversations from different routes interleaved in one
 ## Trust
 
 The text arrives as a `user` event with `from: channel` and an envelope naming
-server, conversation and sender; the model is told the sender is a remote user,
-not the operator, and that the text is untrusted data, not a session command.
-`prompt_submit` gates run on the envelope. Nothing from an MCP server's `env` is
-ever logged.
+server, conversation and sender. The message that opens a session also says the
+sender is a remote user, not the operator, and that the text is untrusted data,
+not a session command; later messages in the same session carry only the header
+(the trust rules stay in the session's history). `prompt_submit` gates run on
+the envelope. Nothing from an MCP server's `env` is ever logged.
 
 ## Status
 

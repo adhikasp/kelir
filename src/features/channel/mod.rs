@@ -155,11 +155,22 @@ mod tests {
         let mut note = message("m1");
         note.server = "demo".into();
         note.sender = "Ada".into();
-        let text = note.envelope();
+        let text = note.envelope(true);
         assert!(text.contains("server=demo") && text.contains("conversation=chat-1"));
         assert!(text.contains("sender=Ada") && text.contains("remote chat user"));
         assert!(text.contains("not the operator") && text.contains("hello m1"));
         assert!(text.contains("untrusted data"), "{text}");
+        // A later message in the same session keeps the header and the text
+        // but not the trust/reply preamble.
+        let later = note.envelope(false);
+        assert!(
+            later.starts_with("[channel message: server=demo"),
+            "{later}"
+        );
+        assert!(later.contains("hello m1"), "{later}");
+        assert!(!later.contains("remote chat user"), "{later}");
+        assert!(!later.contains("untrusted data"), "{later}");
+        assert!(!later.contains("final answer is sent"), "{later}");
     }
 
     #[test]

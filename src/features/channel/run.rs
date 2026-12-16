@@ -77,7 +77,9 @@ async fn start_turn(
         .map(|read| read.events.len() as u64)
         .unwrap_or(0);
     let pointers = save_attachments(&message, &dir);
-    let mut text = message.envelope();
+    // The trust and reply rules only need saying once, in the message that
+    // opens the session; later messages carry just the header.
+    let mut text = message.envelope(!resume);
     if !pointers.is_empty() {
         text.push_str(&format!("\n[attachments {}]\n", pointers.join(" ")));
     }
@@ -144,7 +146,8 @@ async fn steer_running(shared: &Shared, message: &Message) -> bool {
         crate::ipc::Request::new("stop", args, "channel")
     } else {
         let pointers = save_attachments(message, &dir);
-        let mut text = message.envelope();
+        // A mid-turn message lands in an open session: header only.
+        let mut text = message.envelope(false);
         if !pointers.is_empty() {
             text.push_str(&format!("\n[attachments {}]\n", pointers.join(" ")));
         }
