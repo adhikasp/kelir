@@ -7,6 +7,16 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-16
+
+### Added
+
+- Cross-session peers: `kelir peer ls [--json]` lists every live kelir session on the
+  machine with its state, task, name and Herdr pane, and `kelir peer send <session> <text>`
+  messages one by id, unique prefix, name, or Herdr pane. The message arrives naming the
+  sender and the reply command, with `from` set to `peer:<session id>`. A session records
+  its Herdr pane in `<session dir>/pane` when it owns its terminal.
+
 ## [0.5.1] - 2026-12-16
 
 ### Added
