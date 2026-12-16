@@ -156,6 +156,7 @@ a file is missing or an entry is stale.
 |---|---|
 | `src/ipc/mod.rs` | the session socket: newline-delimited JSON (a named pipe on Windows) |
 | `src/ipc/ctl.rs` | `kelir ctl`: send one verb to a running session |
+| `src/ipc/peer.rs` | `kelir peer`: list live sessions and message one with attribution |
 | `src/ipc/attach.rs` | replay the event log through the TUI's row model |
 | `src/ipc/tail.rs` | bounded tail reader for `kelir attach` |
 | `src/ipc/observe.rs` | `kelir observe`: the next request, human- or `--raw`-readable |

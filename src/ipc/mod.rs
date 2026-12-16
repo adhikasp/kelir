@@ -8,6 +8,7 @@ pub mod ctl;
 pub mod doctor;
 pub mod models;
 pub mod observe;
+pub mod peer;
 pub mod tail;
 
 use std::path::Path;

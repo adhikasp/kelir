@@ -78,6 +78,7 @@ running is an error with exit 1, not a queue: a message to a stopped session is 
 | `kelir view` (from a tool call) | `tool` |
 | a background job reporting itself | `job` |
 | a gate | `gate` |
+| `kelir peer send` | `peer:<session id>` (or `peer` outside a session) |
 
 ## Adding a verb
 

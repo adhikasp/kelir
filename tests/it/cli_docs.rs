@@ -217,7 +217,7 @@ async fn docs_size_is_reported_and_within_budget() {
     // 2026-12-13; 156 KB since the request-body-too-big
     // section took the reference to 155,655 bytes, 2026-12-02). A rounding error next to the binary's
     // 20 MB budget.
-    assert!(total <= 160 * 1024, "the reference is {total} bytes");
+    assert!(total <= 166 * 1024, "the reference is {total} bytes");
 }
 
 /// A reader that closes the pipe before `kelir docs` has written anything must

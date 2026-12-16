@@ -1,7 +1,7 @@
 # CLI (subcommands and flags)
 
 **Summary:** `kelir` with no subcommand is the interactive session; `run`,
-`ctl`, `view`, `bg`, `ls`, `doctor`, `models` and `docs` are the others. The
+`ctl`, `peer`, `view`, `bg`, `ls`, `doctor`, `models` and `docs` are the others. The
 agent reaches the CLIs below through `bash`, so none of them costs tool-schema
 text.
 **Read this when:** scripting kelir, or adding a subcommand (`src/cli.rs`,
@@ -30,6 +30,12 @@ log as NDJSON on stdout; `--keep` stays alive between turns (accepting
 ## `kelir ctl <SESSION> <VERB> [ARGS]`
 
 Send one verb to a running session (see `docs/reference/verbs.md`).
+
+## `kelir peer ls|send`
+
+Find running sessions on this machine and message one. `ls` lists every live
+session (id, state, kind, task, cwd, name, Herdr pane, `*` marking this one);
+`send` delivers a `say` naming the sender and the reply command.
 
 ## `kelir view <PATH>`
 
@@ -168,6 +174,28 @@ Send a verb to a running session and print its answer
 | `--name` | `<NAME>` | `skills --name <name>`: the source's name (default: the path's) |
 | `--kind` | `<KIND>` | `skills --kind <skill\|instruction>` (default `skill`) |
 | `--json` | nothing | `status --json`: print the answer as one JSON line instead of text |
+
+### `kelir peer`
+
+`kelir peer ls [--json]` and `kelir peer send <SESSION> <TEXT>...`: coordinate
+with another live kelir session (a sibling, a parent, a child, or an unrelated
+session on the same machine).
+
+- `ls` lists live sessions newest first: id, state, kind, task, cwd, the session
+  `name` when it has one, and the Herdr pane (`pane=address(name)` when `hc` is
+  on PATH). `--json` prints one array; the row for the calling session has
+  `"me": true` (the caller is `KELIR_PARENT`, else `KELIR_ROOT`, else the
+  session dir's basename).
+- `send <SESSION> <TEXT>` sends a `say` whose text is
+  `[peer message from <id>] ... reply with: kelir peer send <id> "<reply>"`
+  and whose log `from` is `peer:<id>` (`peer` outside a session, unattributed).
+  The target may be a session id, a unique prefix, `latest`, a name from the
+  names registry, or a Herdr pane address/terminal name. Sending to itself is
+  refused; missing text is a usage error (exit 2).
+
+Exit codes: `0` the session accepted the message, `1` no such live session or
+the verb was refused, `2` usage. A session's stdout being a terminal is what
+lets it record its Herdr pane in `<session dir>/pane`.
 
 ### `kelir view`
 

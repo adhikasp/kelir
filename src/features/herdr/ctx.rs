@@ -20,6 +20,34 @@ pub const MAX_LABEL: usize = 80;
 /// The `name` the line has in `sources[]`.
 pub const SOURCE_NAME: &str = "herdr";
 
+/// File in a session directory naming the Herdr pane the session process
+/// runs in; read by `kelir peer ls` and `kelir peer send`. Only the program
+/// that owns the pane's terminal writes it: a tool call's child (`kelir run
+/// --child`) inherits `HC_TERMINAL_ID` but its stdout is a pipe.
+pub const PANE_FILE: &str = "pane";
+
+/// Record (or clear) this process's pane in `dir`. Best effort: a missing or
+/// unwritable directory never fails a session.
+pub fn note_pane(dir: &std::path::Path) {
+    use std::io::IsTerminal as _;
+    let id = crate::envs::var("HC_TERMINAL_ID");
+    let pane = id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| std::io::stdout().is_terminal() && valid_id(id));
+    let path = dir.join(PANE_FILE);
+    match pane {
+        Some(pane) => {
+            if std::fs::read_to_string(&path).ok().as_deref() != Some(pane) {
+                let _ = std::fs::write(&path, pane);
+            }
+        }
+        None => {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 /// How a helper is run: argv and a deadline in, its stdout (or why not) out.
 pub type Runner<'a> = dyn Fn(&[String], Duration) -> Result<String, String> + 'a;
 

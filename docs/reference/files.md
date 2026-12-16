@@ -37,6 +37,7 @@ variables above still win when set. Isolate a run with the two `*_DIR` variables
   attachments/<n>-<name>  # an image `kelir view` queued
   scratch/                # the model's own throwaway scripts and notes: named in the system prompt
   owner                   # {"pid","start"} of the process that owns the session (who holds a name)
+  pane                    # Herdr pane id this session owns (only when started with a terminal stdout)
   transcript.txt          # written on demand by Ctrl-Shift-Y in the TUI: the whole owned transcript
   host.err                # a child session only: its progress lines and errors (its stdout is its answer)
 ```
@@ -108,6 +109,8 @@ name (`docs/reference/mcp.md`).
 | `models-*.json` | `src/models.rs` | the provider's model metadata |
 | `locks/` | `src/governor.rs` | at most N requests in flight per provider |
 | `names/` | `src/names.rs` | named sessions; the session `owner` file |
+| `owner` | `src/names.rs` | the process that owns the session (pid, start) |
+| `pane` | `src/features/herdr/ctx.rs` | the Herdr pane the session's own terminal runs in, read by `kelir peer` |
 | `spool/` | `src/channel.rs` | channel mode's inbound queue and the live `kelir channel` status snapshot (`spool/status.json`) |
 | `names/<name>.*` | `src/namedrun.rs`, `src/names.rs` | name binding, single-flight lock, STATUS |
 

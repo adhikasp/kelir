@@ -42,6 +42,11 @@ keep working on something else and do not poll. A parent that ends first takes i
 running children with it, so wait for what you need. Children do not inherit your shell
 state: give them paths, not "the file I just opened".
 
+**Peers outside your tree:** `kelir peer ls` lists every live kelir session on this
+machine (with its Herdr pane), and `kelir peer send <session> "<text>"` messages one
+by id, unique prefix, name or pane. The message names you and the reply command; use
+it to coordinate with a parent, a sibling, or a session a person started.
+
 ## What goes in the task
 
 A child knows nothing you have not written. Put in: the goal in one sentence, the paths

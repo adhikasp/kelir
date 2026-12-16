@@ -36,6 +36,8 @@ mod mcp;
 
 mod notify;
 
+mod peer;
+
 mod platform;
 
 mod providers;

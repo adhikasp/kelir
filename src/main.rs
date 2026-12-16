@@ -42,6 +42,7 @@ fn die_quietly_on_closed_stdout(command: Option<&Command>) {
                 | Command::Models(_)
                 | Command::Observe(_)
                 | Command::Ls(_)
+                | Command::Peer(_)
         )
     ) {
         // SAFETY: restoring the default disposition of a signal, before any
@@ -136,6 +137,7 @@ async fn run(cli: Cli) -> u8 {
         // Flags before the subcommand fill in what it did not set.
         Some(Command::Tui(args)) => kelir::core::session::tui(args.with_fallback(cli.tui)).await,
         Some(Command::Ctl(args)) => kelir::ipc::ctl::ctl(args).await,
+        Some(Command::Peer(args)) => kelir::ipc::peer::peer(args).await,
         Some(Command::Attach(args)) => kelir::ipc::attach::run(args).await,
         Some(Command::View(args)) => kelir::core::session::view(args).await,
         Some(Command::Observe(args)) => kelir::ipc::observe::cli(&args),

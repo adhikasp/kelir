@@ -30,6 +30,8 @@ pub enum Command {
     Attach(AttachArgs),
     /// Send a verb to a running session and print its answer.
     Ctl(CtlArgs),
+    /// Find live sessions (`ls`) and message one (`send <session> <text>`).
+    Peer(PeerArgs),
     /// Queue an image for the model's next message (`view <path>`).
     View(ViewArgs),
     /// Background jobs: run, ls, out, wait, cancel.
@@ -182,6 +184,38 @@ pub struct AttachArgs {
     /// Config file to use instead of the machine/project search.
     #[arg(long)]
     pub config: Option<PathBuf>,
+}
+
+/// `kelir peer ls|send`: discover live sessions and message one with attribution.
+#[derive(Debug, Args, Clone)]
+pub struct PeerArgs {
+    #[command(subcommand)]
+    pub command: PeerCommand,
+}
+
+#[derive(Debug, Subcommand, Clone)]
+pub enum PeerCommand {
+    /// List live kelir sessions on this machine (`--json` for one JSON array).
+    Ls(PeerLsArgs),
+    /// Send a message to a live session by id, prefix, name, or Herdr pane.
+    Send(PeerSendArgs),
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct PeerLsArgs {
+    /// Print one JSON array instead of the text rows.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args, Clone)]
+pub struct PeerSendArgs {
+    /// Session id, a unique prefix, `latest`, a name, or a Herdr pane address/name.
+    #[arg(value_name = "SESSION")]
+    pub session: String,
+    /// The message. It arrives as a user message naming the sender and the reply command.
+    #[arg(value_name = "TEXT")]
+    pub text: Vec<String>,
 }
 
 #[derive(Debug, Args, Clone)]

@@ -208,8 +208,9 @@ fn the_embedded_reference_fits_its_size_budget() {
     // request-body-too-big section in `troubleshooting.md` (2026-12-02) took them to 155,655. 157 KB
     // since the `send_reasoning` row in `config.md` (2026-12-13) took them to 159,866.
     // 158 KB included the provider-reported cost fields (2026-12-14). 160 KB since
-    // the compact handoff params and the `kelir models` CLI (2026-12-14).
-    assert!(total <= 160 * 1024, "the reference is {total} bytes");
+    // the compact handoff params and the `kelir models` CLI (2026-12-14). 166 KB since
+    // the `kelir peer ls|send` CLI (2026-12-16).
+    assert!(total <= 166 * 1024, "the reference is {total} bytes");
 }
 
 // ------------------------------------------------------------- the base prompt
