@@ -7,6 +7,8 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-16
+
 ### Added
 
 - On Linux under a user systemd manager, every bash/bg command tree runs in its own transient
