@@ -194,6 +194,7 @@ pub(crate) async fn drive(opts: Options) -> u8 {
                     .log
                     .events
                     .iter()
+                    .rev()
                     .find_map(|event| match &event.body {
                         crate::log::event::EventBody::SessionTitle { title } => Some(title.clone()),
                         _ => None,

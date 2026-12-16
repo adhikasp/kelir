@@ -601,22 +601,11 @@ can start in a test.
 
 ## M2
 
-- **The OSC 7501 record is exactly `ESC ] 7501 ; state=<word> ESC \` — nothing
-  else.** Herdr `0.1.21` accepts only that shape. M2's first writer carried
-  `app=kelir[;id=<session>][;msg=<base64>]` (what `claude-code` emits and what
-  the spec's "Herdr status" paragraph describes); on this Herdr every record
-  with an extra key, a trailing `;` or another separator is dropped whole and
-  the pane's `status` stays `null`, so the milestone's acceptance — a kelir pane
-  shows working / done — did not hold (M2 review B1). Measured, not assumed:
-  `scripts/live/m2_osc_probe.py` in plain panes sent each variant and `hc get`
-  showed `{'state': 'working'}` only for the bare form (also on a Linux core);
-  `scripts/live/m2_status_check.sh` then drove the real TUI in a pane and
-  `hc get` flipped `working` → `done`. Consequences, recorded because they
-  differ from the spec: no `app=kelir` identity, no `id=<session>` resume
-  label, no `msg` on `error` (the reason is in the log and on the pane's own
-  screen). A second, labelled record is ignored by 0.1.21 but does not clear
-  the status either; it is not sent until a Herdr version accepts it, since
-  nothing reads it today.
+- **Herdr identity.** Herdr 0.1.23 accepts `state=working:app=kelir`
+  (verified with `hc get` in a live pane). The colon separates fields.
+  Older 0.1.21 probes only confirmed bare state records. Kelir sends the
+  session title separately with OSC 0. Resume labels and error messages
+  remain outside the status record.
 - **`kelir --model x` is `kelir tui --model x`.** The TUI's flags (model,
   provider, cwd, config, resume) are flattened onto `kelir` itself, so the
   default surface takes them; flags given before the subcommand fill in what

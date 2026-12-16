@@ -53,13 +53,12 @@ async fn the_tui_runs_a_turn_in_a_pty() {
         "the window is not ambient in the banner; screen: {:?}",
         run.screen
     );
-    // Herdr's status: exactly one record per change, in the only form this
-    // Herdr accepts (`state=<word>` and nothing else).
+    // Every status change must identify the agent, even after its title changes.
     assert_eq!(
         herdr_records(&run.screen),
         vec![
-            "\u{1b}]7501;state=working\u{1b}\\".to_string(),
-            "\u{1b}]7501;state=done\u{1b}\\".to_string(),
+            "\u{1b}]7501;state=working:app=kelir\u{1b}\\".to_string(),
+            "\u{1b}]7501;state=done:app=kelir\u{1b}\\".to_string(),
         ],
         "screen: {:?}",
         run.screen

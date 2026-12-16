@@ -134,7 +134,9 @@ async fn full_screen_scroll_resize_and_restore_in_a_real_pty() {
     let replies: Vec<_> = turns
         .iter()
         .map(|(_, answer)| {
-            let body = format!("{answer} {}", "word ".repeat(220));
+            // Keep the second heading below Home even without receipt rows.
+            let words = if *answer == "FIRST_ANSWER" { 300 } else { 220 };
+            let body = format!("{answer} {}", "word ".repeat(words));
             Reply::Sse(sse(&text_turn(&body, 0)))
         })
         .collect();
