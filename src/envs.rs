@@ -98,6 +98,18 @@ pub const VARS: &[Var] = &[
         "seconds before a still-running bash call becomes a background job (overrides `promote_after`)",
     ),
     read(
+        "KELIR_TOOL_MEMORY_HIGH",
+        "Linux scope `MemoryHigh` for one bash/bg command tree (default `4G`; `off` drops it)",
+    ),
+    read(
+        "KELIR_TOOL_MEMORY_MAX",
+        "Linux scope `MemoryMax` for one bash/bg command tree (default `6G`; `off` drops it)",
+    ),
+    read(
+        "KELIR_TOOL_MEMORY_SWAP_MAX",
+        "Linux scope `MemorySwapMax` for one bash/bg command tree (default `2G`; `off` drops it)",
+    ),
+    read(
         "KELIR_HERDR",
         "force Herdr status records on (`1`) or off (`0`)",
     ),

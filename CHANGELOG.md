@@ -9,9 +9,20 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ### Added
 
+- On Linux under a user systemd manager, every bash/bg command tree runs in its own transient
+  memory-limited scope (`MemoryHigh=4G`, `MemoryMax=6G`, `MemorySwapMax=2G` by default;
+  `KELIR_TOOL_MEMORY_HIGH`/`_MAX`/`_SWAP_MAX` override or set `off`). A runaway command or
+  `systemd-oomd` now kills only that call's scope, not the whole slice that holds every Herdr pane,
+  while the bg shim survives to report the failed call. Without a reachable user manager the
+  command runs directly, as on macOS and Windows.
 - Every release is also published to crates.io by `.github/workflows/crates-io.yaml`
   through a crates.io Trusted Publisher (no stored token), right after the release
   workflow finishes.
+
+### Fixed
+
+- A command killed by a signal is recorded with exit code 128+signal instead of a missing exit
+  code that the bash tool mistook for the shim's own success.
 
 ## [0.5.0] - 2026-12-15
 

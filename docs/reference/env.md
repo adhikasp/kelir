@@ -26,6 +26,9 @@ the value; `session_started.key_origin` records the same.
 | `KELIR_HOME` | replaces `$HOME`/`USERPROFILE` only (user skills, `~`); it does NOT move state or config, set `KELIR_STATE_DIR` and `KELIR_CONFIG_DIR` for that |
 | `KELIR_BASE_URL` | overrides a provider's base URL (a proxy, or a test's mock server) |
 | `KELIR_PROMOTE_AFTER` | seconds before a still-running bash call becomes a background job (overrides `promote_after`) |
+| `KELIR_TOOL_MEMORY_HIGH` | Linux scope `MemoryHigh` for one bash/bg command tree (default `4G`; `off` drops it) |
+| `KELIR_TOOL_MEMORY_MAX` | Linux scope `MemoryMax` for one bash/bg command tree (default `6G`; `off` drops it) |
+| `KELIR_TOOL_MEMORY_SWAP_MAX` | Linux scope `MemorySwapMax` for one bash/bg command tree (default `2G`; `off` drops it) |
 | `KELIR_HERDR` | force Herdr status records on (`1`) or off (`0`) |
 | `KELIR_ASCII` | non-empty: ASCII glyphs instead of Unicode in the TUI |
 | `NO_COLOR` | non-empty (the convention): no colours; attributes and glyphs stay |

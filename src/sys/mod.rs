@@ -7,6 +7,7 @@ pub mod joblock;
 pub mod perm;
 pub mod proc;
 pub mod runner;
+pub mod scope;
 pub mod shell;
 pub mod signals;
 pub mod trust;
