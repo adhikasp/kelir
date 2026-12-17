@@ -7,6 +7,13 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-17
+
+### Fixed
+
+- `kelir bg ls` now exits quietly when a downstream reader closes stdout early.
+  Normal output is unchanged, and other output errors still produce an error.
+
 ## [0.5.2] - 2026-12-16
 
 ### Added
