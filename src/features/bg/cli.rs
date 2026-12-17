@@ -4,6 +4,7 @@
 //! The shim owns the command's process tree: on Unix both are in the shim's process group
 //! (`setsid` for a job), on Windows the command is assigned to a named Job Object the shim keeps
 
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -226,17 +227,29 @@ fn quote_word(word: &str) -> String {
 }
 
 fn ls() -> u8 {
+    match write_job_list(&mut io::stdout().lock()) {
+        Ok(()) => 0,
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => 0,
+        Err(error) => {
+            eprintln!("kelir: bg ls: {error}");
+            1
+        }
+    }
+}
+
+fn write_job_list(out: &mut impl Write) -> io::Result<()> {
     let dir = root();
     let jobs: Vec<Status> = list(&dir)
         .into_iter()
         .filter(|status| status.is_job())
         .collect();
     if jobs.is_empty() {
-        println!("no background jobs in {}", path_string(&dir));
-        return 0;
+        writeln!(out, "no background jobs in {}", path_string(&dir))?;
+        return out.flush();
     }
     for status in jobs {
-        println!(
+        writeln!(
+            out,
             "{}  {}  pid {}{}  {}{}",
             status.id,
             status.state,
@@ -254,9 +267,9 @@ fn ls() -> u8 {
             } else {
                 String::new()
             }
-        );
+        )?;
     }
-    0
+    out.flush()
 }
 
 fn out(args: BgOutArgs) -> u8 {

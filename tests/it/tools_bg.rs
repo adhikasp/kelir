@@ -102,6 +102,25 @@ pub(super) fn first_command_out(sandbox: &Sandbox) -> String {
 
 // --------------------------------------------------------------------------
 
+// Closing the reader before the child starts guarantees even a one-line list
+// writes into a closed pipe, instead of racing the child against `head`.
+#[test]
+fn bg_ls_accepts_a_closed_stdout_pipe() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let home = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_kelir"))
+        .args(["bg", "ls"])
+        .env_remove("KELIR_SESSION_DIR")
+        .env_remove("KELIR_SOCK")
+        .env("KELIR_HOME", home.path())
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output.stderr);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+}
+
 /// R2 (F2): `kelir bg run` joins its words with spaces, so any argument that
 /// contains a space or a quote loses its boundary. A model writes
 /// `kelir bg run npm test -- --grep "a b"` the way it would write any command.
