@@ -7,6 +7,7 @@ pub(super) struct Pending<T> {
     pub started: bool,
 }
 
+#[derive(Clone, Copy)]
 pub(super) enum Event {
     Requested,
     Started,
@@ -142,4 +143,80 @@ verus */
         }
         Action::Ignore => {}
     }
+}
+
+pub(super) struct Replayed<T> {
+    pub key: usize,
+    pub event: Event,
+    pub payload: T,
+}
+
+/* verus
+pub(super) open spec fn matches_replay<T>(
+    before: Seq<Pending<T>>, after: Seq<Pending<T>>, command: Replayed<T>,
+) -> bool {
+    match command.event {
+        Event::Requested =>
+            after == before.push(Pending { key: command.key, payload: command.payload, started: false }),
+        Event::Started => starting(before, after, command.key, command.payload),
+        Event::Settled => removal(before, after, command.key),
+    }
+}
+
+pub(super) open spec fn exact_trace<T>(
+    commands: Seq<Replayed<T>>, trace: Seq<Seq<Pending<T>>>, count: int,
+    input: Seq<Pending<T>>, output: Seq<Pending<T>>,
+) -> bool {
+    &&& 0 <= count <= commands.len()
+    &&& trace.len() == count + 1
+    &&& trace[0] == input
+    &&& trace[count] == output
+    &&& forall|j: int| 0 <= j < count ==>
+        matches_replay(trace[j], trace[j + 1], #[trigger] commands[j])
+}
+verus */
+
+// Reduce a bounded slice of log transitions in arrival order. Its output is
+// the result of exactly one application of every input, including reuse of
+// provider IDs, and is the starting state for the next slice.
+#[rustfmt::skip]
+pub(super) fn replay<T: Copy>(open: &mut Vec<Pending<T>>, commands: &[Replayed<T>]) /* verus -> (result: ()) verus */
+/* verus
+    ensures exists|trace: Seq<Seq<Pending<T>>>|
+        #[trigger] exact_trace(commands@, trace, commands@.len() as int, old(open)@, final(open)@),
+verus */
+{
+    let mut i = 0;
+    /* verus let ghost mut trace = seq![old(open)@]; verus */
+    while i < commands.len()
+    /* verus
+        invariant exact_trace(commands@, trace, i as int, old(open)@, open@),
+        decreases commands@.len() - i,
+    verus */
+    {
+        let command = &commands[i];
+        /* verus
+        let ghost prior = trace;
+        let ghost before = open@;
+        verus */
+        replay_one(open, command.key, command.event, command.payload);
+        /* verus
+        assert(matches_replay(before, open@, commands@[i as int]));
+        proof { trace = prior.push(open@); }
+        assert forall|j: int| 0 <= j <= i implies
+            matches_replay(trace[j], trace[j + 1], #[trigger] commands@[j]) by {
+            if j < i {
+                assert(matches_replay(prior[j], prior[j + 1], commands@[j]));
+            }
+        }
+        verus */
+        i += 1;
+    }
+    /* verus
+    assert(exists|witness: Seq<Seq<Pending<T>>>|
+        #[trigger] exact_trace(commands@, witness, commands@.len() as int, old(open)@, open@)) by {
+        assert(i == commands@.len());
+        assert(exact_trace(commands@, trace, commands@.len() as int, old(open)@, open@));
+    }
+    verus */
 }

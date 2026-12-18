@@ -25,14 +25,26 @@ pub struct UnsettledCall {
 
 /// The calls left without a result, in the order the model asked for them.
 pub fn unsettled(events: &[LogEvent]) -> Vec<UnsettledCall> {
+    // Feed the verified reducer in bounded chunks. Long logs do not require a
+    // second full copy just to classify events and intern tool IDs.
+    const CHUNK: usize = 64;
     let mut open = Vec::new();
     let mut keys = HashMap::new();
+    let mut commands = Vec::new();
     let mut apply = |event, call_id, name| {
         // Intern by exact string equality. Slot identity is still occurrence-based:
         // two occurrences may refer to the same provider id.
         let next_key = keys.len();
         let key = *keys.entry(call_id).or_insert(next_key);
-        policy::replay_one(&mut open, key, event, (call_id, name));
+        commands.push(policy::Replayed {
+            key,
+            event,
+            payload: (call_id, name),
+        });
+        if commands.len() == CHUNK {
+            policy::replay(&mut open, &commands);
+            commands.clear();
+        }
     };
     for event in events {
         match &event.body {
@@ -50,6 +62,7 @@ pub fn unsettled(events: &[LogEvent]) -> Vec<UnsettledCall> {
             _ => {}
         }
     }
+    policy::replay(&mut open, &commands);
     open.into_iter()
         .map(|entry| {
             let (call_id, name) = entry.payload;
@@ -264,6 +277,42 @@ mod tests {
                 started: true,
             }]
         );
+    }
+
+    #[test]
+    fn recovery_keeps_the_exact_occurrence_across_multiple_chunks() {
+        let mut events = Vec::new();
+        for i in 0..63 {
+            events.push(settled(i, "absent"));
+        }
+        // A requested call before the chunk boundary is started after it.
+        events.push(assistant(
+            63,
+            &[("a", "first"), ("b", "sibling"), ("a", "second")],
+        ));
+        events.push(started(64, "a"));
+        for i in 65..129 {
+            events.push(settled(i, "absent"));
+        }
+        events.push(settled(129, "a"));
+        events.push(started(130, "a"));
+        assert_eq!(
+            unsettled(&events),
+            [
+                UnsettledCall {
+                    call_id: "b".into(),
+                    name: "sibling".into(),
+                    started: false
+                },
+                UnsettledCall {
+                    call_id: "a".into(),
+                    name: "second".into(),
+                    started: true
+                },
+            ],
+        );
+        events.extend([settled(131, "a"), settled(132, "a"), settled(133, "b")]);
+        assert!(unsettled(&events).is_empty());
     }
 
     #[test]
