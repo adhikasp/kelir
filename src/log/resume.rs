@@ -9,7 +9,7 @@ use crate::log::event::{EventBody, LogEvent, LogRead};
 
 mod policy;
 
-use policy::{Action, Event, Pending};
+use policy::Event;
 
 /// What the model is told about a call that was started but never settled.
 pub const UNKNOWN_RESULT: &str = "unknown outcome: kelir was interrupted while this call was \
@@ -32,20 +32,7 @@ pub fn unsettled(events: &[LogEvent]) -> Vec<UnsettledCall> {
         // two occurrences may refer to the same provider id.
         let next_key = keys.len();
         let key = *keys.entry(call_id).or_insert(next_key);
-        match policy::plan(&open, key, event) {
-            Action::Append { started } => {
-                open.push(Pending {
-                    key,
-                    payload: (call_id, name),
-                    started,
-                });
-            }
-            Action::MarkStarted { index } => open[index].started = true,
-            Action::Remove { index } => {
-                open.remove(index);
-            }
-            Action::Ignore => {}
-        }
+        policy::replay_one(&mut open, key, event, (call_id, name));
     };
     for event in events {
         match &event.body {

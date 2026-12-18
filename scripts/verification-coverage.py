@@ -65,7 +65,7 @@ assert proof_paths and len(proof_paths) == len(set(proof_paths))
 # annotations carry an explicit result name before their outer body braces.
 contracted = re.compile(
     r"(?ms)^(?:pub(?:\([^)\n]+\))? )?fn (\w+)[^{]*?"
-    r"/\* verus \(\w+: verus \*/[^\n]*\n"
+    r"/\* verus (?:-> )?\(\w+:[^\n]*verus \*/[^\n]*\n"
     r"/\* verus(?:(?!verus \*/).)*?\bensures\b(?:(?!verus \*/).)*?verus \*/\n"
     r"\{\n(.*?)^\}"
 )
