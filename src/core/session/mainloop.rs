@@ -20,8 +20,7 @@ impl Session {
         // a finished session reports and leaves.
         if policy::finished_resume(
             self.run.resumed,
-            self.run.in_flight,
-            self.run.has_task,
+            self.run.in_flight || self.run.has_task,
             self.out.keep,
         ) {
             let _ = self.record(EventBody::SessionEnded {
@@ -146,12 +145,19 @@ impl Session {
                 }
             };
             self.sync();
+            let status = if matches!(end, Ok(TurnEnd::End)) {
+                policy::TurnStatus::Terminated
+            } else if failed {
+                policy::TurnStatus::Failed {
+                    retryable: self.run.retryable_failure,
+                }
+            } else {
+                policy::TurnStatus::Complete
+            };
             match policy::after_turn(
-                matches!(end, Ok(TurnEnd::End)),
-                failed,
+                status,
                 self.out.keep,
                 self.run.resumed,
-                self.run.retryable_failure,
                 turn_retries,
                 provider::TURN_ATTEMPTS,
             ) {

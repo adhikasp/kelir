@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn framing_matches_the_original_search_for_all_short_buffers() {
-        let alphabet = [b'\r', b'\n', b':', b'x'];
+        let alphabet = b"\r\n:x";
         for len in 0..=7 {
             for mut encoded in 0..4_usize.pow(len) {
                 let bytes: Vec<u8> = (0..len)

@@ -93,7 +93,7 @@ verus */
     if spent > budget {
         return None;
     }
-    let blocks = bytes / 3 + if bytes % 3 == 0 { 0 } else { 1 };
+    let blocks = bytes / 3 + if bytes.is_multiple_of(3) { 0 } else { 1 };
     /* verus assert(blocks as int == (bytes as int + 2) / 3); verus */
     let remaining = budget - spent;
     if blocks > remaining / 4 {

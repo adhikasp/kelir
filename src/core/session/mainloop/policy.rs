@@ -1,3 +1,9 @@
+pub(super) enum TurnStatus {
+    Terminated,
+    Failed { retryable: bool },
+    Complete,
+}
+
 pub(super) enum Next {
     End,
     Retry(u32),
@@ -14,25 +20,28 @@ verus */
 // resume, for retryable failures and while the attempt budget permits.
 #[rustfmt::skip]
 pub(super) fn after_turn(
-    terminated: bool, failed: bool, keep: bool, resumed: bool,
-    retryable: bool, retries: u32, limit: u32,
+    status: TurnStatus, keep: bool, resumed: bool, retries: u32, limit: u32,
 ) -> /* verus (next: verus */ Next /* verus ) verus */
 /* verus
     ensures
-        match next {
-            Next::End => terminated || (failed && !keep
-                && !may_retry(resumed, retryable, retries, limit)),
-            Next::Retry(count) => !terminated && failed && !keep
-                && may_retry(resumed, retryable, retries, limit)
-                && count as int == retries as int + 1,
-            Next::Drain => !terminated && (!failed || keep),
+        match status {
+            TurnStatus::Terminated => matches!(next, Next::End),
+            TurnStatus::Complete => matches!(next, Next::Drain),
+            TurnStatus::Failed { retryable } => match next {
+                Next::End => !keep && !may_retry(resumed, retryable, retries, limit),
+                Next::Retry(count) => !keep && may_retry(resumed, retryable, retries, limit)
+                    && count as int == retries as int + 1,
+                Next::Drain => keep,
+            },
         },
 verus */
 {
-    if terminated {
-        return Next::End;
-    }
-    if !failed || keep {
+    let retryable = match status {
+        TurnStatus::Terminated => return Next::End,
+        TurnStatus::Complete => return Next::Drain,
+        TurnStatus::Failed { retryable } => retryable,
+    };
+    if keep {
         return Next::Drain;
     }
     // Comparing against the final slot first also handles an exhausted
@@ -45,11 +54,11 @@ verus */
 
 #[rustfmt::skip]
 pub(super) fn finished_resume(
-    resumed: bool, in_flight: bool, has_task: bool, keep: bool,
+    resumed: bool, has_work: bool, keep: bool,
 ) -> /* verus (report_only: verus */ bool /* verus ) verus */
 /* verus
-    ensures report_only == (resumed && !(in_flight || has_task || keep)),
+    ensures report_only == (resumed && !(has_work || keep)),
 verus */
 {
-    resumed && !in_flight && !has_task && !keep
+    resumed && !has_work && !keep
 }
