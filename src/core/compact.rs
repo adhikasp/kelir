@@ -4,6 +4,10 @@
 //! the model's window.
 //! Whatever the trigger, it applies at the next `before_step` boundary — never between a tool call
 
+mod policy;
+#[cfg(test)]
+mod policy_tests;
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -131,47 +135,27 @@ pub fn human_typed(from: &str) -> bool {
 
 /// Work out the next compaction, or `None` when there is nothing to summarise.
 pub fn plan(events: &[LogEvent], keep: usize) -> Option<Plan> {
-    let bearing: Vec<&LogEvent> = events
+    let bearing: Vec<policy::Message> = events
         .iter()
         .filter(|event| bears_a_message(event))
+        .map(|event| policy::Message {
+            seq: event.seq,
+            tool_result: matches!(&event.body, EventBody::CallSettled(settle) if settle.kind == "tool"),
+        })
         .collect();
-    if bearing.is_empty() {
-        return None;
-    }
-    let mut cut = bearing.len().saturating_sub(keep);
-    while cut > 0
-        && cut < bearing.len()
-        && matches!(&bearing[cut].body, EventBody::CallSettled(settle) if settle.kind == "tool")
-    {
-        cut -= 1;
-    }
-    if cut == 0 {
-        return None;
-    }
-    let mut through_seq = bearing[cut - 1].seq;
-
-    // A compaction never reaches back before one that already stands: the new one has to cover it (its
-    // range and therefore its summary), or the fold would keep both summaries and pin the same messages
     let floor = events
         .iter()
         .filter_map(|event| match &event.body {
             EventBody::Compacted { through_seq, .. } => Some(*through_seq),
             _ => None,
         })
-        .max();
-    if let Some(floor) = floor
-        && through_seq < floor
-    {
-        through_seq = floor;
+        .max()
+        .unwrap_or(0);
+    let cut = policy::tail_start(&bearing, keep);
+    if cut == 0 {
+        return None;
     }
-    // With the floor in force the tail can no longer be pulled back, so drop the orphan risk the
-    // other way: a tool result right after the cut moves into the range with it.
-    while let Some(next) = bearing.iter().find(|event| event.seq > through_seq) {
-        if !matches!(&next.body, EventBody::CallSettled(settle) if settle.kind == "tool") {
-            break;
-        }
-        through_seq = next.seq;
-    }
+    let through_seq = policy::extend_past_results(&bearing, bearing[cut - 1].seq.max(floor));
 
     let first_user = events
         .iter()
