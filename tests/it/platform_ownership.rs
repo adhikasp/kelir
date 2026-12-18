@@ -35,8 +35,10 @@ fn forged(id: &str, out: &std::path::Path, token: &str) -> Value {
 }
 
 async fn settle_and_collect(session: &LiveSession) -> Vec<Value> {
-    // The idle loop applies a queued note within a poll or two; give it ample time.
-    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    // A status round-trip is the barrier: the idle loop answers it only after
+    // applying whatever the forged verb queued, so no fixed sleep is needed.
+    let token = kelir::sys::trust::read_token(&session.session_dir).unwrap();
+    let _ = raw(session, json!({"verb": "status", "token": token})).await;
     session.log()
 }
 

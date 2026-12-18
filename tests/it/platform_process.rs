@@ -149,12 +149,12 @@ async fn a_spawn_cannot_send_the_jobs_capability_to_an_address_the_caller_chose(
         use interprocess::local_socket::tokio::prelude::*;
         let _ = start_rx.await;
         // A negative assertion needs a bounded observation window, not the
-        // hang ceiling: no one should ever connect, and waiting 90 s only
-        // makes a loaded gate slower. The caller's endpoint would be contacted
-        // at job start; 5 s after the job is confirmed started is far beyond a
-        // legitimate local connect (the old 20 s window waited in full on
-        // every run without catching anything extra).
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+        // hang ceiling: no one should ever connect, and the caller's endpoint
+        // would be contacted at job start. Two seconds after the job is
+        // confirmed started is far beyond a legitimate local connect (the old
+        // 20 s window waited in full on every run without catching anything
+        // extra).
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
         let mut lines_seen = Vec::new();
         while let Ok(Ok(accepted)) = tokio::time::timeout_at(deadline, listener.accept()).await {
             let mut lines = BufReader::new(accepted);

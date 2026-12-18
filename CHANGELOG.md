@@ -14,6 +14,13 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
   for a test stage shorter than the slowest compile. The suite runs at the gate's
   four nextest threads instead of 8-16, and a newer push to the same ref cancels
   the older run's matrix.
+- Tests waste less time and compute at the same four threads: process-liveness polls
+  call kelir's native `process_alive` instead of spawning `ps`/`tasklist` on every
+  poll, support polling intervals are tighter, fixed sleeps were replaced with event
+  gates or status round-trip barriers where the condition exists, and the PTY
+  driver no longer burns its 3 s text-echo fallback on lines that are rewritten as
+  chips or submitted with Enter. Local gate: 78 s to 67–69 s wall, 302 s to 260–270 s
+  summed test time.
 
 ## [0.5.5] - 2026-12-18
 

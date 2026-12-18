@@ -361,7 +361,7 @@ impl Sandbox {
         if pids().is_empty() {
             tokio::time::sleep(Duration::from_millis(750)).await;
         }
-        eventually_within(CEILING, || !pids().into_iter().any(pid_alive_here)).await
+        eventually_within(CEILING, || !pids().into_iter().any(pid_alive)).await
     }
 
     /// The lines of a file the tools wrote, 0 when it does not exist.

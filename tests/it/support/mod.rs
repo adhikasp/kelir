@@ -99,7 +99,7 @@ pub async fn eventually_within(limit: Duration, mut check: impl FnMut() -> bool)
         if std::time::Instant::now() >= deadline {
             return false;
         }
-        tokio::time::sleep(Duration::from_millis(25)).await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
 
@@ -111,7 +111,7 @@ pub async fn settle_to_zero(mut count: impl FnMut() -> usize) -> usize {
     let mut last = count();
     let deadline = std::time::Instant::now() + CEILING;
     while last > 0 && std::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        tokio::time::sleep(Duration::from_millis(25)).await;
         last = count();
     }
     last
@@ -312,29 +312,11 @@ impl Ctl {
     }
 }
 
-/// Is `pid` still a running process? (The support module's own answer: the e2e
-/// tests carry their own copy; this one is for a diagnostic message.)
-fn pid_alive_here(pid: u32) -> bool {
-    #[cfg(windows)]
-    {
-        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-        let tasklist = std::path::Path::new(&system_root)
-            .join("System32")
-            .join("tasklist.exe");
-        std::process::Command::new(tasklist)
-            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-            .output()
-            .map(|output| String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\"")))
-            .unwrap_or(false)
-    }
-    #[cfg(not(windows))]
-    {
-        std::process::Command::new("ps")
-            .args(["-p", &pid.to_string()])
-            .output()
-            .map(|output| output.status.success())
-            .unwrap_or(false)
-    }
+/// Is `pid` still a running process? Uses the same native liveness check as
+/// the product (`process_alive`): `kill(pid, 0)` / owner watch, with Linux
+/// zombies counted as gone, instead of spawning `ps`/`tasklist` per poll.
+pub fn pid_alive(pid: u32) -> bool {
+    kelir::features::children::process_alive(pid, None)
 }
 
 impl LiveSession {
@@ -493,7 +475,7 @@ impl LiveSession {
         .unwrap_or_else(|_| {
             panic!(
                 "no event within {CEILING:?} (session pid {pid} alive={} after {:?}, seen so far: {:?}, stderr: {})",
-                pid_alive_here(pid),
+                pid_alive(pid),
                 started.elapsed(),
                 self.events
                     .iter()
@@ -577,7 +559,7 @@ impl LiveSession {
             "session pid {pid} alive={}; streamed: {:?}; log has {} events, last:
 {}
 stderr: {}",
-            pid_alive_here(pid),
+            pid_alive(pid),
             self.events
                 .iter()
                 .map(|event| event["type"].clone())

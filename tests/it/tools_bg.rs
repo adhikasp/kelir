@@ -15,29 +15,6 @@ use serde_json::{Value, json};
 
 pub(super) const NO_PROVIDER: &str = "http://127.0.0.1:9/v1";
 
-pub(super) fn pid_alive(pid: u32) -> bool {
-    #[cfg(windows)]
-    {
-        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-        let tasklist = Path::new(&system_root)
-            .join("System32")
-            .join("tasklist.exe");
-        std::process::Command::new(tasklist)
-            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-            .output()
-            .map(|output| String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\"")))
-            .unwrap_or(false)
-    }
-    #[cfg(not(windows))]
-    {
-        std::process::Command::new("ps")
-            .args(["-p", &pid.to_string()])
-            .output()
-            .map(|output| output.status.success())
-            .unwrap_or(false)
-    }
-}
-
 pub(super) fn force_kill(pid: u32) {
     #[cfg(windows)]
     {

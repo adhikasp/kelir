@@ -44,7 +44,7 @@ async fn r12_a_graceful_exit_leaves_a_promoted_job_running() {
     let shim = status["shim"].as_u64().expect("shim pid") as u32;
     let (code, stderr) = live.end().await;
     assert_eq!(code, 0, "{stderr}");
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let (command_alive, shim_alive) = (pid_alive(pid), pid_alive(shim));
     force_kill(pid);
     force_kill(shim);
@@ -159,7 +159,7 @@ async fn r16_a_torn_or_deleted_status_mid_job_does_not_break_the_session() {
         Reply::Sse(sse(&tool_turn(
             "call_t",
             "bash",
-            &json!({"command": "sleep 4; echo survived"}),
+            &json!({"command": "sleep 3; echo survived"}),
         ))),
         Reply::Sse(sse(&text_turn("waiting", 0))),
         Reply::Sse(sse(&text_turn("saw it finish", 0))),
@@ -183,9 +183,9 @@ async fn r16_a_torn_or_deleted_status_mid_job_does_not_break_the_session() {
     let status_file = job_status_path(&live.session_dir, &id);
     // Torn, then (a moment later) gone: the watcher polls every 250 ms.
     std::fs::write(&status_file, "{\"id\":\"").unwrap();
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     std::fs::remove_file(&status_file).unwrap();
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
     // The job finishes on its own and writes the file again.
     let wake = live.wait_for("call_settled").await;
     assert_eq!(wake["exit_code"], 0, "{wake}");

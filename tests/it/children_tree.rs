@@ -166,33 +166,6 @@ pub(super) fn result_of_call(events: &[Value], call_id: &str) -> String {
         .unwrap_or_default()
 }
 
-pub(super) fn pid_alive(pid: u32) -> bool {
-    #[cfg(windows)]
-    {
-        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-        std::process::Command::new(
-            std::path::Path::new(&root)
-                .join("System32")
-                .join("tasklist.exe"),
-        )
-        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-        .output()
-        .map(|out| String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
-        .unwrap_or(false)
-    }
-    #[cfg(not(windows))]
-    {
-        std::process::Command::new("ps")
-            .args(["-o", "stat=", "-p", &pid.to_string()])
-            .output()
-            .map(|out| {
-                let stat = String::from_utf8_lossy(&out.stdout);
-                out.status.success() && !stat.trim().is_empty() && !stat.trim().starts_with('Z')
-            })
-            .unwrap_or(false)
-    }
-}
-
 // ------------------------------------------------------------------- tests
 
 #[tokio::test]

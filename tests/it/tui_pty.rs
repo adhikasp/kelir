@@ -99,9 +99,15 @@ pub(super) fn drive_idle_with_preamble(
 /// (bounded) before taking the final snapshot.
 pub(super) fn settle(screen: &Arc<Mutex<Vec<u8>>>) {
     let deadline = Instant::now() + Duration::from_secs(3);
+    // ConPTY flushes its render after the app exits; Unix has no such relay.
+    let quiet = if cfg!(windows) {
+        Duration::from_millis(150)
+    } else {
+        Duration::from_millis(50)
+    };
     let mut last = screen.lock().unwrap().len();
     let mut quiet_since = Instant::now();
-    while Instant::now() < deadline && quiet_since.elapsed() < Duration::from_millis(150) {
+    while Instant::now() < deadline && quiet_since.elapsed() < quiet {
         std::thread::sleep(Duration::from_millis(20));
         let now = screen.lock().unwrap().len();
         if now != last {
@@ -304,7 +310,10 @@ pub(super) fn drive_pty_in_idle_or_turn(
                 send(keys);
                 wait_visible(restored);
             } else {
-                // Anything else is text: it has been taken when it is echoed.
+                // Anything else is text: give the echo a short moment to
+                // appear, but never block for seconds when the line is
+                // rewritten (an image path becomes a chip) or submitted with
+                // `\r` and never echoed verbatim.
                 let tail: String = String::from_utf8_lossy(preamble)
                     .chars()
                     .rev()
@@ -313,7 +322,7 @@ pub(super) fn drive_pty_in_idle_or_turn(
                     .into_iter()
                     .rev()
                     .collect();
-                let _ = wait_for(&screen, &tail, Duration::from_secs(3));
+                let _ = wait_for(&screen, &tail, Duration::from_millis(500));
             }
         }
         if let Some(message) = message {

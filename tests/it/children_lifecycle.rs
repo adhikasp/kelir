@@ -1,6 +1,7 @@
 //! Child keep-session and herdr lifecycle tests.
 #![allow(clippy::pedantic, clippy::nursery)]
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::children_tree::*;
@@ -9,7 +10,9 @@ use crate::support::{CEILING, LiveSession, Mock, Reply};
 
 #[tokio::test]
 async fn an_idle_keep_session_wakes_on_a_background_child() {
-    let mock = Mock::start_routed(vec![], |request| {
+    let child_gate = Arc::new(tokio::sync::Notify::new());
+    let gate_for_mock = child_gate.clone();
+    let mock = Mock::start_routed(vec![], move |request| {
         if last_text(request).starts_with("[child ses_") {
             return Some(say("woke up"));
         }
@@ -19,13 +22,21 @@ async fn an_idle_keep_session_wakes_on_a_background_child() {
             ("ROOT", 0) => bash("call_bg", &child_cmd("--background", "QUICK look")),
             ("ROOT", _) => say("started"),
             (quick, _) if quick.starts_with("QUICK") => {
-                Reply::SseAfter(Duration::from_secs(2), sse(&text_turn("quick answer", 0)))
+                Reply::Gated(gate_for_mock.clone(), sse(&text_turn("quick answer", 0)))
             }
             _ => return None,
         })
     })
     .await;
     let mut root = LiveSession::start(&mock, &["run", "--keep", "--json", "ROOT"], "").await;
+    // Hold the child's answer until the root turn has ended, so the settlement
+    // lands on an idle session without a fixed delay in the mock.
+    let idle_deadline = Instant::now() + CEILING;
+    while !root.log().iter().any(|event| event["type"] == "turn_ended") {
+        assert!(Instant::now() < idle_deadline, "the root turn never ended");
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    child_gate.notify_one();
     let started = Instant::now();
     loop {
         let log = root.log();

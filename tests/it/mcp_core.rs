@@ -59,30 +59,6 @@ impl Files {
     }
 }
 
-pub(super) fn pid_alive(pid: u32) -> bool {
-    #[cfg(windows)]
-    {
-        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-        std::process::Command::new(
-            std::path::Path::new(&root)
-                .join("System32")
-                .join("tasklist.exe"),
-        )
-        .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-        .output()
-        .map(|out| String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
-        .unwrap_or(false)
-    }
-    #[cfg(not(windows))]
-    {
-        std::process::Command::new("ps")
-            .args(["-p", &pid.to_string()])
-            .output()
-            .map(|out| out.status.success())
-            .unwrap_or(false)
-    }
-}
-
 pub(super) async fn wait_gone(pid: u32) {
     let started = Instant::now();
     while pid_alive(pid) {

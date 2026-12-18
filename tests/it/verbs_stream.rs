@@ -30,7 +30,7 @@ async fn stop_call_leaves_a_long_running_sibling_alone() {
             (
                 "call_b",
                 "bash",
-                json!({"command": "sleep 5; printf 'b done\\n'"}),
+                json!({"command": "sleep 3; printf 'b done\\n'"}),
             ),
         ))),
         Reply::Sse(sse(&text_turn("ok", 0))),
@@ -52,7 +52,7 @@ async fn stop_call_leaves_a_long_running_sibling_alone() {
     );
     assert_eq!(b["result"], "b done\n");
     assert!(
-        waited >= Duration::from_secs(4),
+        waited >= Duration::from_secs(2),
         "the turn ended in {waited:?}, before call_b could have finished"
     );
     session.end().await;
@@ -69,7 +69,7 @@ async fn stop_call_on_an_already_settled_call_does_not_harm_the_others() {
             (
                 "call_slow",
                 "bash",
-                json!({"command": "sleep 5; printf 'slow done\\n'"}),
+                json!({"command": "sleep 3; printf 'slow done\\n'"}),
             ),
         ))),
         Reply::Sse(sse(&text_turn("ok", 0))),
@@ -78,7 +78,8 @@ async fn stop_call_on_an_already_settled_call_does_not_harm_the_others() {
     let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
     session.wait_for("call_started").await;
     session.wait_for("call_started").await;
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    let fast = session.wait_for("call_settled").await;
+    assert_eq!(fast["id"], "call_fast", "{fast}");
     let answer = session.ctl(&["stop", "--call", "call_fast"]).await;
     // Either a clean refusal (the call is done) or a no-op is acceptable.
     let _ = answer;

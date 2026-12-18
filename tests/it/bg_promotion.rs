@@ -18,34 +18,6 @@ use std::time::{Duration, Instant};
 use crate::support::*;
 use serde_json::{Value, json};
 
-/// Is `pid` still a running process?
-fn pid_alive(pid: u32) -> bool {
-    #[cfg(windows)]
-    {
-        let system_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-        let tasklist = Path::new(&system_root)
-            .join("System32")
-            .join("tasklist.exe");
-        let output = std::process::Command::new(tasklist)
-            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-            .output();
-        match output {
-            Ok(output) => String::from_utf8_lossy(&output.stdout).contains(&format!("\"{pid}\"")),
-            // No tasklist on this box: fall back to "assume it died", the
-            // behavioural checks below are the real proof.
-            Err(_) => false,
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        std::process::Command::new("ps")
-            .args(["-p", &pid.to_string()])
-            .output()
-            .map(|output| output.status.success())
-            .unwrap_or(false)
-    }
-}
-
 /// Is `pid` still the process that started at `started`? A pid recycled by
 /// another process reports a different start time and is not the job's.
 #[cfg(windows)]

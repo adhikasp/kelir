@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::children_tree::*;
-use crate::support::{CEILING, LiveSession, Mock};
+use crate::support::{CEILING, LiveSession, Mock, pid_alive};
 
 #[tokio::test]
 async fn killing_the_root_hard_leaves_no_orphans() {

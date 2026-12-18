@@ -62,7 +62,9 @@ async fn a_child_cannot_forge_a_status_file_for_a_registered_call_id() {
     .await;
     let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
     session.wait_for("turn_ended").await;
-    tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+    // The status watcher polls every 250 ms; a full second covers several
+    // polls without burning a fixed 4 s on every run.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     let log = session.log();
     // The forging snippet must have found a real call id in `calls/`; otherwise the
     // refusal would be for an unregistered id and the case this test claims to cover

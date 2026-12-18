@@ -353,7 +353,7 @@ async fn r5_a_settled_bg_job_fires_its_notify_hook() {
     let temp = tempfile::tempdir().unwrap();
     let marker = temp.path().join("bg-notify.txt");
     // Use the config's default shell: the gate's env may not put `bash` on
-    // PATH. `sleep 5` is long enough for promotion to win the race on both
+    // PATH. `sleep 2` is long enough for promotion to win the race on both
     // Windows and Linux (`sleep 1` sometimes finishes first on Linux).
     let config = format!(
         "promote_after = 1\n[notify]\nbg_settled = '{}'\n",
@@ -363,7 +363,7 @@ async fn r5_a_settled_bg_job_fires_its_notify_hook() {
         Reply::Sse(sse(&tool_turn(
             "call_p",
             "bash",
-            &json!({"command": "sleep 5; echo the-job-ran"}),
+            &json!({"command": "sleep 2; echo the-job-ran"}),
         ))),
         Reply::Sse(sse(&text_turn("carrying on while it runs", 0))),
         Reply::Sse(sse(&text_turn("noted: the job finished", 0))),
@@ -411,7 +411,7 @@ async fn r9_a_settled_job_and_its_turn_notify_once_each() {
         Reply::Sse(sse(&tool_turn(
             "call_dual",
             "bash",
-            &json!({"command": "sleep 5; echo dual-job"}),
+            &json!({"command": "sleep 2; echo dual-job"}),
         ))),
         Reply::Sse(sse(&text_turn("carrying on", 0))),
         Reply::Sse(sse(&text_turn("noted", 0))),

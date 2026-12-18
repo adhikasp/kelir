@@ -59,30 +59,6 @@ impl Files {
     }
 }
 
-fn pid_alive(pid: u32) -> bool {
-    #[cfg(windows)]
-    {
-        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-        std::process::Command::new(Path::new(&root).join("System32").join("tasklist.exe"))
-            .args(["/FI", &format!("PID eq {pid}"), "/NH", "/FO", "CSV"])
-            .output()
-            .map(|out| String::from_utf8_lossy(&out.stdout).contains(&format!("\"{pid}\"")))
-            .unwrap_or(false)
-    }
-    #[cfg(not(windows))]
-    {
-        // A zombie is gone for our purposes (state Z).
-        std::process::Command::new("ps")
-            .args(["-o", "stat=", "-p", &pid.to_string()])
-            .output()
-            .map(|out| {
-                let state = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                out.status.success() && !state.is_empty() && !state.starts_with('Z')
-            })
-            .unwrap_or(false)
-    }
-}
-
 fn kill_pid(pid: u32) {
     #[cfg(windows)]
     let _ = std::process::Command::new("taskkill")
