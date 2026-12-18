@@ -33,9 +33,9 @@ impl SseParser {
     /// The next complete event, if one has arrived.
     pub fn next_event(&mut self) -> Option<SseEvent> {
         loop {
-            let (index, sep_len) = self.boundary()?;
-            let block: Vec<u8> = self.buf.drain(..index).collect();
-            self.buf.drain(..sep_len);
+            let (remaining, block) = framing::take_frame(std::mem::take(&mut self.buf));
+            self.buf = remaining;
+            let block = block?;
             if let Some(event) = parse_block(&block) {
                 return Some(event);
             }
@@ -46,10 +46,6 @@ impl SseParser {
     /// Drain the rest, for diagnostics when a stream ends mid-block.
     pub fn take_remainder(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.buf)
-    }
-
-    fn boundary(&self) -> Option<(usize, usize)> {
-        framing::first_boundary(&self.buf)
     }
 }
 
@@ -111,6 +107,17 @@ mod tests {
                     )
                     .min();
                 assert_eq!(framing::first_boundary(&bytes), expected, "{bytes:?}");
+                let (remaining, frame) = framing::take_frame(bytes.clone());
+                match expected {
+                    Some((at, width)) => {
+                        assert_eq!(frame.as_deref(), Some(&bytes[..at]));
+                        assert_eq!(remaining, bytes[at + width..]);
+                    }
+                    None => {
+                        assert_eq!(frame, None);
+                        assert_eq!(remaining, bytes);
+                    }
+                }
             }
         }
     }

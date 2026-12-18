@@ -25,6 +25,7 @@ pub(super) fn first_boundary(buf: &[u8]) -> /* verus (result: verus */ Option<(u
     ensures
         match result {
             Some((at, width)) =>
+                at as int + width as int <= buf@.len() &&
                 delimiter_at(buf@, at as int, width as int) &&
                 forall|j: int| 0 <= j < at ==> !complete(buf@, j),
             None => forall|j: int| 0 <= j < buf@.len() ==> !complete(buf@, j),
@@ -53,4 +54,35 @@ verus */
         at += 1;
     }
     None
+}
+
+// Return exactly the bytes before the first delimiter, and retain every
+// byte after it. A fragmented delimiter can't consume anything.
+#[rustfmt::skip]
+pub(super) fn take_frame(input: Vec<u8>) -> /* verus (parts: verus */ (Vec<u8>, Option<Vec<u8>>) /* verus ) verus */
+/* verus
+    ensures match parts.1 {
+        None => parts.0@ == input@
+            && forall|i: int| 0 <= i < input@.len() ==> !complete(input@, i),
+        Some(block) => {
+            let prefix = block@.len() as int;
+            let width = input@.len() - block@.len() - parts.0@.len();
+            &&& delimiter_at(input@, prefix, width as int)
+            &&& forall|i: int| 0 <= i < prefix ==> !complete(input@, i)
+            &&& block@ == input@.take(prefix)
+            &&& parts.0@ == input@.skip(prefix + width as int)
+        },
+    },
+verus */
+{
+    let Some((at, width)) = first_boundary(input.as_slice()) else {
+        return (input, None);
+    };
+    let len = input.len();
+    /* verus assert(at as int + width as int <= len as int); verus */
+    let end = at + width;
+    let mut block = input;
+    let suffix = if end == len { Vec::new() } else { block.split_off(end) };
+    block.truncate(at);
+    (suffix, Some(block))
 }
