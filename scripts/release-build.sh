@@ -10,10 +10,10 @@ set -eu
 cd "$(dirname "$0")/.."
 # Windows keeps its MSVC ABI even when built on Linux.
 build=(cargo build)
-if [[ ${1:-} == --xwin ]]; then
-  build=(cargo xwin build)
-  shift
-fi
+case "${1:-}" in
+  --xwin) build=(cargo xwin build); shift ;;
+  --zig) build=(cargo zigbuild); shift ;;
+esac
 if cargo -Z help 2>/dev/null | grep -q -- '-Z build-std'; then
   build+=(-Z "build-std=std,panic_abort" -Z build-std-features=optimize_for_size)
 else
