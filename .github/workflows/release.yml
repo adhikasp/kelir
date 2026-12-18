@@ -21,6 +21,7 @@ on:
     paths:
       - .github/workflows/release.yml
       - scripts/release-build.sh
+      - scripts/release-smoke-posix.sh
       - scripts/install.sh
       - scripts/install.ps1
 
@@ -105,11 +106,11 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-22.04
           - target: aarch64-unknown-linux-gnu
-            os: ubuntu-22.04-arm
+            os: ubuntu-22.04
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: ubuntu-22.04
           - target: x86_64-pc-windows-msvc
-            os: windows-latest
+            os: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
 
@@ -133,9 +134,57 @@ jobs:
         with:
           key: release-${{ matrix.target }}
 
+      - name: Linux ARM64 cross-linker
+        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+
+      - name: Windows MSVC cross-linker
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm
+          cargo install cargo-xwin --version 0.25.0 --locked
+
+      - name: Apple Silicon cross-linker (Zig, no Apple SDK)
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --location --proto '=https' --retry 3 -o zig.tar.xz https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz
+          echo '70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00  zig.tar.xz' | sha256sum -c -
+          tar -xJf zig.tar.xz
+          echo "$RUNNER_TEMP/zig-x86_64-linux-0.16.0" >> "$GITHUB_PATH"
+          if ! cargo zigbuild --version 2>/dev/null | grep -qx 'cargo-zigbuild 0.25.0'; then
+            cargo install cargo-zigbuild --version 0.25.0 --locked
+          fi
+
       - name: Build
         shell: bash
-        run: bash scripts/release-build.sh --locked --target ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            aarch64-unknown-linux-gnu)
+              export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+              export AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
+              export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+              bash scripts/release-build.sh --locked --target "$TARGET"
+              ;;
+            aarch64-apple-darwin)
+              unset SDKROOT DEVELOPER_DIR
+              export MACOSX_DEPLOYMENT_TARGET=11.0
+              bash scripts/release-build.sh --zig --locked --target "$TARGET"
+              ;;
+            x86_64-pc-windows-msvc)
+              bash scripts/release-build.sh --xwin --locked --target "$TARGET"
+              ;;
+            *)
+              bash scripts/release-build.sh --locked --target "$TARGET"
+              ;;
+          esac
 
       - name: Package
         id: pkg
@@ -154,7 +203,12 @@ jobs:
           esac
           cp "target/$TARGET/release/$bin" "$stage/"
           cp README.md LICENSE-MIT CHANGELOG.md "$stage/"
-          "$stage/$bin" --version
+          case "$TARGET" in
+            aarch64-unknown-linux-gnu) readelf -h "$stage/$bin" | grep -E 'Machine:[[:space:]]+AArch64' ;;
+            aarch64-apple-darwin) file "$stage/$bin" | grep -E 'Mach-O.*arm64' ;;
+            x86_64-pc-windows-msvc) file "$stage/$bin" | grep -E 'PE32\+.*x86-64' ;;
+            *) test "$("$stage/$bin" --version)" = "kelir ${TAG#v}" ;;
+          esac
           ls -l "$stage/$bin"
           cd dist
           case "$TARGET" in
@@ -186,7 +240,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, windows-latest]
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-15, windows-latest]
     env:
       TAG: ${{ needs.plan.outputs.tag }}
       KELIR_INSTALL_BASE_URL: http://127.0.0.1:8765
@@ -196,38 +250,32 @@ jobs:
         with:
           path: serve/${{ needs.plan.outputs.tag }}
           merge-multiple: true
-      - name: Checksums
+      - name: Checksums for Windows
+        if: runner.os == 'Windows'
         shell: bash
         run: |
           set -euo pipefail
           cd "serve/$TAG"
-          if command -v sha256sum >/dev/null; then sha256sum kelir-* > SHA256SUMS; else shasum -a 256 kelir-* > SHA256SUMS; fi
-          cat SHA256SUMS
-          # The same list with every hash's first digit changed.
+          sha256sum kelir-* > SHA256SUMS
           awk '{ c = substr($1, 1, 1); r = (c == "0") ? "1" : "0"; print r substr($0, 2) }' SHA256SUMS > SHA256SUMS.bad
+
+      - name: Verify the Linux-built macOS binary natively
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          pkg="kelir-$TAG-aarch64-apple-darwin"
+          tar -xzf "serve/$TAG/$pkg.tar.gz" -C "$RUNNER_TEMP"
+          bin="$RUNNER_TEMP/$pkg/kelir"
+          codesign --verify --verbose=2 "$bin"
+          test "$("$bin" --version)" = "kelir ${TAG#v}"
+          "$bin" auth --help
 
       - name: install.sh
         if: runner.os != 'Windows'
         shell: bash
-        run: |
-          set -euo pipefail
-          python3 -m http.server 8765 --bind 127.0.0.1 --directory serve > "$RUNNER_TEMP/server.log" 2>&1 &
-          server=$!
-          trap 'kill "$server"' EXIT
-          for _ in $(seq 1 50); do curl -fsS -o /dev/null "$KELIR_INSTALL_BASE_URL/" && break; sleep 0.2; done
-          dir="$RUNNER_TEMP/bin"
-          sh scripts/install.sh --version "$TAG" --dir "$dir"
-          "$dir/kelir" --version
-          # Installing over an existing binary works.
-          sh scripts/install.sh --version "$TAG" --dir "$dir"
-          sums="serve/$TAG/SHA256SUMS"
-          mv "$sums" "$sums.good"
-          cp "$sums.bad" "$sums"
-          if sh scripts/install.sh --version "$TAG" --dir "$RUNNER_TEMP/bad"; then
-            echo "::error::install.sh accepted a bad checksum"; exit 1
-          fi
-          test ! -e "$RUNNER_TEMP/bad/kelir"
-          mv -f "$sums.good" "$sums"
+        run: bash scripts/release-smoke-posix.sh "$TAG" serve
 
       - name: install.ps1
         if: runner.os == 'Windows'
@@ -241,8 +289,9 @@ jobs:
             }
             $dir = Join-Path $env:RUNNER_TEMP 'bin'
             & ./scripts/install.ps1 -Version $env:TAG -Dir $dir
-            & (Join-Path $dir 'kelir.exe') --version
-            if ($LASTEXITCODE -ne 0) { throw 'kelir --version failed' }
+            $actual = & (Join-Path $dir 'kelir.exe') --version
+            $expected = 'kelir ' + $env:TAG.Substring(1)
+            if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) { throw "expected $expected, got $actual" }
             & ./scripts/install.ps1 -Version $env:TAG -Dir $dir
             $sums = "serve/$env:TAG/SHA256SUMS"
             Move-Item $sums "$sums.good"
