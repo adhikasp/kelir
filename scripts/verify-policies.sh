@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Usage: scripts/verify-policies.sh /path/to/verus
+set -euo pipefail
+cd "$(dirname "$0")/.."
+verus=$(realpath "${1:?pass the Verus executable}")
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+# Normal Rust sees comments; Verus sees the same executable tokens plus the
+# ghost annotations. Never verify a second copy of the production code.
+{
+    printf 'use vstd::prelude::verus;\nverus! {\n'
+    for entry in \
+        recovery:src/log/resume/policy.rs \
+        retry_timing:src/provider/retry/timing.rs
+    do
+        printf 'mod %s {\nuse vstd::prelude::*;\n' "${entry%%:*}"
+        sed -e 's@/\* verus@@g' -e 's@verus \*/@@g' "${entry#*:}"
+        printf '\n}\n'
+    done
+    printf '}\n'
+} > "$scratch/kelir_policies.rs"
+"$verus" --no-cheating --crate-type lib "$scratch/kelir_policies.rs"

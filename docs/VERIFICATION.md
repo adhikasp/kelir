@@ -1,4 +1,4 @@
-# Verifying crash recovery
+# Verifying crash recovery and retry jitter
 
 `log::resume::unsettled` classifies the tool calls in a readable session log.
 It interns provider ids by string equality and uses the planner in
@@ -34,15 +34,26 @@ resume. The existing binary-level crash tests in
 exactly-once claim is made for an external side effect or for a newly requested
 call, and a record lost before it becomes durable is not recoverable by proof.
 
+## Retry jitter
+
+The production code in `src/provider/retry/timing.rs` is verified over all
+`u64` samples and ceilings. The result is in the inclusive range from zero to
+the ceiling and equals the mathematical remainder modulo ceiling plus one. When the ceiling is
+`u64::MAX`, every sample already fits; calculating `ceiling + 1` would
+overflow. Verus rejected the old modulo expression, and an actual Kelir run
+against a local mock 503 reproduced the panic using a large allowed backoff
+configuration. The fixed arithmetic does not change normal schedules, budget
+handling, or `Retry-After` policy.
+
 ## Running the checks
 
-The GitHub Actions job **Verus recovery policy** runs on PRs and pushes to
+The GitHub Actions job **Verus policy proofs** runs on PRs and pushes to
 `main`. Its pinned verifier distribution, SHA-256 and Verus-specific Rust
 version are in `.github/workflows/verus.yml`. Use that Linux x86-64 distribution
 and run:
 
 ```sh
-bash scripts/verify-resume.sh /path/to/verus
+bash scripts/verify-policies.sh /path/to/verus
 cargo test --lib log::resume
 cargo test --test it resume_crash::
 ```

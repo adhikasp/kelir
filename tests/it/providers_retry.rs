@@ -27,6 +27,26 @@ fn provider_errors(log: &[Value]) -> Vec<&Value> {
 /// A 429 with `Retry-After: 1`, twice, then a good answer: the step succeeds,
 /// the log shows two waits and no turn error.
 #[tokio::test]
+async fn a_huge_configured_backoff_pauses_or_retries_without_panicking() {
+    let mock = Mock::start(vec![
+        Reply::Http(503, "busy".into()),
+        Reply::Sse(sse(&text_turn("recovered", 0))),
+    ])
+    .await;
+    let run = run_task(
+        &mock,
+        &["run", "--json", "go"],
+        &[],
+        None,
+        "[retry]\nbase_ms = 18446744073710\ncap_ms = 18446744073710\nmax_wait = 1\nmax_attempts = 2\n",
+    )
+    .await;
+    assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+    assert!(!run.stderr.contains("panicked"), "{}", run.stderr);
+    assert!(matches!(mock.request_count(), 1 | 2));
+}
+
+#[tokio::test]
 async fn two_retry_after_waits_then_the_step_succeeds() {
     let mock = Mock::start(vec![
         Reply::HttpWith(

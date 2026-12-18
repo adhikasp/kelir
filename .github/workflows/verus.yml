@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   verus:
-    name: Verus recovery policy
+    name: Verus policy proofs
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -38,6 +38,6 @@ jobs:
           printf '%s  %s\n' "$VERUS_SHA256" "$archive" | sha256sum --check
           unzip -q "$archive"
 
-      - name: Prove the production recovery planner
+      - name: Prove production policies
         shell: bash
-        run: bash scripts/verify-resume.sh "$RUNNER_TEMP/verus-x86-linux/verus"
+        run: bash scripts/verify-policies.sh "$RUNNER_TEMP/verus-x86-linux/verus"

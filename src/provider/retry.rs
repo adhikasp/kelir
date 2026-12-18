@@ -6,6 +6,8 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod timing;
+
 /// Exponential base: the first wait is drawn from `[0, 2 s)`.
 pub const DEFAULT_BASE_MS: u64 = 2_000;
 /// The wait never exceeds this, however many attempts there have been.
@@ -105,7 +107,7 @@ pub fn delay(policy: &Policy, attempt: u32, hint: Option<Duration>, rng: &mut dy
     if nanos == 0 {
         return Duration::ZERO;
     }
-    Duration::from_nanos(rng.next_u64() % (nanos + 1))
+    Duration::from_nanos(timing::jitter_nanos(rng.next_u64(), nanos))
 }
 
 #[derive(Debug, Clone)]
@@ -491,6 +493,22 @@ mod tests {
             max_attempts: None,
         };
         assert_eq!(fast.ceiling(3), Duration::ZERO);
+    }
+
+    #[test]
+    fn full_width_jitter_keeps_every_sample_including_both_endpoints() {
+        let policy = Policy {
+            base_ms: u64::MAX.div_ceil(1_000_000),
+            cap_ms: u64::MAX.div_ceil(1_000_000),
+            max_wait: None,
+            max_attempts: None,
+        };
+        for sample in [0, 1, u64::MAX / 2, u64::MAX] {
+            assert_eq!(
+                delay(&policy, 0, None, &mut Fixed(sample)),
+                Duration::from_nanos(sample),
+            );
+        }
     }
 
     #[test]

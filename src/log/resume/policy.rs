@@ -1,4 +1,4 @@
-// The executable recovery planner; scripts/verify-resume.sh checks this exact
+// The executable recovery planner; scripts/verify-policies.sh checks this exact
 // body with Verus, activating the contracts Rust sees as comments.
 
 pub(super) struct Pending<T> {
