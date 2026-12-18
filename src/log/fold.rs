@@ -83,7 +83,7 @@ pub fn fold_with_budget(
         })
         .collect();
     rules.sort_by_key(|rule| rule.seq);
-    let standing_in_reverse = policy::standing_in_reverse(&rules);
+    let (standing_in_reverse, cutoff) = policy::standing_in_reverse(&rules);
     let mut standing: Vec<_> = rules
         .iter()
         .zip(standing_in_reverse.into_iter().rev())
@@ -117,7 +117,7 @@ pub fn fold_with_budget(
         if matches!(event.body, EventBody::Compacted { .. }) {
             continue;
         }
-        if standing.iter().any(|rule| event.seq <= rule.through) {
+        if cutoff.is_some_and(|through| event.seq <= through) {
             continue;
         }
         render(&mut folded, event, &kept, session_dir)?;

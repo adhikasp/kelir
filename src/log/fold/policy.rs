@@ -15,14 +15,19 @@ verus */
 // A later summary replaces an earlier one if its range covers the earlier
 // cutoff or its event. Track the maximum later cutoff in one backwards pass.
 #[rustfmt::skip]
-pub(super) fn standing_in_reverse<T>(rules: &[Rule<T>]) -> /* verus (standing: verus */ Vec<bool> /* verus ) verus */
+pub(super) fn standing_in_reverse<T>(rules: &[Rule<T>]) -> /* verus (plan: verus */ (Vec<bool>, Option<u64>) /* verus ) verus */
 /* verus
-    ensures standing@.len() == rules@.len(),
+    ensures plan.0@.len() == rules@.len(),
         forall|j: int| 0 <= j < rules@.len() ==>
-            (#[trigger] standing@[rules@.len() - 1 - j]) == stands(rules@, j),
+            (#[trigger] plan.0@[rules@.len() - 1 - j]) == stands(rules@, j),
+        forall|j: int| 0 <= j < rules@.len() && (#[trigger] stands(rules@, j)) ==>
+            plan.1.is_some() && rules@[j].through <= plan.1.unwrap(),
+        plan.1.is_some() ==> exists|j: int| 0 <= j < rules@.len()
+            && stands(rules@, j) && (#[trigger] rules@[j]).through == plan.1.unwrap(),
 verus */
 {
     let mut standing = Vec::new();
+    let mut cutoff: Option<u64> = None;
     let mut high = 0;
     let mut has_later = false;
     let mut index = rules.len();
@@ -36,6 +41,10 @@ verus */
             has_later ==> exists|j: int| index <= j < rules@.len() && (#[trigger] rules@[j]).through == high,
             forall|j: int| index <= j < rules@.len() ==>
                 (#[trigger] standing@[rules@.len() - 1 - j]) == stands(rules@, j),
+            forall|j: int| index <= j < rules@.len() && (#[trigger] stands(rules@, j)) ==>
+                cutoff.is_some() && rules@[j].through <= cutoff.unwrap(),
+            cutoff.is_some() ==> exists|j: int| index <= j < rules@.len()
+                && stands(rules@, j) && (#[trigger] rules@[j]).through == cutoff.unwrap(),
         decreases index,
     verus */
     {
@@ -59,6 +68,9 @@ verus */
         let ghost before = standing@;
         verus */
         standing.push(survives);
+        if survives {
+            cutoff = Some(rule.through);
+        }
         /* verus
         assert forall|j: int| index <= j < rules@.len() implies
             (#[trigger] standing@[rules@.len() - 1 - j]) == stands(rules@, j) by {
@@ -75,7 +87,14 @@ verus */
         }
         has_later = true;
     }
-    standing
+    /* verus
+    assert(index == 0);
+    assert forall|j: int| 0 <= j < rules@.len() && (#[trigger] stands(rules@, j)) implies
+        cutoff.is_some() && rules@[j].through <= cutoff.unwrap() by {
+        assert(index <= j);
+    }
+    verus */
+    (standing, cutoff)
 }
 
 // Four wire bytes per three file bytes, rounded up. Compare by subtraction

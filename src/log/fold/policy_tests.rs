@@ -24,7 +24,13 @@ fn one_pass_supersession_matches_the_pairwise_rule() {
                         .any(|later| later.through >= rule.through || later.through >= rule.seq)
                 })
                 .collect();
-            let mut actual = standing_in_reverse(&rules);
+            let (mut actual, cutoff) = standing_in_reverse(&rules);
+            let expected_cutoff = rules
+                .iter()
+                .zip(&old)
+                .filter_map(|(rule, keep)| keep.then_some(rule.through))
+                .max();
+            assert_eq!(cutoff, expected_cutoff);
             actual.reverse();
             assert_eq!(actual, old);
         }
