@@ -7,6 +7,17 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.5.5] - 2026-12-18
+
+### Changed
+
+- An MCP tool call has no timeout by default. It runs inside the bash tool like any
+  long command: when it passes `promote_after` (default 600 s) the bash call is promoted
+  to a background job and the model polls it with `kelir bg`, instead of the call being
+  cancelled at a fixed deadline. `timeout` in `[mcp.servers.*]` remains an optional
+  explicit cap (`0` is still refused). `kelir mcp` no longer gives up on a broker call
+  after 30 minutes, and a tool list still uses the 60 s startup bound.
+
 ## [0.5.4] - 2026-12-18
 
 ### Changed

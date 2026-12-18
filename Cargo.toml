@@ -1,6 +1,6 @@
 [package]
 name = "kelir"
-version = "0.5.4"
+version = "0.5.5"
 edition = "2024"
 description = "A small, steerable coding-agent harness"
 authors = ["kelir contributors"]
