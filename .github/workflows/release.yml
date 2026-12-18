@@ -20,6 +20,8 @@ on:
   pull_request:
     paths:
       - .github/workflows/release.yml
+      - rust-toolchain.toml
+      - scripts/verus.lock
       - scripts/release-build.sh
       - scripts/release-smoke-posix.sh
       - scripts/install.sh
@@ -36,6 +38,11 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  verification:
+    uses: ./.github/workflows/verus.yml
+    permissions:
+      contents: read
+
   plan:
     runs-on: ubuntu-latest
     outputs:
@@ -94,7 +101,7 @@ jobs:
           echo "version=$version tag=$tag publish=$publish"
 
   build:
-    needs: plan
+    needs: [plan, verification]
     name: build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -127,7 +134,6 @@ jobs:
         with:
           toolchain: ${{ steps.toolchain.outputs.pin }}
           targets: ${{ matrix.target }}
-          components: rust-src
 
       - name: Cache
         uses: Swatinem/rust-cache@v2

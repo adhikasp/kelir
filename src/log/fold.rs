@@ -44,7 +44,6 @@ impl Folded {
     }
 }
 
-#[optimize(speed)]
 pub fn fold(events: &[LogEvent], session_dir: &Path) -> Result<Folded, String> {
     fold_with_budget(events, session_dir, IMAGE_BUDGET)
 }

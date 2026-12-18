@@ -47,7 +47,7 @@ session socket; `tui/` owns the full-screen face; `tools/` owns the three native
   attachments, governor, `[notify]`, named sessions, herdr status, sources and skills.
 - **Shape rules** keep it that way: ≤800 production lines per `src/` file (up to the first
   `#[cfg(test)]`), no milestone/review tags in `src/`, `Command::new` only in `sys/runner.rs`
-  and the bg shim, `#![feature]` only in `src/lib.rs` on issue #23's Adopt list, and no
+  and the bg shim, no unstable `#![feature]` attributes, and no
   `rust-version` competing with `rust-toolchain.toml`. `scripts/shape.sh` enforces all of them
   in the gate and CI; its `--self-test` seeds a violation for each rule.
 

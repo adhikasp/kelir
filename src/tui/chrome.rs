@@ -237,11 +237,9 @@ pub(super) fn help(app: &App, frame: &mut Frame, screen: Rect, header: u16, top:
             app.theme,
             frame,
             Rect::new(screen.x, screen.y + header + body, screen.width, 1),
-            &format!(
-                "{}–{} / {}",
-                top + 1,
-                top + body.min(all.len() as u16) as usize,
-                all.len()
+            &crate::util::bounds::visible_range(all.len(), top, body as usize).map_or_else(
+                || format!("0 / {}", all.len()),
+                |(first, last)| format!("{first}–{last} / {}", all.len()),
             ),
             detail,
         );

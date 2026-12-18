@@ -6,6 +6,8 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+mod timing;
+
 /// Exponential base: the first wait is drawn from `[0, 2 s)`.
 pub const DEFAULT_BASE_MS: u64 = 2_000;
 /// The wait never exceeds this, however many attempts there have been.
@@ -105,7 +107,7 @@ pub fn delay(policy: &Policy, attempt: u32, hint: Option<Duration>, rng: &mut dy
     if nanos == 0 {
         return Duration::ZERO;
     }
-    Duration::from_nanos(rng.next_u64() % (nanos + 1))
+    Duration::from_nanos(timing::jitter_nanos(rng.next_u64(), nanos))
 }
 
 #[derive(Debug, Clone)]
@@ -300,13 +302,17 @@ pub fn parse_duration_spec(text: &str) -> Option<Duration> {
             return None;
         }
         let unit_start = index;
-        while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
-            index += 1;
+        if crate::util::bounds::micro_unit(bytes, index) {
+            index += 3;
+        } else {
+            while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
+                index += 1;
+            }
         }
         let unit = &text[unit_start..index];
         let seconds = match unit {
             "ns" => number / 1e9,
-            "us" | "\u{b5}s" => number / 1e6,
+            "us" | "µs" | "μs" => number / 1e6,
             "ms" => number / 1e3,
             "s" | "" => number,
             "m" => number * 60.0,
@@ -316,7 +322,7 @@ pub fn parse_duration_spec(text: &str) -> Option<Duration> {
         total += seconds;
         any = true;
     }
-    any.then(|| Duration::from_secs_f64(total).min(MAX_PARSED))
+    any.then(|| Duration::from_secs_f64(total.min(MAX_PARSED.as_secs_f64())))
 }
 
 /// The wait one response's headers ask for: `Retry-After` when it is there and not zero,
@@ -390,11 +396,11 @@ fn http_date(text: &str) -> Option<SystemTime> {
     };
     // "06" -> 6; a day of all zeros parses to 0 and `from_calendar_date`
     // rejects it like any other out-of-range day.
-    let day: u32 = day.trim_start_matches('0').parse().unwrap_or(0);
+    let day = crate::util::bounds::calendar_day(day.parse().ok()?)?;
     let month = month_number(month)?;
     let year: i32 = year.parse().ok()?;
     let (hour, minute, second) = clock(time)?;
-    let date = time::Date::from_calendar_date(year, month, day as u8).ok()?;
+    let date = time::Date::from_calendar_date(year, month, day).ok()?;
     let time = time::Time::from_hms(hour, minute, second).ok()?;
     let at = time::PrimitiveDateTime::new(date, time).assume_utc();
     Some(UNIX_EPOCH + Duration::new(at.unix_timestamp().max(0) as u64, 0))
@@ -457,6 +463,31 @@ mod tests {
     }
 
     #[test]
+    fn verus_hunt_rejects_days_that_would_wrap_to_valid_dates() {
+        assert!(http_date("Sun, 257 Nov 2094 08:49:37 GMT").is_none());
+    }
+
+    #[test]
+    fn verus_hunt_go_duration_accepts_unicode_microseconds() {
+        assert_eq!(
+            parse_duration_spec("500µs"),
+            Some(Duration::from_micros(500))
+        );
+        assert_eq!(
+            parse_duration_spec("1ms500μs"),
+            Some(Duration::from_micros(1500))
+        );
+    }
+
+    #[test]
+    fn verus_hunt_caps_huge_go_durations_before_conversion() {
+        assert_eq!(
+            parse_duration_spec("999999999999999999999h"),
+            Some(MAX_PARSED)
+        );
+    }
+
+    #[test]
     fn the_classification_table_matches_the_brief() {
         for code in [408, 429, 500, 502, 503, 504, 529, 599] {
             assert!(status_is_retryable(code), "{code} must be retried");
@@ -491,6 +522,22 @@ mod tests {
             max_attempts: None,
         };
         assert_eq!(fast.ceiling(3), Duration::ZERO);
+    }
+
+    #[test]
+    fn full_width_jitter_keeps_every_sample_including_both_endpoints() {
+        let policy = Policy {
+            base_ms: u64::MAX.div_ceil(1_000_000),
+            cap_ms: u64::MAX.div_ceil(1_000_000),
+            max_wait: None,
+            max_attempts: None,
+        };
+        for sample in [0, 1, u64::MAX / 2, u64::MAX] {
+            assert_eq!(
+                delay(&policy, 0, None, &mut Fixed(sample)),
+                Duration::from_nanos(sample),
+            );
+        }
     }
 
     #[test]

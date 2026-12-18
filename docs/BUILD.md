@@ -92,7 +92,7 @@ things were tried and **not** taken:
   of 6 s (13x). Worse, flipping it does not free the old notebook: the variable is part of every fingerprint,
   so the tree rebuilds beside the old `incremental/` and measured **1.5 GB** until a `cargo clean`. Worth it
   only for a tree that will never be edited again — which is what the sweep below decides.
-- **`-Z share-generics=y`** (the nightly is pinned): 131 s and 1.2 GB, i.e. no change at all. The default
+- **`-Z share-generics=y`** (historical nightly test): 131 s and 1.2 GB, i.e. no change at all. The default
   already shares what it can at `opt-level=0`.
 
 **`scripts/target-sweep.sh`** is the answer for the rest: a worktree's `target/` is a cache, so it can be

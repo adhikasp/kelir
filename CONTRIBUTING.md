@@ -29,9 +29,8 @@
 - Production code per `src/` file is at most 800 lines before `#[cfg(test)]`;
   split a longer subject into sibling modules. An exception needs a reason in
   `scripts/shape-allow.txt`.
-- `#![feature(…)]` goes only in `src/lib.rs`, from issue #23's Adopt list.
-  `rust-toolchain.toml` is the only toolchain pin: no `rust-version` in
-  `Cargo.toml`, and CI installs from the file.
+- Keep the code on stable Rust. `rust-toolchain.toml` is the single compiler pin
+  for the app, CI, and Verus; do not add a competing `rust-version` value.
 - Tests are filed by feature under `tests/it/` (with shared helpers in
   `tests/support/`), not by milestone.
 

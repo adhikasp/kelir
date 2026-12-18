@@ -1,6 +1,8 @@
 //! Small helpers shared across modules.
 //! Deduped text and process helpers.
 
+pub(crate) mod bounds;
+
 /// FNV-1a, 64 bit, rendered as 16 lowercase hex characters.
 pub fn fnv1a64_hex(bytes: &[u8]) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;

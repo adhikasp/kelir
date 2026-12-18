@@ -24,6 +24,7 @@ a file is missing or an entry is stale.
 | `src/config/types.rs` | public config types and the accepted-key list |
 | `src/paths.rs` | per-OS state and config directories |
 | `src/util.rs` | small shared helpers: hashing, truncation, redaction, path strings |
+| `src/util/bounds.rs` | verified bounds |
 | `src/envs.rs` | every environment variable kelir reads or sets, in one table |
 
 ## `src/core/` — the loop; knows no feature by name
@@ -62,6 +63,7 @@ a file is missing or an entry is stale.
 | `src/log/event/spill.rs` | large-payload spilling to the blob directory |
 | `src/log/fold.rs` | `fold(events.jsonl)`: the one path from log to context |
 | `src/log/resume.rs` | continuing a session from its log |
+| `src/log/resume/policy.rs` | verified recovery decisions |
 | `src/log/spill.rs` | the head/tail excerpt shown when an output is too big |
 
 ## `src/provider/` — requests, streams, keys and governor
@@ -79,6 +81,7 @@ a file is missing or an entry is stale.
 | `src/provider/sse.rs` | the incremental SSE parser (bytes to events) |
 | `src/provider/stream.rs` | assembling a stream into one assistant turn |
 | `src/provider/retry.rs` | what to retry, backoff and the provider's own `Retry-After` |
+| `src/provider/retry/timing.rs` | Verus-checked retry jitter arithmetic |
 | `src/provider/models.rs` | model metadata fetched from the provider, not a table in source |
 | `src/provider/keys.rs` | key sources and their precedence |
 | `src/provider/governor.rs` | the client-side per-provider concurrency cap |

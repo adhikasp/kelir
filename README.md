@@ -70,9 +70,9 @@ curl -fsSL https://raw.githubusercontent.com/adhikasp/kelir/main/scripts/install
 irm https://raw.githubusercontent.com/adhikasp/kelir/main/scripts/install.ps1 | iex
 ```
 
-Already on Rust? `cargo +nightly install kelir --locked` installs from
-[crates.io](https://crates.io/crates/kelir). For the repository's exact toolchain,
-see [`rust-toolchain.toml`](rust-toolchain.toml).
+Building from source? In a checkout, run `cargo install --path . --locked`.
+The stable compiler is pinned in [`rust-toolchain.toml`](rust-toolchain.toml).
+Use the installers above for the latest published binary.
 To verify a downloaded archive's build provenance, run
 `gh attestation verify <archive> -R adhikasp/kelir`.
 

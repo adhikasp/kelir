@@ -1,7 +1,5 @@
-#![feature(random)]
-#![feature(return_type_notation)]
 // Cargo's `[lints.clippy]` allow-list is overwritten by the `pedantic`/ `nursery` group flags on this
-// nightly (lint-groups-priority).
+// compiler (lint-groups-priority).
 #![allow(
     clippy::assert_is_empty,
     clippy::assertions_on_constants,

@@ -223,14 +223,16 @@ fn plain_table_rows(
         .saturating_sub((columns - 1) * separators)
         .max(columns);
     let each = (budget / columns).max(1);
-    let cells =
-        |cells: &[Vec<Run>]| -> Vec<Vec<Run>> { cells.iter().take(columns).cloned().collect() };
     let mut rows = Vec::new();
-    if !table.head.is_empty() {
-        rows.extend(plain_row(&cells(&table.head), each, true, glyphs));
-    }
-    for row in &table.body {
-        rows.extend(plain_row(&cells(row), each, false, glyphs));
+    for (cells, strong) in
+        std::iter::once((&table.head, true)).chain(table.body.iter().map(|row| (row, false)))
+    {
+        let mut start = 0;
+        while start < cells.len() {
+            let end = crate::util::bounds::group_end(cells.len(), start, columns);
+            rows.extend(plain_row(&cells[start..end], each, strong, glyphs));
+            start = end;
+        }
     }
     rows
 }

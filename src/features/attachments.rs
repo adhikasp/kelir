@@ -503,7 +503,9 @@ fn webp(bytes: &[u8]) -> Option<(u32, u32)> {
         b"VP8 " => {
             // The keyframe header: 3-byte frame tag, sync code, then 16-bit
             // width and height (14 bits each).
-            if bytes.get(23..26)? != b"\x9d\x01\x2a" {
+            if !crate::util::bounds::field_fits(bytes.len(), 23, 7)
+                || bytes.get(23..26)? != b"\x9d\x01\x2a"
+            {
                 return None;
             }
             let width = u16::from_le_bytes([bytes[26], bytes[27]]) as u32 & 0x3fff;
@@ -512,7 +514,7 @@ fn webp(bytes: &[u8]) -> Option<(u32, u32)> {
         }
         b"VP8L" => {
             // 0x2f, then 14-bit (width-1), 14-bit (height-1).
-            if bytes.get(20)? != &0x2f {
+            if !crate::util::bounds::field_fits(bytes.len(), 20, 5) || bytes.get(20)? != &0x2f {
                 return None;
             }
             let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
@@ -764,6 +766,18 @@ pub fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verus_hunt_truncated_webp_returns_no_dimensions() {
+        let mut prefix = [0; 26];
+        prefix[..4].copy_from_slice(b"RIFF");
+        prefix[8..16].copy_from_slice(b"WEBPVP8 ");
+        prefix[23..26].copy_from_slice(b"\x9d\x01\x2a");
+        assert_eq!(webp(&prefix), None);
+        prefix[12..16].copy_from_slice(b"VP8L");
+        prefix[20] = 0x2f;
+        assert_eq!(webp(&prefix[..23]), None);
+    }
 
     fn png_bytes(width: u32, height: u32) -> Vec<u8> {
         let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();

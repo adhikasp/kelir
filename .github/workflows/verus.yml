@@ -1,0 +1,24 @@
+name: verification
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  verus:
+    name: Verus policy proofs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Prove production policies
+        shell: bash
+        run: |
+          set -euo pipefail
+          verus="$(bash scripts/install-verus.sh "$RUNNER_TEMP/kelir-verus")"
+          bash scripts/verify-policies.sh "$verus"
