@@ -7,6 +7,21 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-19
+
+### Fixed
+
+- Handle extreme retry delays, malformed dates, large duration hints and both
+  Unicode microsecond spellings without losing valid retry information.
+- Preserve token totals, complete tool output lines, columns in narrow tables,
+  styled prefixes, valid terminal ranges, and timebox cues in Unicode prompts.
+- Reject incomplete WebP dimensions without crashing.
+
+### Changed
+
+- Build Kelir and verify its recovery, retry and bounds policies using the same
+  pinned stable Rust version. Verus checks run before CI and release builds.
+
 ## [0.6.1] - 2026-12-18
 
 ### Added
