@@ -108,3 +108,52 @@ verus */
     }
     through
 }
+
+pub(super) struct PinCandidate {
+    pub seq: u64,
+    pub human: bool,
+}
+
+/* verus
+pub(super) open spec fn pins_for(users: Seq<PinCandidate>, i: int) -> Seq<u64>
+    recommends 0 <= i <= users.len(),
+    decreases i,
+{
+    if i <= 0 {
+        Seq::empty()
+    } else {
+        let prev = pins_for(users, i - 1);
+        if users[i - 1].seq == users[0].seq || users[i - 1].human {
+            prev.push(users[i - 1].seq)
+        } else {
+            prev
+        }
+    }
+}
+verus */
+
+// The first user event is the initial task even if it came from a non-human
+// source; keep its sequence and every human message in input order.
+#[rustfmt::skip]
+pub(super) fn pins(users: &[PinCandidate]) -> /* verus (pinned: verus */ Vec<u64> /* verus ) verus */
+/* verus ensures pinned@ == pins_for(users@, users@.len() as int), verus */
+{
+    let mut pinned = Vec::new();
+    let mut i = 0;
+    while i < users.len()
+    /* verus
+        invariant
+            i <= users@.len(),
+            pinned@ == pins_for(users@, i as int),
+        decreases users@.len() - i,
+    verus */
+    {
+        let user = &users[i];
+        if user.seq == users[0].seq || user.human {
+            pinned.push(user.seq);
+        }
+        /* verus reveal_with_fuel(pins_for, 2); verus */
+        i += 1;
+    }
+    pinned
+}

@@ -40,3 +40,27 @@ fn matches_previous_compaction_boundary_across_small_histories() {
         }
     }
 }
+
+#[test]
+fn keeps_the_first_task_and_each_human_prompt_in_log_order() {
+    let users = [
+        PinCandidate {
+            seq: 2,
+            human: false,
+        },
+        PinCandidate {
+            seq: 3,
+            human: false,
+        },
+        PinCandidate {
+            seq: 5,
+            human: true,
+        },
+        PinCandidate {
+            seq: 7,
+            human: true,
+        },
+    ];
+    assert_eq!(pins(&[]), Vec::<u64>::new());
+    assert_eq!(pins(&users), vec![2, 5, 7]);
+}

@@ -5,8 +5,6 @@
 //! Whatever the trigger, it applies at the next `before_step` boundary — never between a tool call
 
 mod policy;
-#[cfg(test)]
-mod policy_tests;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -157,21 +155,18 @@ pub fn plan(events: &[LogEvent], keep: usize) -> Option<Plan> {
     }
     let through_seq = policy::extend_past_results(&bearing, bearing[cut - 1].seq.max(floor));
 
-    let first_user = events
+    let pin_candidates: Vec<policy::PinCandidate> = events
         .iter()
-        .find(|event| matches!(event.body, EventBody::User { .. }))
-        .map(|event| event.seq);
-    let mut pinned_seqs = Vec::new();
-    for event in events {
-        if event.seq > through_seq {
-            break;
-        }
-        if let EventBody::User { from, .. } = &event.body
-            && (Some(event.seq) == first_user || human_typed(from))
-        {
-            pinned_seqs.push(event.seq);
-        }
-    }
+        .take_while(|event| event.seq <= through_seq)
+        .filter_map(|event| match &event.body {
+            EventBody::User { from, .. } => Some(policy::PinCandidate {
+                seq: event.seq,
+                human: human_typed(from),
+            }),
+            _ => None,
+        })
+        .collect();
+    let pinned_seqs = policy::pins(&pin_candidates);
     Some(Plan {
         through_seq,
         pinned_seqs,
@@ -273,6 +268,9 @@ pub fn summarise_request(
     }
     request
 }
+
+#[cfg(test)]
+mod policy_tests;
 
 #[cfg(test)]
 mod tests {
