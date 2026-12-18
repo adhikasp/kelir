@@ -13,9 +13,11 @@ trap 'rm -rf -- "$scratch"' EXIT
         recovery:src/log/resume/policy.rs \
         retry_timing:src/provider/retry/timing.rs \
         sse_framing:src/provider/sse/framing.rs \
+        sse_fields:src/provider/sse/fields.rs \
         compaction:src/core/compact/policy.rs \
         fold:src/log/fold/policy.rs \
         turn_exit:src/core/session/mainloop/policy.rs \
+        stream_slots:src/provider/stream/policy.rs \
         bounds:src/util/bounds.rs
     do
         printf 'mod %s {\nuse vstd::prelude::*;\n' "${entry%%:*}"

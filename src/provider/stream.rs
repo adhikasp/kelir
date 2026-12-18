@@ -4,6 +4,8 @@
 //! The final usage-only chunk (sent because `stream_options.include_usage` is on) is captured
 //! here, including the cache fields.
 
+mod policy;
+
 use serde_json::Value;
 
 use crate::provider::chat::{ToolCall, parse_arguments};
@@ -27,7 +29,6 @@ pub enum Delta {
 
 #[derive(Debug, Default, Clone)]
 struct ToolAcc {
-    index: usize,
     id: String,
     name: String,
     arguments: String,
@@ -41,7 +42,7 @@ pub struct Assembler {
     pub usage: Option<Usage>,
     pub done: bool,
     reasoning_field: Option<String>,
-    calls: Vec<ToolAcc>,
+    calls: Vec<policy::Slot<ToolAcc>>,
     /// How much of `text`/`reasoning` a live renderer has already been given.
     emitted_text: usize,
     emitted_reasoning: usize,
@@ -120,27 +121,19 @@ impl Assembler {
     }
 
     fn apply_tool_delta(&mut self, index: usize, call: &Value) {
-        let slot = match self.calls.iter().position(|c| c.index == index) {
-            Some(pos) => pos,
-            None => {
-                self.calls.push(ToolAcc {
-                    index,
-                    ..Default::default()
-                });
-                self.calls.len() - 1
-            }
-        };
+        let index = policy::find_or_append(&mut self.calls, index, ToolAcc::default());
+        let slot = &mut self.calls[index].payload;
         if let Some(id) = call.get("id").and_then(|v| v.as_str())
             && !id.is_empty()
         {
-            self.calls[slot].id.push_str(id);
+            slot.id.push_str(id);
         }
         if let Some(function) = call.get("function") {
             if let Some(name) = function.get("name").and_then(|v| v.as_str()) {
-                self.calls[slot].name.push_str(name);
+                slot.name.push_str(name);
             }
             if let Some(arguments) = function.get("arguments").and_then(|v| v.as_str()) {
-                self.calls[slot].arguments.push_str(arguments);
+                slot.arguments.push_str(arguments);
             }
         }
     }
@@ -150,6 +143,7 @@ impl Assembler {
         calls.sort_by_key(|c| c.index);
         calls
             .into_iter()
+            .map(|slot| slot.payload)
             .enumerate()
             .map(|(position, call)| ToolCall {
                 id: if call.id.is_empty() {
@@ -262,6 +256,27 @@ mod tests {
         assert_eq!(calls[0].id, "call_1");
         assert_eq!(calls[0].name, "bash");
         assert_eq!(calls[0].args, json!({"command": "ls"}));
+    }
+
+    #[test]
+    fn interleaved_sparse_call_indices_keep_their_own_fragments() {
+        let mut asm = Assembler::new(None);
+        for delta in [
+            serde_json::json!({"index": 40000, "id": "c1", "function": {"name": "la", "arguments": "{\"v\":"}}),
+            serde_json::json!({"index": 2, "id": "c0", "function": {"name": "read", "arguments": "{\"v\":0}"}}),
+            serde_json::json!({"index": 40000, "function": {"name": "ter", "arguments": "1}"}}),
+        ] {
+            feed(
+                &mut asm,
+                serde_json::json!({"choices":[{"delta":{"tool_calls":[delta]}}]}),
+            );
+        }
+        let calls = asm.tool_calls();
+        assert_eq!(calls.len(), 2);
+        assert_eq!((&*calls[0].id, &*calls[0].name), ("c0", "read"));
+        assert_eq!((&*calls[1].id, &*calls[1].name), ("c1", "later"));
+        assert_eq!(calls[0].args, serde_json::json!({"v": 0}));
+        assert_eq!(calls[1].args, serde_json::json!({"v": 1}));
     }
 
     #[test]

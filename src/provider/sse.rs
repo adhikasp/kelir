@@ -3,6 +3,7 @@
 //! Both `\n\n` and `\r\n\r\n` framing are accepted, `data:` lines are joined with `\n`, and
 //! comment/keepalive blocks are skipped.
 
+mod fields;
 mod framing;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,17 +59,10 @@ fn parse_block(block: &[u8]) -> Option<SseEvent> {
     let mut data: Vec<String> = Vec::new();
     for raw in text.split('\n') {
         let line = raw.strip_suffix('\r').unwrap_or(raw);
-        if line.is_empty() || line.starts_with(':') {
-            continue;
-        }
-        let (field, rest) = match line.split_once(':') {
-            Some((field, rest)) => (field, rest.strip_prefix(' ').unwrap_or(rest)),
-            None => (line, ""),
-        };
-        match field {
-            "data" => data.push(rest.to_string()),
-            "event" => event = Some(rest.to_string()),
-            _ => {}
+        match fields::parse_field(line.as_bytes()) {
+            Some(fields::Field::Data(start)) => data.push(line[start..].to_string()),
+            Some(fields::Field::Event(start)) => event = Some(line[start..].to_string()),
+            None => {}
         }
     }
     if data.is_empty() {
@@ -155,6 +149,16 @@ mod tests {
         let mut p = SseParser::new();
         p.push(b"data:{\"a\": 1}\n\n");
         assert_eq!(p.next_event().unwrap().data, "{\"a\": 1}");
+    }
+
+    #[test]
+    fn field_names_are_exact_and_only_one_leading_space_is_removed() {
+        let mut p = SseParser::new();
+        p.push("datax: dropped\neventx: dropped\nevent: δ\ndata:  🌙:x\ndata\n\n".as_bytes());
+        let event = p.next_event().unwrap();
+        assert_eq!(event.event.as_deref(), Some("δ"));
+        assert_eq!(event.data, " 🌙:x\n");
+        assert!(!p.has_pending());
     }
 
     #[test]
