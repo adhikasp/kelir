@@ -7,6 +7,18 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
+### Added
+
+- Sign in with ChatGPT as Kelir to use your plan on eligible models. The
+  opt-in `chatgpt` provider uses the public Responses API, your account's
+  model list, and Kelir's existing local tools. Existing providers and
+  defaults stay unchanged.
+- `kelir auth login`, `auth status` and `auth logout` manage Kelir's own
+  account registration and protected credentials. Codex credentials are not
+  imported, and the provider never falls back to another billing path.
+
 ### Changed
 
 - CI runs one test job per OS instead of four shards each: every shard rebuilt the
