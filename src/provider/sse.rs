@@ -3,6 +3,8 @@
 //! Both `\n\n` and `\r\n\r\n` framing are accepted, `data:` lines are joined with `\n`, and
 //! comment/keepalive blocks are skipped.
 
+mod framing;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SseEvent {
     pub event: Option<String>,
@@ -46,24 +48,8 @@ impl SseParser {
     }
 
     fn boundary(&self) -> Option<(usize, usize)> {
-        let crlf = find(&self.buf, b"\r\n\r\n").map(|i| (i, 4));
-        let lf = find(&self.buf, b"\n\n").map(|i| (i, 2));
-        match (crlf, lf) {
-            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
-            (Some(a), None) => Some(a),
-            (None, Some(b)) => Some(b),
-            (None, None) => None,
-        }
+        framing::first_boundary(&self.buf)
     }
-}
-
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
-    }
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
 }
 
 fn parse_block(block: &[u8]) -> Option<SseEvent> {
@@ -104,6 +90,51 @@ mod tests {
             out.push(event);
         }
         out
+    }
+
+    #[test]
+    fn framing_matches_the_original_search_for_all_short_buffers() {
+        let alphabet = [b'\r', b'\n', b':', b'x'];
+        for len in 0..=7 {
+            for mut encoded in 0..4_usize.pow(len) {
+                let bytes: Vec<u8> = (0..len)
+                    .map(|_| {
+                        let byte = alphabet[encoded % 4];
+                        encoded /= 4;
+                        byte
+                    })
+                    .collect();
+                let expected = bytes
+                    .windows(4)
+                    .position(|window| window == b"\r\n\r\n")
+                    .map(|at| (at, 4))
+                    .into_iter()
+                    .chain(
+                        bytes
+                            .windows(2)
+                            .position(|window| window == b"\n\n")
+                            .map(|at| (at, 2)),
+                    )
+                    .min();
+                assert_eq!(framing::first_boundary(&bytes), expected, "{bytes:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn framing_is_independent_of_network_chunk_boundaries() {
+        let stream = b": ping\r\n\r\nevent: delta\r\ndata: first\r\n\r\ndata: second\n\n";
+        for split in 0..=stream.len() {
+            let mut parser = SseParser::new();
+            parser.push(&stream[..split]);
+            let mut events = collect(&mut parser);
+            parser.push(&stream[split..]);
+            events.extend(collect(&mut parser));
+            assert_eq!(events.len(), 2, "split at {split}");
+            assert_eq!(events[0].event.as_deref(), Some("delta"));
+            assert_eq!(events[0].data, "first");
+            assert_eq!(events[1].data, "second");
+        }
     }
 
     #[test]

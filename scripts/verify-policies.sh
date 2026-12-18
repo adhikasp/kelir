@@ -12,6 +12,7 @@ trap 'rm -rf -- "$scratch"' EXIT
     for entry in \
         recovery:src/log/resume/policy.rs \
         retry_timing:src/provider/retry/timing.rs \
+        sse_framing:src/provider/sse/framing.rs \
         bounds:src/util/bounds.rs
     do
         printf 'mod %s {\nuse vstd::prelude::*;\n' "${entry%%:*}"
