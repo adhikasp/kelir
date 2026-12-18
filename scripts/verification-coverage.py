@@ -80,4 +80,3 @@ for path in proof_paths:
 denominator = sum(len(code_lines(source)) for source in sources.values())
 print(f"{numerator} / {denominator} production Rust lines "
       f"({100 * numerator / denominator:.3f}%; {functions} contracted functions)")
-
