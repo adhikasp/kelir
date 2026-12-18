@@ -594,7 +594,15 @@ async fn doctor_reports_the_source_and_never_the_key() {
         .iter()
         .map(|provider| provider["provider"].as_str().unwrap_or(""))
         .collect();
-    assert_eq!(names, vec!["openrouter", "opencode-go", "local"]);
+    assert_eq!(names, vec!["openrouter", "opencode-go", "local", "chatgpt"]);
+    assert_eq!(providers[3]["base_url"], "https://api.openai.com/v1");
+    assert_eq!(providers[3]["ok"], false);
+    assert!(
+        providers[3]["error"]
+            .as_str()
+            .unwrap()
+            .contains("kelir auth login")
+    );
     assert_eq!(providers[2]["key_origin"], "none (no key configured)");
     let go = &providers[1];
     assert_eq!(go["key_origin"], "opencode auth export opencode");
