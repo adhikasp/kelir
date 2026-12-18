@@ -38,6 +38,7 @@ a file is missing or an entry is stale.
 | `src/core/session/boot.rs` | process options, the main run loop and preparation |
 | `src/core/session/lifecycle.rs` | session construction and log reopen |
 | `src/core/session/mainloop.rs` | the outer run/idle loop and its boundary helpers |
+| `src/core/session/mainloop/policy.rs` | session resume, termination and retry transitions |
 | `src/core/session/toolloop.rs` | the tool half: run a batch, settle a call, kill a tree |
 | `src/core/session/turnloop.rs` | the turn half: drive one attempt and its retries |
 | `src/core/session/verbloop.rs` | the verb half: accept, parse, log and apply verbs |
@@ -50,6 +51,8 @@ a file is missing or an entry is stale.
 | `src/core/session/tests.rs` | crate-visible helpers shared by the loop's unit tests |
 | `src/core/verbs.rs` | verb parsing, the scheduler and their application at boundaries |
 | `src/core/compact.rs` | replacing a prefix of the conversation with a summary |
+| `src/core/compact/policy.rs` | safe compaction cuts and ordered preservation of human messages |
+| `src/core/compact/policy_tests.rs` | compaction policy equivalence and pin-order tests |
 
 ## `src/log/` — the event log, the only source of truth
 
@@ -62,6 +65,8 @@ a file is missing or an entry is stale.
 | `src/log/event/payload.rs` | payload representation, blobs and call helpers |
 | `src/log/event/spill.rs` | large-payload spilling to the blob directory |
 | `src/log/fold.rs` | `fold(events.jsonl)`: the one path from log to context |
+| `src/log/fold/policy.rs` | summary supersession and overflow-safe image budgets |
+| `src/log/fold/policy_tests.rs` | tests against the pairwise summary rule and wide budget arithmetic |
 | `src/log/resume.rs` | continuing a session from its log |
 | `src/log/resume/policy.rs` | verified recovery decisions |
 | `src/log/spill.rs` | the head/tail excerpt shown when an output is too big |
@@ -79,7 +84,10 @@ a file is missing or an entry is stale.
 | `src/provider/siwc/store.rs` | private, atomically written account vault and refresh lock |
 | `src/provider/siwc/tests.rs` | loopback, token rotation, and OIDC verification fixtures |
 | `src/provider/sse.rs` | the incremental SSE parser (bytes to events) |
+| `src/provider/sse/fields.rs` | SSE field names and exact payload offsets |
+| `src/provider/sse/framing.rs` | earliest complete SSE frame boundary |
 | `src/provider/stream.rs` | assembling a stream into one assistant turn |
+| `src/provider/stream/policy.rs` | stable tool accumulator routing by provider index |
 | `src/provider/retry.rs` | what to retry, backoff and the provider's own `Retry-After` |
 | `src/provider/retry/timing.rs` | Verus-checked retry jitter arithmetic |
 | `src/provider/models.rs` | model metadata fetched from the provider, not a table in source |
