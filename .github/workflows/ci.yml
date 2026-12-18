@@ -21,9 +21,15 @@ env:
   CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
+  verification:
+    uses: ./.github/workflows/verus.yml
+    permissions:
+      contents: read
+
   # Lint is platform-independent: one ubuntu job does shape, format, clippy
   # and the doctests.
   lint:
+    needs: verification
     name: lint
     runs-on: ubuntu-latest
     steps:
@@ -92,6 +98,7 @@ jobs:
   # the Intel macOS image: `macos-latest` is arm64, whose hosted capacity
   # backlog has been cancelling queued jobs after 15 minutes.
   test:
+    needs: verification
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:

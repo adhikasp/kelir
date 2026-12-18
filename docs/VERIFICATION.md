@@ -1,4 +1,4 @@
-# Verifying crash recovery and retry jitter
+# Verifying production policies
 
 `log::resume::unsettled` classifies the tool calls in a readable session log.
 It interns provider ids by string equality and uses the planner in
@@ -45,18 +45,43 @@ against a local mock 503 reproduced the panic using a large allowed backoff
 configuration. The fixed arithmetic does not change normal schedules, budget
 handling, or `Retry-After` policy.
 
+## Findings and coverage
+
+The following regressions were reproduced in Kelir before their fixes. The
+contracts check the same Rust helpers the application builds; regression tests
+check the adapters and the user-visible behavior. The full parser/TUI and Rust
+standard library are not verified.
+
+| Finding | Coverage |
+| --- | --- |
+| 1. A saturated retry ceiling could overflow on the first unhinted 503. | Verus rejected the old addition; real-binary retry regression. |
+| 2. HTTP dates could silently wrap an impossible day to a valid one. | Day validation is proved; parser regression. |
+| 3. Provider usage accumulation could panic or wrap instead of saturating. | Exact saturating sum is proved; tally regression. |
+| 4. Truncated WebP headers could panic while reading dimensions. | Complete-field guard is proved; both truncated variants are tested. |
+| 5. Help showed an inverted `1–0` line range in a one-row pane. | Valid display range or no range is proved; terminal-buffer regression. |
+| 6. Narrow Markdown tables dropped entire columns. | Contiguous, progressing group bounds are proved; rendered-table regression. |
+| 7. Tool output discarded a whole line when the byte window already started on a newline boundary. | Tail bound and preservation of an aligned start are proved; output regression. |
+| 8. A clipped styled prefix skipped a wide glyph and drew text from a later span. | No skipping past the first glyph outside the width budget is proved; styled-prefix regression. |
+| 9. A huge Go-style reset duration could panic before the cap was applied. | Regression-tested; floating-point conversion is outside the proof. |
+| 10. Unicode lowercasing could shift byte offsets and hide an English timebox cue. | ASCII-only fold contract; Unicode prompt regression. |
+| 11. Go durations rejected the two Unicode microsecond spellings. | Exact bounded UTF-8 unit match is proved; parser regressions. |
+
 ## Running the checks
 
-The GitHub Actions job **Verus policy proofs** runs on PRs and pushes to
-`main`. Its pinned verifier distribution, SHA-256 and Verus-specific Rust
-version are in `.github/workflows/verus.yml`. Use that Linux x86-64 distribution
-and run:
+CI uses the same verification workflow for PRs, main builds and release
+builds. A proof failure stops those builds. For local work on Linux x86-64:
 
 ```sh
-bash scripts/verify-policies.sh /path/to/verus
-cargo test --lib log::resume
-cargo test --test it resume_crash::
+verus="$(bash scripts/install-verus.sh /path/to/new-verus-directory)"
+bash scripts/verify-policies.sh "$verus"
+cargo test --lib verus_hunt
+cargo test --test it tui_render::
+cargo test --test it providers_retry::
 ```
 
-The proof uses `--no-cheating`; no application or Cargo toolchain changes are
-needed on macOS or Windows to compile or run Kelir.
+The lock file `scripts/verus.lock` pins the official archive, checksum and the
+compiler Verus needs. The installer leaves the developer's default compiler alone.
+Verus uses `--no-cheating`; it checks the marked contracts and ordinary Rust in
+the real source files. Normal development builds on macOS and Windows still use
+the application's pinned toolchain; the verification gate runs on Linux before
+the CI and release matrices start.

@@ -11,7 +11,8 @@ trap 'rm -rf -- "$scratch"' EXIT
     printf 'use vstd::prelude::verus;\nverus! {\n'
     for entry in \
         recovery:src/log/resume/policy.rs \
-        retry_timing:src/provider/retry/timing.rs
+        retry_timing:src/provider/retry/timing.rs \
+        bounds:src/util/bounds.rs
     do
         printf 'mod %s {\nuse vstd::prelude::*;\n' "${entry%%:*}"
         sed -e 's@/\* verus@@g' -e 's@verus \*/@@g' "${entry#*:}"

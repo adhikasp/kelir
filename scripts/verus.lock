@@ -1,0 +1,4 @@
+# Official verus-lang/verus Linux x86-64 release.
+VERUS_VERSION=0.2026.12.13.c2ee748
+VERUS_SHA256=89abcab3d7c28414c3f6b8a438e67a5d1f45d4432e67a6f565130be60d76e865
+VERUS_RUST=1.100.1

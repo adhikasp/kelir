@@ -83,26 +83,18 @@ pub fn wrap_runs(first: &[Run], cont: &[Run], runs: &[Run], width: usize) -> Vec
 /// Cut `prefix` back to `room` columns, dropping whole characters from its end.
 /// An indent is decoration; the text it decorates is not.
 pub(crate) fn fit_prefix(prefix: Vec<Run>, room: usize) -> Vec<Run> {
-    let mut out: Vec<Run> = Vec::new();
+    let mut cells = Vec::new();
+    let mut ends = Vec::new();
     let mut used = 0usize;
     for run in prefix {
-        let mut text = String::new();
         for c in run.text.chars() {
-            let width = width_of(c);
-            if used + width > room {
-                break;
-            }
-            used += width;
-            text.push(c);
-        }
-        if !text.is_empty() {
-            out.push(Run::new(text, run.tone));
-        }
-        if used >= room {
-            break;
+            used = used.saturating_add(width_of(c));
+            cells.push((c, run.tone));
+            ends.push(used);
         }
     }
-    out
+    let keep = crate::util::bounds::fitting_prefix(&ends, room);
+    coalesce(&cells[..keep])
 }
 
 pub(crate) fn prefix_width(prefix: &[Run]) -> usize {

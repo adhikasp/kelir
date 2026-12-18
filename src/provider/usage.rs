@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use crate::log::event::EventBody;
+use crate::{log::event::EventBody, util::bounds::token_sum};
 
 /// The prompt size above which the session warns (`warn_prompt_tokens`).
 pub const DEFAULT_WARN_PROMPT_TOKENS: u64 = 150_000;
@@ -95,10 +95,10 @@ impl Tally {
             EventBody::Assistant { .. } | EventBody::StepUsage(_)
                 if let Some(usage) = body.usage() =>
             {
-                self.prompt += usage.prompt_tokens;
-                self.completion += usage.completion_tokens;
-                self.cached += usage.cached_tokens;
-                self.cache_write += usage.cache_write_tokens;
+                self.prompt = token_sum(self.prompt, usage.prompt_tokens);
+                self.completion = token_sum(self.completion, usage.completion_tokens);
+                self.cached = token_sum(self.cached, usage.cached_tokens);
+                self.cache_write = token_sum(self.cache_write, usage.cache_write_tokens);
                 if let Some(cost) = usage.cost_usd {
                     self.cost_usd = Some(self.cost_usd.unwrap_or(0.0) + cost);
                     self.cost_requests += 1;
@@ -281,7 +281,7 @@ pub fn status_json(tally: &Tally, live: &Live<'_>) -> Value {
             "completion": tally.completion,
             "cached": tally.cached,
             "cache_write": tally.cache_write,
-            "total": tally.prompt + tally.completion,
+            "total": token_sum(tally.prompt, tally.completion),
         },
         "cost": {
             "usd": tally.cost_usd,
@@ -489,6 +489,14 @@ mod tests {
             allowance: None,
             kind: kind.map(str::to_string),
         })
+    }
+
+    #[test]
+    fn verus_hunt_token_tally_never_wraps() {
+        let mut tally = Tally::default();
+        tally.observe(1, &usage(u64::MAX, 0, None));
+        tally.observe(2, &usage(1, 0, None));
+        assert_eq!(tally.prompt, u64::MAX);
     }
 
     #[test]

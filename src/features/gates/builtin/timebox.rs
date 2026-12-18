@@ -603,7 +603,15 @@ fn human(duration: Duration) -> String {
 /// cue says otherwise. Lowercasing first made "115M, 200M and 340M" a 655-minute
 /// timebox (2026-12-01).
 pub fn budget_in_prompt(prompt: &str) -> Option<Duration> {
-    let lower = prompt.to_lowercase();
+    // These keywords are English ASCII. Preserve the original byte offsets
+    // from quantities even when Unicode case folding would resize a letter.
+    let lower = String::from_utf8(
+        prompt
+            .bytes()
+            .map(crate::util::bounds::fold_ascii)
+            .collect(),
+    )
+    .ok()?;
     let spans = quantities(prompt);
     // A prompt that is nothing but durations ("1h30m") is a budget by itself:
     // there is no sentence for the number to be part of.
@@ -613,8 +621,7 @@ pub fn budget_in_prompt(prompt: &str) -> Option<Duration> {
     for (at, end, number, unit) in spans {
         let short = unit.len() == 1;
         let upper = unit.chars().next().is_some_and(char::is_uppercase);
-        // `at` is a byte offset in the original text; lowercasing can change byte
-        // lengths, so the prefix is taken defensively and never slices mid-char.
+        // The ASCII-only fold keeps every start/end offset valid.
         let cued = lower
             .get(..at)
             .is_some_and(|head| CUES.iter().any(|cue| head.contains(cue)));
@@ -806,9 +813,16 @@ mod tests {
     }
 
     #[test]
+    fn verus_hunt_budget_cues_survive_length_changing_case_conversion() {
+        assert_eq!(
+            budget_in_prompt("İİİİ, please finish within 5 minutes"),
+            Some(Duration::from_secs(300)),
+        );
+    }
+
+    #[test]
     fn a_non_ascii_prompt_does_not_slice_a_character() {
-        // The cue lookup takes a byte prefix of the lowercased text; a multi-byte
-        // character before the number must not make it panic.
+        // A multi-byte character before the budget is not part of the cue.
         assert_eq!(
             budget_in_prompt("— you have 30m"),
             Some(Duration::from_secs(1800))

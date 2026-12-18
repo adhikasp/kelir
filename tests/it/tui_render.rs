@@ -40,6 +40,21 @@ fn settled(command: &str, exit: i32) -> Ev {
     }
 }
 
+#[test]
+fn verus_hunt_help_never_renders_an_inverted_visible_range() {
+    let mut app = app(80);
+    app.press(kelir::tui::Press::Help);
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 1)).unwrap();
+    terminal.draw(|frame| render(&mut app, frame)).unwrap();
+    let frame = terminal.backend().buffer();
+    let bar: String = frame
+        .content()
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect();
+    assert!(!bar.contains("1–0"), "{bar}");
+}
+
 fn started(command: &str) -> Ev {
     Ev::ToolStarted {
         name: "bash".into(),

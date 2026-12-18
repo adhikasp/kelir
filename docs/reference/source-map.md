@@ -24,6 +24,7 @@ a file is missing or an entry is stale.
 | `src/config/types.rs` | public config types and the accepted-key list |
 | `src/paths.rs` | per-OS state and config directories |
 | `src/util.rs` | small shared helpers: hashing, truncation, redaction, path strings |
+| `src/util/bounds.rs` | verified bounds |
 | `src/envs.rs` | every environment variable kelir reads or sets, in one table |
 
 ## `src/core/` — the loop; knows no feature by name
@@ -62,7 +63,7 @@ a file is missing or an entry is stale.
 | `src/log/event/spill.rs` | large-payload spilling to the blob directory |
 | `src/log/fold.rs` | `fold(events.jsonl)`: the one path from log to context |
 | `src/log/resume.rs` | continuing a session from its log |
-| `src/log/resume/policy.rs` | Verus-checked pending-call recovery decisions |
+| `src/log/resume/policy.rs` | verified recovery decisions |
 | `src/log/spill.rs` | the head/tail excerpt shown when an output is too big |
 
 ## `src/provider/` — requests, streams, keys and governor

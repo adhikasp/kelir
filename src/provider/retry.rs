@@ -302,13 +302,17 @@ pub fn parse_duration_spec(text: &str) -> Option<Duration> {
             return None;
         }
         let unit_start = index;
-        while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
-            index += 1;
+        if crate::util::bounds::micro_unit(bytes, index) {
+            index += 3;
+        } else {
+            while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
+                index += 1;
+            }
         }
         let unit = &text[unit_start..index];
         let seconds = match unit {
             "ns" => number / 1e9,
-            "us" | "\u{b5}s" => number / 1e6,
+            "us" | "µs" | "μs" => number / 1e6,
             "ms" => number / 1e3,
             "s" | "" => number,
             "m" => number * 60.0,
@@ -318,7 +322,7 @@ pub fn parse_duration_spec(text: &str) -> Option<Duration> {
         total += seconds;
         any = true;
     }
-    any.then(|| Duration::from_secs_f64(total).min(MAX_PARSED))
+    any.then(|| Duration::from_secs_f64(total.min(MAX_PARSED.as_secs_f64())))
 }
 
 /// The wait one response's headers ask for: `Retry-After` when it is there and not zero,
@@ -392,11 +396,11 @@ fn http_date(text: &str) -> Option<SystemTime> {
     };
     // "06" -> 6; a day of all zeros parses to 0 and `from_calendar_date`
     // rejects it like any other out-of-range day.
-    let day: u32 = day.trim_start_matches('0').parse().unwrap_or(0);
+    let day = crate::util::bounds::calendar_day(day.parse().ok()?)?;
     let month = month_number(month)?;
     let year: i32 = year.parse().ok()?;
     let (hour, minute, second) = clock(time)?;
-    let date = time::Date::from_calendar_date(year, month, day as u8).ok()?;
+    let date = time::Date::from_calendar_date(year, month, day).ok()?;
     let time = time::Time::from_hms(hour, minute, second).ok()?;
     let at = time::PrimitiveDateTime::new(date, time).assume_utc();
     Some(UNIX_EPOCH + Duration::new(at.unix_timestamp().max(0) as u64, 0))
@@ -456,6 +460,31 @@ mod tests {
         fn next_u64(&mut self) -> u64 {
             self.0
         }
+    }
+
+    #[test]
+    fn verus_hunt_rejects_days_that_would_wrap_to_valid_dates() {
+        assert!(http_date("Sun, 257 Nov 2094 08:49:37 GMT").is_none());
+    }
+
+    #[test]
+    fn verus_hunt_go_duration_accepts_unicode_microseconds() {
+        assert_eq!(
+            parse_duration_spec("500µs"),
+            Some(Duration::from_micros(500))
+        );
+        assert_eq!(
+            parse_duration_spec("1ms500μs"),
+            Some(Duration::from_micros(1500))
+        );
+    }
+
+    #[test]
+    fn verus_hunt_caps_huge_go_durations_before_conversion() {
+        assert_eq!(
+            parse_duration_spec("999999999999999999999h"),
+            Some(MAX_PARSED)
+        );
     }
 
     #[test]

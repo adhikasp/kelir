@@ -382,11 +382,9 @@ pub(super) fn render_output(app: &App, frame: &mut Frame, screen: Rect, header: 
         "Esc closes"
     };
     let label = if app.output_call().is_some() && inner.height > 0 && width >= 60 {
-        format!(
-            "{}–{} / {}",
-            top + 1,
-            (top + inner.height as usize).min(rows.len()),
-            rows.len()
+        crate::util::bounds::visible_range(rows.len(), top, inner.height as usize).map_or_else(
+            || format!("0 / {}", rows.len()),
+            |(first, last)| format!("{first}–{last} / {}", rows.len()),
         )
     } else {
         String::new()

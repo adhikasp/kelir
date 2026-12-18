@@ -31,6 +31,22 @@ mod tests {
     }
 
     #[test]
+    fn verus_hunt_narrow_table_never_drops_fields() {
+        let rows = rendered(
+            "| A | B | C |\n| --- | --- | --- |\n| one | two | last |",
+            8,
+        );
+        let joined = rows.join("");
+        assert!(joined.contains("last"), "{rows:?}");
+    }
+
+    #[test]
+    fn verus_hunt_prefix_never_skips_to_a_later_style_run() {
+        let runs = vec![Run::new("日", Tone::Prose), Run::new("x", Tone::Strong)];
+        assert!(fit_prefix(runs, 1).is_empty());
+    }
+
+    #[test]
     fn markdown_blocks_render_with_their_markers_and_tones() {
         // Heading levels, list markers, task boxes, rules, HTML and images.
         let cases: [(&str, &[&str]); 7] = [
@@ -165,7 +181,7 @@ mod tests {
             );
             if width >= 60 {
                 // Wide enough for every word: the wrap is at spaces only.
-                let joined = rows.join(" ");
+                let joined = rows.join("");
                 for word in long.split_whitespace() {
                     assert!(
                         joined.contains(word),

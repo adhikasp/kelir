@@ -36,6 +36,11 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  verification:
+    uses: ./.github/workflows/verus.yml
+    permissions:
+      contents: read
+
   plan:
     runs-on: ubuntu-latest
     outputs:
@@ -94,7 +99,7 @@ jobs:
           echo "version=$version tag=$tag publish=$publish"
 
   build:
-    needs: plan
+    needs: [plan, verification]
     name: build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     strategy:

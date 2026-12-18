@@ -160,15 +160,8 @@ pub fn call_label(name: &str, input: &Value) -> String {
 
 /// The last `max` bytes of a call's output, as whole text lines.
 pub fn tail_of(bytes: &[u8], max: usize) -> String {
-    let start = bytes.len().saturating_sub(max);
-    let text = String::from_utf8_lossy(&bytes[start..]).into_owned();
-    if start == 0 {
-        return text;
-    }
-    match text.find('\n') {
-        Some(index) => text[index + 1..].to_string(),
-        None => text,
-    }
+    let start = crate::util::bounds::tail_start(bytes, max);
+    String::from_utf8_lossy(&bytes[start..]).into_owned()
 }
 
 /// Read only the end of a call's output file: a 200 MB log costs one `seek`
@@ -176,11 +169,11 @@ pub fn tail_of(bytes: &[u8], max: usize) -> String {
 pub fn read_tail(path: &std::path::Path, max: usize) -> std::io::Result<String> {
     let mut file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
-    let window = max as u64 + 1;
+    let window = (max as u64).saturating_add(1);
     let start = len.saturating_sub(window);
     file.seek(SeekFrom::Start(start))?;
     let mut bytes = Vec::with_capacity((len - start) as usize);
-    file.read_to_end(&mut bytes)?;
+    file.take(window).read_to_end(&mut bytes)?;
     Ok(tail_of(&bytes, max))
 }
 
@@ -608,4 +601,12 @@ pub fn plain_text(rows: &[Line<'static>]) -> String {
         out.push('\n');
     }
     out
+}
+
+#[cfg(test)]
+mod verification_regressions {
+    #[test]
+    fn verus_hunt_tail_keeps_a_whole_first_line_at_the_boundary() {
+        assert_eq!(super::tail_of(b"skip\none\ntwo", 7), "one\ntwo");
+    }
 }
