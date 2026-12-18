@@ -62,6 +62,7 @@ a file is missing or an entry is stale.
 | `src/log/event/spill.rs` | large-payload spilling to the blob directory |
 | `src/log/fold.rs` | `fold(events.jsonl)`: the one path from log to context |
 | `src/log/resume.rs` | continuing a session from its log |
+| `src/log/resume/policy.rs` | Verus-checked pending-call recovery decisions |
 | `src/log/spill.rs` | the head/tail excerpt shown when an output is too big |
 
 ## `src/provider/` — requests, streams, keys and governor

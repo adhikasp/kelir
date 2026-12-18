@@ -3,7 +3,13 @@
 //! A call the log shows as requested (an assistant message's `tool_calls`) or started
 //! model the outcome is unknown, so it can check rather than repeat a `rm -rf`.
 
+use std::collections::HashMap;
+
 use crate::log::event::{EventBody, LogEvent, LogRead};
+
+mod policy;
+
+use policy::{Action, Event, Pending};
 
 /// What the model is told about a call that was started but never settled.
 pub const UNKNOWN_RESULT: &str = "unknown outcome: kelir was interrupted while this call was \
@@ -19,42 +25,54 @@ pub struct UnsettledCall {
 
 /// The calls left without a result, in the order the model asked for them.
 pub fn unsettled(events: &[LogEvent]) -> Vec<UnsettledCall> {
-    let mut open: Vec<UnsettledCall> = Vec::new();
+    let mut open = Vec::new();
+    let mut keys = HashMap::new();
+    let mut apply = |event, call_id, name| {
+        // Intern by exact string equality. Slot identity is still occurrence-based:
+        // two occurrences may refer to the same provider id.
+        let next_key = keys.len();
+        let key = *keys.entry(call_id).or_insert(next_key);
+        match policy::plan(&open, key, event) {
+            Action::Append { started } => {
+                open.push(Pending {
+                    key,
+                    payload: (call_id, name),
+                    started,
+                });
+            }
+            Action::MarkStarted { index } => open[index].started = true,
+            Action::Remove { index } => {
+                open.remove(index);
+            }
+            Action::Ignore => {}
+        }
+    };
     for event in events {
         match &event.body {
             EventBody::Assistant { tool_calls, .. } => {
                 for call in tool_calls {
-                    open.push(UnsettledCall {
-                        call_id: call.id.clone(),
-                        name: call.name.clone(),
-                        started: false,
-                    });
+                    apply(Event::Requested, call.id.as_str(), call.name.as_str());
                 }
             }
             EventBody::CallStarted(start) if start.kind == "tool" => {
-                let call_id = &start.id;
-                let name = &start.info.name;
-                match open
-                    .iter_mut()
-                    .find(|call| call.call_id == *call_id && !call.started)
-                {
-                    Some(call) => call.started = true,
-                    None => open.push(UnsettledCall {
-                        call_id: call_id.clone(),
-                        name: name.clone(),
-                        started: true,
-                    }),
-                }
+                apply(Event::Started, start.id.as_str(), start.info.name.as_str());
             }
             EventBody::CallSettled(settle) if settle.kind == "tool" => {
-                if let Some(index) = open.iter().position(|call| call.call_id == settle.id) {
-                    open.remove(index);
-                }
+                apply(Event::Settled, settle.id.as_str(), "");
             }
             _ => {}
         }
     }
-    open
+    open.into_iter()
+        .map(|entry| {
+            let (call_id, name) = entry.payload;
+            UnsettledCall {
+                call_id: call_id.to_owned(),
+                name: name.to_owned(),
+                started: entry.started,
+            }
+        })
+        .collect()
 }
 
 /// Was a turn running when the log stopped? A turn with no `turn_ended` after
@@ -259,6 +277,35 @@ mod tests {
                 started: true,
             }]
         );
+    }
+
+    #[test]
+    fn reused_id_settlement_removes_only_the_oldest_occurrence() {
+        let events = vec![
+            assistant(1, &[("a", "first"), ("b", "other"), ("a", "second")]),
+            started(2, "a"),
+            started(3, "a"),
+            settled(4, "a"),
+            settled(5, "missing"),
+        ];
+        assert_eq!(
+            unsettled(&events),
+            vec![
+                UnsettledCall {
+                    call_id: "b".into(),
+                    name: "other".into(),
+                    started: false
+                },
+                UnsettledCall {
+                    call_id: "a".into(),
+                    name: "second".into(),
+                    started: true
+                },
+            ],
+        );
+        let mut events = events;
+        events.extend([settled(6, "a"), settled(7, "b")]);
+        assert!(unsettled(&events).is_empty());
     }
 
     #[test]
