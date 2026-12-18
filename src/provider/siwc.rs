@@ -611,6 +611,18 @@ pub fn status() -> Result<String, String> {
         .join("\n"))
 }
 
+tokio::task_local! {
+    static EXPECTED_ACCOUNT: String;
+}
+
+/// Bind all client construction in an opted-in owner DM turn to its authorization.
+pub(crate) async fn with_expected_account<F: std::future::Future>(
+    account: String,
+    run: F,
+) -> F::Output {
+    EXPECTED_ACCOUNT.scope(account, run).await
+}
+
 /// The issued registration binds one verified account/workspace to this host. Jobs should pin
 /// this value, not whichever account happens to be active on their next request.
 pub fn account_id() -> Result<String, String> {
@@ -624,6 +636,12 @@ pub fn account_id() -> Result<String, String> {
             .is_none_or(|t| !granted(&t.scopes))
     {
         return Err(SIGN_IN.into());
+    }
+    if EXPECTED_ACCOUNT
+        .try_with(|expected| expected != &active)
+        .unwrap_or(false)
+    {
+        return Err("active ChatGPT account changed; restart the owner-only channel".into());
     }
     Ok(active)
 }

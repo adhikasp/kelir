@@ -91,6 +91,11 @@ pub struct Message {
     pub server: String,
     pub conversation: String,
     pub sender: String,
+    /// Opaque IDs from trusted bridge metadata; never inferred from display text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telegram_user_id: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telegram_chat_id: Option<u64>,
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
@@ -100,6 +105,31 @@ pub struct Message {
 }
 
 impl Message {
+    pub fn is_owner_telegram_dm(&self, owner: u64) -> bool {
+        if self.server != "telegram"
+            || self.telegram_user_id != Some(owner)
+            || self.telegram_chat_id != Some(owner)
+        {
+            return false;
+        }
+        let chat = owner.to_string();
+        if self.conversation == chat {
+            return true;
+        }
+        self.conversation
+            .strip_prefix(&chat)
+            .and_then(|suffix| suffix.strip_prefix(':'))
+            .is_some_and(|topic| {
+                topic.bytes().all(|b| b.is_ascii_digit())
+                    && topic.parse::<u64>().is_ok_and(|id| id > 0)
+            })
+    }
+
+    pub fn owner_session_name(&self) -> String {
+        // Do not resume a previous generic channel's history or accept its steering.
+        format!("p{}", self.session_name())
+    }
+
     pub fn session_name(&self) -> String {
         let mut name = format!(
             "{}-{}-{}",
@@ -291,11 +321,19 @@ pub fn parse_notification(note: &Notification) -> Result<Message, Drop> {
     {
         return Err(Drop::Malformed("bad attachments".into()));
     }
+    let telegram_id = |key: &str| {
+        params.get("meta").and_then(|m| m.get(key)).and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
+    };
     Ok(Message {
         id,
         server: note.server.clone(),
         conversation,
         sender,
+        telegram_user_id: telegram_id("user_id"),
+        telegram_chat_id: telegram_id("chat_id"),
         text,
         reply_to: string("reply_to", "replyTo").filter(|id| !id.is_empty() && id.len() <= 128),
         attachments,

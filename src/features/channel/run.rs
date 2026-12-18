@@ -42,8 +42,13 @@ fn reply_tool(broker: &Broker, server: &str) -> String {
 async fn start_turn(
     common: &crate::main_cli::CommonArgs,
     message: Message,
+    owner_only: bool,
 ) -> Result<Option<Active>, String> {
-    let name = message.session_name();
+    let name = if owner_only {
+        message.owner_session_name()
+    } else {
+        message.session_name()
+    };
     // A channel conversation is a named session, but its task is a remote user message, not a
     // job's: `from: channel` on the user event and `prompt_submit` gates on the envelope.
     let target = crate::features::names::resolve_for_run(&name)?;
@@ -331,6 +336,8 @@ fn write_status(state: &Path, key: &str, status: &Status) {
 /// Everything the concurrent turns share. One thread (a `LocalSet`), so plain
 /// `RefCell`s; no borrow is ever held across an `.await`.
 struct Shared {
+    owner: Option<OwnerTelegram>,
+
     common: crate::main_cli::CommonArgs,
     broker: Broker,
     cfg: Config,
@@ -410,6 +417,13 @@ async fn process(message: Message, shared: Rc<Shared>) {
 }
 
 async fn process_turn(message: Message, shared: &Shared) {
+    if shared
+        .owner
+        .as_ref()
+        .is_some_and(|owner| !message.is_owner_telegram_dm(owner.telegram_id))
+    {
+        return;
+    }
     let server = message.server.clone();
     let tool = reply_tool(&shared.broker, &server);
     {
@@ -423,7 +437,12 @@ async fn process_turn(message: Message, shared: &Shared) {
         }
     }
     shared.report(crate::features::herdr::State::Working);
-    let turn = start_turn(&shared.common, message.clone()).await;
+    let run = start_turn(&shared.common, message.clone(), shared.owner.is_some());
+    let turn = if let Some(owner) = &shared.owner {
+        crate::provider::siwc::with_expected_account(owner.account_id.clone(), run).await
+    } else {
+        run.await
+    };
     let mut answered = false;
     let final_outcome = match &turn {
         Err(error) => Outcome::Failed(error.clone()),
@@ -502,7 +521,12 @@ pub async fn run(args: crate::main_cli::ChannelArgs) -> u8 {
     rx.await.unwrap_or(1)
 }
 
-async fn drive(args: crate::main_cli::ChannelArgs) -> u8 {
+struct OwnerTelegram {
+    telegram_id: u64,
+    account_id: String,
+}
+
+async fn drive(mut args: crate::main_cli::ChannelArgs) -> u8 {
     crate::sys::signals::install();
     let cfg = match crate::config::load(args.common.config.as_deref()) {
         Ok(cfg) => cfg,
@@ -512,11 +536,39 @@ async fn drive(args: crate::main_cli::ChannelArgs) -> u8 {
         }
     };
     let provider = args.common.provider.as_deref().unwrap_or(&cfg.provider);
-    if provider == crate::config::PROVIDER_CHATGPT {
-        eprintln!(
-            "kelir channel: ChatGPT plan usage is for the signed-in user's requests, not channel traffic"
-        );
-        return 2;
+    let owner = match (
+        provider == crate::config::PROVIDER_CHATGPT,
+        args.telegram_owner_only,
+    ) {
+        (true, Some(telegram_id))
+            if telegram_id > 0 && !args.key.is_empty() && args.server == ["telegram"] =>
+        {
+            let Ok(account_id) = crate::provider::siwc::account_id() else {
+                eprintln!(
+                    "kelir channel: authorize ChatGPT plan usage before enabling an owner DM"
+                );
+                return 2;
+            };
+            Some(OwnerTelegram {
+                telegram_id,
+                account_id,
+            })
+        }
+        (true, _) => {
+            eprintln!(
+                "kelir channel: ChatGPT plan usage requires an explicit owner-only Telegram DM, --server telegram and a route key"
+            );
+            return 2;
+        }
+        (false, Some(_)) => {
+            eprintln!("kelir channel: owner-only ChatGPT authorization needs --provider chatgpt");
+            return 2;
+        }
+        (false, None) => None,
+    };
+    if owner.is_some() {
+        // A normal channel's old spool must never replay into a plan-backed channel.
+        args.key.insert_str(0, "owner-");
     }
     let cwd = match args
         .common
@@ -588,6 +640,7 @@ async fn drive(args: crate::main_cli::ChannelArgs) -> u8 {
     }
     let mut last_retry = Instant::now();
     let shared = Rc::new(Shared {
+        owner,
         common: args.common.clone(),
         broker: broker.clone(),
         dispatcher: std::cell::RefCell::new(Dispatcher::new(cfg.channel.max_active)),
@@ -651,6 +704,11 @@ async fn drive(args: crate::main_cli::ChannelArgs) -> u8 {
                         continue;
                     }
                 };
+                if shared.owner.as_ref().is_some_and(|owner| {
+                    !message.is_owner_telegram_dm(owner.telegram_id)
+                }) {
+                    continue;
+                }
                 let stored = {
                     let mut spools = shared.spools.borrow_mut();
                     match spools.get_mut(&message.server) {
@@ -678,7 +736,7 @@ async fn drive(args: crate::main_cli::ChannelArgs) -> u8 {
                         .conversations
                         .get(&message.conversation)
                         .is_some_and(|entry| entry.running);
-                    if running && steer_running(&shared, &message).await {
+                    if shared.owner.is_none() && running && steer_running(&shared, &message).await {
                         continue;
                     }
                     shared.dispatcher.borrow_mut().push(message);
@@ -698,6 +756,13 @@ async fn drive(args: crate::main_cli::ChannelArgs) -> u8 {
         {
             let mut dispatcher = shared.dispatcher.borrow_mut();
             for message in pending {
+                if shared
+                    .owner
+                    .as_ref()
+                    .is_some_and(|owner| !message.is_owner_telegram_dm(owner.telegram_id))
+                {
+                    continue;
+                }
                 let entry = dispatcher
                     .conversations
                     .entry(message.conversation.clone())

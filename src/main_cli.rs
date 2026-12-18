@@ -352,6 +352,10 @@ pub struct ChannelArgs {
     /// stable per-driver word (the route slug).
     #[arg(long, value_name = "KEY", default_value = "")]
     pub key: String,
+    /// Explicitly authorize ChatGPT plan usage for only this Telegram user's private DMs.
+    /// Requires a trusted local Telegram bridge, a dedicated key, and --server telegram.
+    #[arg(long, value_name = "USER_ID")]
+    pub telegram_owner_only: Option<u64>,
     /// Stop after this many inbound messages have been answered (tests; default: forever).
     #[arg(long, value_name = "N")]
     pub max_messages: Option<u32>,

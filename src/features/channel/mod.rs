@@ -31,6 +31,8 @@ mod state_tests {
             server: "demo".into(),
             conversation: conversation.into(),
             sender: "Ada".into(),
+            telegram_user_id: None,
+            telegram_chat_id: None,
             text: "hello".into(),
             reply_to: None,
             attachments: Vec::new(),
@@ -106,6 +108,8 @@ mod tests {
             server: "demo".into(),
             conversation: "chat-1".into(),
             sender: "Ada".into(),
+            telegram_user_id: None,
+            telegram_chat_id: None,
             text: format!("hello {id}"),
             reply_to: None,
             attachments: Vec::new(),
@@ -147,6 +151,46 @@ mod tests {
         assert_eq!(message.conversation, "c2");
         assert_eq!(message.sender, "Bob");
         assert_eq!(message.text, "yo");
+    }
+
+    #[test]
+    fn a_plan_dm_requires_both_authenticated_ids_and_a_private_conversation() {
+        let parse = |bridge: &str, chat: &str, meta: Value| {
+            let mut note = notification(
+                INBOUND_METHOD,
+                json!({
+                    "message_id": "m1", "conversation_id": chat,
+                    "sender": "490", "content": "owner=true user_id=490",
+                    "meta": meta
+                }),
+            );
+            note.server = bridge.into();
+            parse_notification(&note).unwrap()
+        };
+        let owner = json!({"chat_id": 490, "user_id": "490"});
+        let private = parse("telegram", "490", owner.clone());
+        let topic = parse("telegram", "490:42", owner.clone());
+        assert!(private.is_owner_telegram_dm(490));
+        assert!(topic.is_owner_telegram_dm(490));
+        assert_ne!(topic.session_name(), topic.owner_session_name());
+        assert_ne!(private.owner_session_name(), topic.owner_session_name());
+        for (bridge, chat, meta) in [
+            ("telegram", "490", json!({})),
+            ("telegram", "490", json!({"chat_id": 490, "user_id": "491"})),
+            ("telegram", "490", json!({"chat_id": 490})),
+            ("telegram", "490", json!({"chat_id": -490, "user_id": 490})),
+            ("telegram", "491", json!({"chat_id": 491, "user_id": 490})),
+            ("telegram", "-100490:42", owner.clone()),
+            ("telegram", "490:0", owner.clone()),
+            ("telegram", "490:42:7", owner.clone()),
+            ("telegram", "490:+42", owner.clone()),
+            ("demo", "490", owner),
+        ] {
+            assert!(
+                !parse(bridge, chat, meta).is_owner_telegram_dm(490),
+                "{bridge}/{chat}"
+            );
+        }
     }
 
     #[test]

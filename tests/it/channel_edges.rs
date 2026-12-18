@@ -31,6 +31,8 @@ fn msg(id: &str, conversation: &str) -> Message {
         server: "fake".into(),
         conversation: conversation.into(),
         sender: "Ada".into(),
+        telegram_user_id: None,
+        telegram_chat_id: None,
         text: "hello".into(),
         reply_to: None,
         attachments: Vec::new(),

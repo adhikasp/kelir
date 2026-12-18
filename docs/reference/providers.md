@@ -41,7 +41,9 @@ login link, callback URL or credentials.
 
 This provider is for the signed-in user's own activity. Get that user's explicit authorization
 before scheduling any jobs that spend their plan; do not use it for shared or hosted services,
-a generic proxy, or others' requests. Kelir channel mode does not use it. This integration only exposes Kelir's local tools, not hosted web search, hosted MCP,
+a generic proxy, or others' requests. Generic channel mode cannot use this provider. The
+explicit owner-only Telegram mode is described in [Channels](channels.md). This integration
+only exposes Kelir's local tools, not hosted web search, hosted MCP,
 computer use, media generation, or Code Interpreter. Model-backed gates
 that require Chat Completions must use their own separately configured provider.
 Kelir keeps local history and replays visible messages and tool results; it does not

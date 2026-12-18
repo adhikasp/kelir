@@ -196,6 +196,8 @@ fn r17_torn_multibyte_tail_keeps_every_good_byte_and_the_exact_torn_suffix() {
         server: "fake".into(),
         conversation: "c".into(),
         sender: "Ada".into(),
+        telegram_user_id: None,
+        telegram_chat_id: None,
         text: "hello".into(),
         reply_to: None,
         attachments: Vec::new(),
