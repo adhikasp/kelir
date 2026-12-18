@@ -95,10 +95,13 @@ pub enum AuthCommand {
 
 #[derive(Debug, Args, Clone, Default)]
 pub struct CommonArgs {
-    /// Model id for this run (overrides the config).
+    /// Model for this run: `provider/model` picks both, a bare id resolves
+    /// against the model lists (overrides the config; on a resume, the log).
     #[arg(long)]
     pub model: Option<String>,
-    /// Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt`.
+    /// Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt`. With
+    /// `--model`, the provider a bare id is resolved from; alone, the provider to
+    /// run the current model on.
     #[arg(long)]
     pub provider: Option<String>,
     /// Working directory for the session (defaults to the current directory).

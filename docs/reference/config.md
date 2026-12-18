@@ -29,8 +29,8 @@ and `mcp`; their keys are nested, never flat aliases.
 
 | key | type | default | override | effect | source |
 |---|---|---|---|---|---|
-| `provider` | string | `openrouter` | `--provider` | which of the three providers this session uses | `src/config.rs:load` |
-| `model` | string | `deepseek/deepseek-v4.1-flash-1017` | `--model` | the model id sent with every request | `src/config.rs:load` |
+| `provider` | string | `openrouter` | `--provider` | which of the three providers this session uses (on a resume, the log's unless the flag names another) | `src/config.rs:load` |
+| `model` | string | `deepseek/deepseek-v4.1-flash-1017` | `--model` | the model id sent with every request (`provider/model` sets the provider too; a resume keeps the log's unless the flag names another) | `src/config.rs:load` |
 | `shell` | string or array of strings | a Git for Windows `bash.exe` (installed path or a real Git bash on PATH), else `cmd.exe /C` on Windows; `bash` on PATH, else `$SHELL`, else `sh`, each with `-c`, elsewhere. A bare `shell = "bash"` on Windows resolves to a real Git bash, never the WSL stub. | — | argv prefix for `bash` tool calls and `kelir bg run` | `src/config/resolve.rs:resolve_shell` |
 | `spill_limit` | integer (bytes) | `10240` | — | output above this is spilled to a file and the model sees a notice | `src/config.rs:load` |
 | `max_steps` | integer | unset; `0` also means unlimited | `--max-steps` | cap the steps of one turn; reaching it pauses the turn | `src/config.rs:load` |

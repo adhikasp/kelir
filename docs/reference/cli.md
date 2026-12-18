@@ -110,8 +110,8 @@ Run a task to completion; `--ask` prints the final text only
 
 | flag | takes | what it does |
 |---|---|---|
-| `--model` | `<MODEL>` | Model id for this run (overrides the config) |
-| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt` |
+| `--model` | `<MODEL>` | Model for this run: `provider/model` picks both, a bare id resolves against the model lists (overrides the config; on a resume, the log) |
+| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt`. With `--model`, the provider a bare id resolves from; alone, the provider to run the current model on |
 | `--cwd` | `<CWD>` | Working directory for the session (defaults to the current directory) |
 | `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
 | `--max-steps` | `<N>` | Cap one turn at N steps, then pause it (overrides `max_steps`). There is no cap by default; `0` also means no cap |
@@ -134,8 +134,8 @@ Start the interactive session (the default with no subcommand)
 
 | flag | takes | what it does |
 |---|---|---|
-| `--model` | `<MODEL>` | Model id for this run (overrides the config) |
-| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt` |
+| `--model` | `<MODEL>` | Model for this run: `provider/model` picks both, a bare id resolves against the model lists (overrides the config; on a resume, the log) |
+| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt`. With `--model`, the provider a bare id resolves from; alone, the provider to run the current model on |
 | `--cwd` | `<CWD>` | Working directory for the session (defaults to the current directory) |
 | `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
 | `--max-steps` | `<N>` | Cap one turn at N steps, then pause it (overrides `max_steps`). There is no cap by default; `0` also means no cap |
@@ -283,8 +283,8 @@ Headless channel bridge: serve conversations from channel MCP servers
 
 | flag | takes | what it does |
 |---|---|---|
-| `--model` | `<MODEL>` | Model id for this run (overrides the config) |
-| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt` |
+| `--model` | `<MODEL>` | Model for this run: `provider/model` picks both, a bare id resolves against the model lists (overrides the config; on a resume, the log) |
+| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt`. With `--model`, the provider a bare id resolves from; alone, the provider to run the current model on |
 | `--cwd` | `<CWD>` | Working directory for the session (defaults to the current directory) |
 | `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
 | `--max-steps` | `<N>` | Cap one turn at N steps, then pause it (overrides `max_steps`). There is no cap by default; `0` also means no cap |
@@ -309,8 +309,8 @@ Show which key each provider would use (never the key itself)
 
 | flag | takes | what it does |
 |---|---|---|
-| `--model` | `<MODEL>` | Model id for this run (overrides the config) |
-| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt` |
+| `--model` | `<MODEL>` | Model for this run: `provider/model` picks both, a bare id resolves against the model lists (overrides the config; on a resume, the log) |
+| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt`. With `--model`, the provider a bare id resolves from; alone, the provider to run the current model on |
 | `--cwd` | `<CWD>` | Working directory for the session (defaults to the current directory) |
 | `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
 | `--max-steps` | `<N>` | Cap one turn at N steps, then pause it (overrides `max_steps`). There is no cap by default; `0` also means no cap |

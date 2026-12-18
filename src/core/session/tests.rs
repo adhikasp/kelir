@@ -5,12 +5,12 @@ use super::types::*;
 use super::*;
 use crate::features::models::ModelList;
 
-/// Test-facing alias: the parser now lives with the models feature.
+/// Test-facing alias: the parser lives in `core::models` now.
 fn split_model_target<'a>(
     target: &'a str,
     providers: &'a std::collections::BTreeMap<String, crate::config::ProviderConfig>,
 ) -> (Option<&'a str>, &'a str) {
-    crate::features::models::test_split_model_target(target, providers)
+    crate::core::models::split_target(target, providers)
 }
 
 /// Regression: the ported hint must see the same skill layers as the old

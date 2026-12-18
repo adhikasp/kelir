@@ -31,6 +31,7 @@ a file is missing or an entry is stale.
 | file | owns |
 |---|---|
 | `src/core/mod.rs` | the core module: the loop's boundaries and their order |
+| `src/core/models.rs` | what a `model` target means: the shared resolver behind the `model` verb and the `--model`/`--provider` start flags |
 | `src/core/boundary.rs` | the `Feature` trait: how a feature reaches the core without being named by it |
 | `src/core/session.rs` | the session: fold → request → stream → log → tools → boundaries → repeat |
 | `src/core/session/boot.rs` | process options, the main run loop and preparation |
