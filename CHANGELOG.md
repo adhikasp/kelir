@@ -7,6 +7,8 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-18
+
 ### Added
 
 - `--model provider/model` on `run` and `tui` picks the provider and the model in one
