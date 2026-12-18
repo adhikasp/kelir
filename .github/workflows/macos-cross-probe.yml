@@ -9,63 +9,16 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: kelir-darwin-cross-probe
   cancel-in-progress: true
 
 jobs:
-  build-darwin-on-linux:
-    runs-on: ubuntu-22.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Read Rust pin
-        id: rust
-        run: echo "pin=$(awk -F'"' '/^channel[[:space:]]*=/ {print $2; exit}' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ steps.rust.outputs.pin }}
-          targets: aarch64-apple-darwin
-          components: rust-src
-      - name: Install pinned Zig without the Apple SDK
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP"
-          curl --fail --location --proto '=https' --retry 3 -o zig.tar.xz https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz
-          echo '70e49664a74374b48b51e6f3fdfbf437f6395d42509050588bd49abe52ba3d00  zig.tar.xz' | sha256sum -c -
-          tar -xJf zig.tar.xz
-          echo "$RUNNER_TEMP/zig-x86_64-linux-0.16.0" >> "$GITHUB_PATH"
-          cargo install cargo-zigbuild --version 0.25.0 --locked
-      - name: Cross-build release profile and package
-        env:
-          MACOSX_DEPLOYMENT_TARGET: '11.0'
-        run: |
-          set -euo pipefail
-          unset SDKROOT DEVELOPER_DIR
-          zig version
-          cargo zigbuild -Z build-std=std,panic_abort -Z build-std-features=optimize_for_size --locked --release --target aarch64-apple-darwin
-          version="$(awk -F'"' '/^\[package\]/{p=1} p && /^version[[:space:]]*=/{print $2; exit}' Cargo.toml)"
-          test -n "$version"
-          tag="v$version"
-          pkg="kelir-$tag-aarch64-apple-darwin"
-          mkdir -p "stage/$pkg" "handoff/$tag"
-          cp target/aarch64-apple-darwin/release/kelir README.md LICENSE-MIT CHANGELOG.md "stage/$pkg/"
-          file "stage/$pkg/kelir" | grep -E 'Mach-O.*arm64'
-          tar -C stage -czf "handoff/$tag/$pkg.tar.gz" "$pkg"
-          echo "$tag" > handoff/tag
-          (cd "handoff/$tag" && sha256sum "$pkg.tar.gz" > archive.sha256 && cat archive.sha256)
-      - uses: actions/upload-artifact@v7
-        with:
-          name: darwin-arm64-from-linux
-          path: handoff/
-          if-no-files-found: error
-          retention-days: 7
   run-darwin-on-macos:
-    needs: build-darwin-on-linux
-    runs-on: macos-latest
+    # macos-latest (macOS 26) did not allocate a host twice.
+    runs-on: macos-15
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -75,6 +28,8 @@ jobs:
         with:
           name: darwin-arm64-from-linux
           path: handoff
+          github-token: ${{ github.token }}
+          run-id: 50307889431
       - name: Verify transferred bytes and launch natively
         shell: bash
         run: |
@@ -84,6 +39,7 @@ jobs:
           tag="$(cat handoff/tag)"
           pkg="kelir-$tag-aarch64-apple-darwin"
           (cd "handoff/$tag" && shasum -a 256 -c archive.sha256)
+          test "$(shasum -a 256 "handoff/$tag/$pkg.tar.gz" | cut -d" " -f1)" = a9f9446240b3205758cc9c05ba740b65d36b68c7bd88daf2e1b746df8675db49
           tar -xzf "handoff/$tag/$pkg.tar.gz" -C "$RUNNER_TEMP"
           bin="$RUNNER_TEMP/$pkg/kelir"
           codesign --verify --verbose=2 "$bin"
