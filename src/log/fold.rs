@@ -85,7 +85,7 @@ pub fn fold_with_budget(
     rules.sort_by_key(|rule| rule.seq);
     let (standing_in_reverse, cutoff) = policy::standing_in_reverse(&rules);
     let mut standing: Vec<_> = rules
-        .iter()
+        .into_iter()
         .zip(standing_in_reverse.into_iter().rev())
         .filter_map(|(rule, standing)| standing.then_some(rule))
         .collect();
@@ -101,17 +101,18 @@ pub fn fold_with_budget(
     // A compaction renders at `through_seq` — where its range ends — not where its event was written.
     let mut next = 0usize;
     for event in ordered {
-        while next < standing.len() && standing[next].through < event.seq {
+        let end = policy::summaries_before(&standing, next, event.seq);
+        for rule in &standing[next..end] {
             render_compaction(
                 &mut folded,
-                standing[next].body,
+                rule.body,
                 &by_seq,
                 &mut rendered_pins,
                 &kept,
                 session_dir,
             )?;
-            next += 1;
         }
+        next = end;
         // A compaction event never renders where it sits: it either rendered
         // at its range above, or a later compaction superseded it.
         if matches!(event.body, EventBody::Compacted { .. }) {
@@ -122,16 +123,15 @@ pub fn fold_with_budget(
         }
         render(&mut folded, event, &kept, session_dir)?;
     }
-    while next < standing.len() {
+    for rule in &standing[next..] {
         render_compaction(
             &mut folded,
-            standing[next].body,
+            rule.body,
             &by_seq,
             &mut rendered_pins,
             &kept,
             session_dir,
         )?;
-        next += 1;
     }
     Ok(folded)
 }

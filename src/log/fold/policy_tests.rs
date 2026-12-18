@@ -1,4 +1,4 @@
-use super::policy::{Rule, spend_image_budget, standing_in_reverse};
+use super::policy::{Rule, spend_image_budget, standing_in_reverse, summaries_before};
 
 #[test]
 fn one_pass_supersession_matches_the_pairwise_rule() {
@@ -49,4 +49,27 @@ fn image_budget_matches_wide_arithmetic_even_for_large_file_sizes() {
             }
         }
     }
+}
+
+#[test]
+fn summary_cursor_keeps_cutoff_ties_and_emits_each_range_once() {
+    let rules: Vec<_> = [0, 1, 1, 5, 12, u64::MAX]
+        .into_iter()
+        .enumerate()
+        .map(|(i, through)| Rule {
+            seq: i as u64,
+            through,
+            body: (),
+        })
+        .collect();
+    let mut next = 0;
+    let mut emitted = Vec::new();
+    for seq in [0, 1, 1, 2, 5, 8, 12, u64::MAX] {
+        let end = summaries_before(&rules, next, seq);
+        assert_eq!(end, rules.partition_point(|rule| rule.through < seq));
+        emitted.extend(next..end);
+        next = end;
+    }
+    emitted.extend(next..rules.len());
+    assert_eq!(emitted, (0..rules.len()).collect::<Vec<_>>());
 }

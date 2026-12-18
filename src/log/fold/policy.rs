@@ -97,6 +97,30 @@ verus */
     (standing, cutoff)
 }
 
+/// Advance only past summaries whose cutoff is strictly before this event.
+/// The caller emits that contiguous span, then resumes from its end.
+#[rustfmt::skip]
+pub(super) fn summaries_before<T>(rules: &[Rule<T>], first: usize, seq: u64) -> /* verus (next: verus */ usize /* verus ) verus */
+/* verus
+    requires first <= rules@.len(),
+    ensures first <= next <= rules@.len(),
+        forall|j: int| first <= j < next ==> (#[trigger] rules@[j]).through < seq,
+        next < rules@.len() ==> rules@[next as int].through >= seq,
+verus */
+{
+    let mut next = first;
+    while next < rules.len() && rules[next].through < seq
+    /* verus
+        invariant first <= next <= rules@.len(),
+            forall|j: int| first <= j < next ==> (#[trigger] rules@[j]).through < seq,
+        decreases rules@.len() - next,
+    verus */
+    {
+        next += 1;
+    }
+    next
+}
+
 // Four wire bytes per three file bytes, rounded up. Compare by subtraction
 // and division before multiplying so sparse-file sizes cannot wrap.
 #[rustfmt::skip]
