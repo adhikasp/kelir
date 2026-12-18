@@ -234,7 +234,7 @@ impl Client {
             "capabilities": capabilities,
             "clientInfo": {"name": "kelir", "version": crate::VERSION},
         });
-        self.request("initialize", params, INIT_TIMEOUT)
+        self.request("initialize", params, Some(INIT_TIMEOUT))
             .await
             .map_err(|error| match error {
                 CallError::Timeout => CallError::Unavailable(format!(
@@ -294,13 +294,15 @@ impl Client {
             .await
     }
 
-    /// One request and its answer. A timeout sends `notifications/cancelled`
-    /// and leaves the server running; the late answer, if any, is dropped.
+    /// One request and its answer. `None` waits as long as the server takes (a
+    /// call with no configured `timeout`: the bash tool promotes a long call to a
+    /// background job). A timeout sends `notifications/cancelled` and leaves the
+    /// server running; the late answer, if any, is dropped.
     pub async fn request(
         &self,
         method: &str,
         params: Value,
-        timeout: Duration,
+        timeout: Option<Duration>,
     ) -> Result<Value, CallError> {
         if !self.is_alive() {
             return Err(CallError::Unavailable(format!(
@@ -331,23 +333,29 @@ impl Client {
             self.forget(id);
             return Err(error);
         }
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(CallError::Unavailable(format!(
+        let answer = match timeout {
+            Some(limit) => match tokio::time::timeout(limit, rx).await {
+                Ok(result) => result,
+                Err(_) => {
+                    self.forget(id);
+                    let _ = self
+                        .notify(
+                            "notifications/cancelled",
+                            json!({"requestId": id, "reason": "kelir timeout"}),
+                        )
+                        .await;
+                    return Err(CallError::Timeout);
+                }
+            },
+            None => rx.await,
+        };
+        match answer {
+            Ok(result) => result,
+            Err(_) => Err(CallError::Unavailable(format!(
                 "{}: the server went away{}",
                 self.name,
                 self.stderr_hint()
             ))),
-            Err(_) => {
-                self.forget(id);
-                let _ = self
-                    .notify(
-                        "notifications/cancelled",
-                        json!({"requestId": id, "reason": "kelir timeout"}),
-                    )
-                    .await;
-                Err(CallError::Timeout)
-            }
         }
     }
 
@@ -357,8 +365,10 @@ impl Client {
         }
     }
 
-    /// Every tool, following `nextCursor`.
-    pub async fn list_tools(&self, timeout: Duration) -> Result<Vec<Value>, CallError> {
+    /// Every tool, following `nextCursor`. `None` uses the startup bound
+    /// (`INIT_TIMEOUT`): a tool list is not long work.
+    pub async fn list_tools(&self, timeout: Option<Duration>) -> Result<Vec<Value>, CallError> {
+        let timeout = timeout.or(Some(INIT_TIMEOUT));
         let mut tools = Vec::new();
         let mut cursor: Option<String> = None;
         for _ in 0..100 {
@@ -382,7 +392,7 @@ impl Client {
         &self,
         tool: &str,
         arguments: Value,
-        timeout: Duration,
+        timeout: Option<Duration>,
     ) -> Result<Value, CallError> {
         self.request(
             "tools/call",

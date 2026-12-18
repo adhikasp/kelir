@@ -80,7 +80,10 @@ pub async fn run_call(
                 "kelir mcp: {}.{tool}: no answer within {} s; the call may or may not have \
                  happened, and it is not retried",
                 config.name,
-                config.timeout.as_secs()
+                config
+                    .timeout
+                    .map(|timeout| timeout.as_secs())
+                    .unwrap_or_default()
             ),
         ),
         Err(CallError::Unavailable(message)) => CallOutput::failed(

@@ -20,8 +20,10 @@ use super::rpc::Client;
 use super::{CallOutput, run_call};
 use crate::ipc::{self, Request};
 
-/// How long the CLI waits on the broker: longer than any one call can take
-/// (server start plus the call's own timeout plus slack).
+/// How long the CLI waits on the broker for the quick verbs (server list, tool
+/// list). A tool call has no deadline: it is the bash tool's job to promote a
+/// long call to a background job, so the CLI waits until the server answers or
+/// the session closes the connection.
 const BROKER_WAIT: Duration = Duration::from_secs(30 * 60);
 
 /// A failure with the exit code it maps to.
@@ -127,10 +129,19 @@ impl Backend {
     }
 
     /// One request to the broker. `Ok(None)` means the session cannot be reached, and the caller
-    /// falls back to one-shot.
-    async fn ask(address: &str, args: Value, retryable: bool) -> Result<Option<Value>, Fail> {
+    /// falls back to one-shot. `wait: None` waits without a deadline (a tool call).
+    async fn ask(
+        address: &str,
+        args: Value,
+        retryable: bool,
+        wait: Option<Duration>,
+    ) -> Result<Option<Value>, Fail> {
         let request = Request::new(broker::VERB, args, "mcp");
-        let response = match ipc::request_value_within(address, &request, BROKER_WAIT).await {
+        let response = match wait {
+            Some(wait) => ipc::request_value_within(address, &request, wait).await,
+            None => ipc::request_value_unbounded(address, &request).await,
+        };
+        let response = match response {
             Ok(response) => response,
             Err(ipc::WithinError::NotConnected(_)) => return Ok(None),
             Err(ipc::WithinError::AfterConnect(_)) if retryable => return Ok(None),
@@ -183,7 +194,7 @@ impl Backend {
 
     async fn servers(&mut self) -> Result<Value, Fail> {
         if let Backend::Session(address) = self {
-            match Self::ask(address, json!({"op": "servers"}), true).await? {
+            match Self::ask(address, json!({"op": "servers"}), true, Some(BROKER_WAIT)).await? {
                 Some(state) => return Ok(state),
                 None => self.degrade(),
             }
@@ -204,7 +215,14 @@ impl Backend {
 
     async fn tools(&mut self, server: &str) -> Result<Vec<Value>, Fail> {
         if let Backend::Session(address) = self {
-            match Self::ask(address, json!({"op": "tools", "server": server}), true).await? {
+            match Self::ask(
+                address,
+                json!({"op": "tools", "server": server}),
+                true,
+                Some(BROKER_WAIT),
+            )
+            .await?
+            {
                 Some(state) => {
                     return Ok(state
                         .get("tools")
@@ -233,7 +251,7 @@ impl Backend {
                 "op": "call", "server": server, "tool": tool, "args": arguments,
                 "envelope": envelope,
             });
-            match Self::ask(address, request, false).await? {
+            match Self::ask(address, request, false, None).await? {
                 Some(state) => {
                     return serde_json::from_value(state).map_err(|error| {
                         Fail::new(

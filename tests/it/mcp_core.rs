@@ -379,6 +379,15 @@ env = {{ MCP_TEST_LOG = '{log}' }}"
 }
 
 #[tokio::test]
+async fn a_call_without_a_configured_timeout_waits_for_a_slow_tool() {
+    let files = Files::new();
+    let toml = server("");
+    let out = one_shot(&files, &toml, &["demo", "slow", "seconds=1"], &[]).await;
+    assert_eq!(out.code, 0, "{out:?}");
+    assert!(out.stdout.contains("woke"), "{out:?}");
+}
+
+#[tokio::test]
 async fn the_project_layer_adds_to_the_machine_layer_and_wins_a_name_clash() {
     let files = Files::new();
     let sandbox = Sandbox::new("");

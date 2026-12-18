@@ -28,13 +28,18 @@ args = ["-y", "some-mcp-server"]
 env = { NOTES_DIR = "C:/notes" }        # extra environment for the server; never printed
 description = "my notes"                # first line only; shown by `kelir mcp ls`
 channel = false                         # true: connected when the session starts
-timeout = 120                           # seconds one call may take (default 120; 0 is refused)
+# timeout = 300                       # optional cap in seconds (0 is refused); unset: no deadline
 ```
 
 A server name is letters, digits, `-` and `_`, and not `ls`. Unknown keys are
 an error that names the file (a typo must not silently do nothing). Only the
 stdio transport exists. A bad file does not stop a session: `kelir mcp` prints
 the error and exits 2.
+
+A call has **no timeout by default**. It runs through the bash tool, so a call
+still running after `promote_after` (default 600 s) becomes a background job
+like any long bash command; poll it with `kelir bg`. Set `timeout` only to cap
+a call explicitly.
 
 - **Errors never quote the file.** A syntax or type error prints the file, the
   line and column and the parser's message, never the source line or the
@@ -97,7 +102,7 @@ kelir mcp <server> <tool> [k=v …] [--json '{…}'] [--schema] [--envelope]
 | 1 | the tool reported `isError` (or the server answered with a JSON-RPC error) |
 | 2 | usage: bad words, unknown server or tool, arguments that fail the schema, bad `config.toml` |
 | 3 | server unavailable: it would not start, did not initialize, or died during the call |
-| 4 | timeout: no answer within the server's `timeout`. The outcome is **unknown** and the call is **never retried** |
+| 4 | timeout: no answer within the server's explicit `timeout` (only when set). The outcome is **unknown** and the call is **never retried** |
 
 ## The broker
 

@@ -6,9 +6,6 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-/// Seconds one tool call may take when the server sets no `timeout`.
-pub const DEFAULT_TIMEOUT_SECS: u64 = 120;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServerConfig {
     pub name: String,
@@ -17,7 +14,10 @@ pub struct ServerConfig {
     pub env: BTreeMap<String, String>,
     pub description: String,
     pub channel: bool,
-    pub timeout: Duration,
+    /// Seconds one call may take when the server sets `timeout`. `None` (the
+    /// default) means no deadline: a long call runs like a long bash command and
+    /// is promoted to a background job by the bash tool.
+    pub timeout: Option<Duration>,
     /// Channel mode: the tool this server declares for sending an answer.
     pub reply_tool: String,
     /// Channel mode: capabilities declared at `initialize` so the bridge knows
@@ -79,7 +79,7 @@ pub fn from_raw(
                     .trim()
                     .to_string(),
                 channel: server.channel,
-                timeout: Duration::from_secs(server.timeout.unwrap_or(DEFAULT_TIMEOUT_SECS)),
+                timeout: server.timeout.map(Duration::from_secs),
                 reply_tool: server
                     .reply_tool
                     .clone()
@@ -122,6 +122,14 @@ mod tests {
         project.insert("a".into(), override_server["a"].clone());
         assert_eq!(project["a"].command, "p");
         assert!(project["a"].args.is_empty(), "no half-merged args");
+    }
+
+    #[test]
+    fn timeout_is_optional_and_none_by_default() {
+        let default = servers("[mcp.servers.a]\ncommand = 'x'\n").unwrap();
+        assert_eq!(default["a"].timeout, None);
+        let capped = servers("[mcp.servers.a]\ncommand = 'x'\ntimeout = 5\n").unwrap();
+        assert_eq!(capped["a"].timeout, Some(Duration::from_secs(5)));
     }
 
     #[test]

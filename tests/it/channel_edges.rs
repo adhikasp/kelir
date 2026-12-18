@@ -172,7 +172,7 @@ fn r4c_capabilities_filter_forbidden_defense_in_depth() {
         env: std::collections::BTreeMap::new(),
         description: String::new(),
         channel: true,
-        timeout: Duration::from_secs(10),
+        timeout: Some(Duration::from_secs(10)),
         reply_tool: "reply".into(),
         declare_capabilities: vec![
             "claude/channel".into(),

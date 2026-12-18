@@ -687,7 +687,28 @@ pub async fn request_value_within(
     let stream = connect_value(address)
         .await
         .map_err(WithinError::NotConnected)?;
-    round_trip(stream, &sent, wait)
+    round_trip_wait(stream, &sent, Some(wait))
+        .await
+        .map_err(WithinError::AfterConnect)
+}
+
+/// [`request_value_within`] without a deadline: an MCP call has no timeout of
+/// its own, and a long one is promoted to a background job by the bash tool.
+/// The wait still ends when the session closes the connection or dies.
+pub async fn request_value_unbounded(
+    address: &str,
+    request: &Request,
+) -> Result<Response, WithinError> {
+    let sent = match &request.token {
+        Some(_) => request.clone(),
+        None => request
+            .clone()
+            .with_token(crate::sys::trust::token_from_env()),
+    };
+    let stream = connect_value(address)
+        .await
+        .map_err(WithinError::NotConnected)?;
+    round_trip_wait(stream, &sent, None)
         .await
         .map_err(WithinError::AfterConnect)
 }
@@ -696,6 +717,14 @@ async fn round_trip(
     stream: LocalStream,
     request: &Request,
     wait: Duration,
+) -> Result<Response, String> {
+    round_trip_wait(stream, request, Some(wait)).await
+}
+
+async fn round_trip_wait(
+    stream: LocalStream,
+    request: &Request,
+    wait: Option<Duration>,
 ) -> Result<Response, String> {
     let (read, mut write) = tokio::io::split(stream);
     let mut lines = BufReader::new(read);
@@ -722,9 +751,12 @@ async fn round_trip(
         serde_json::from_str(answer.trim())
             .map_err(|error| format!("the answer is not JSON: {error}"))
     };
-    match tokio::time::timeout(wait, answer).await {
-        Ok(result) => result,
-        Err(_) => Err("the session did not answer in time".to_string()),
+    match wait {
+        Some(wait) => match tokio::time::timeout(wait, answer).await {
+            Ok(result) => result,
+            Err(_) => Err("the session did not answer in time".to_string()),
+        },
+        None => answer.await,
     }
 }
 
