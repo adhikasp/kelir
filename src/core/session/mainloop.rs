@@ -2,6 +2,8 @@
 // These private loop modules expose crate-visible helpers to the feature modules.
 #![allow(clippy::redundant_pub_crate)]
 
+mod policy;
+
 use super::*;
 
 impl Session {
@@ -16,7 +18,12 @@ impl Session {
         let mut reason: String;
         // A resumed session with nothing in flight and nothing new has no turn to run: `kelir run --resume <id>` on
         // a finished session reports and leaves.
-        if self.run.resumed && !self.run.in_flight && !self.run.has_task && !self.out.keep {
+        if policy::finished_resume(
+            self.run.resumed,
+            self.run.in_flight,
+            self.run.has_task,
+            self.out.keep,
+        ) {
             let _ = self.record(EventBody::SessionEnded {
                 reason: "resumed".into(),
             });
@@ -139,21 +146,23 @@ impl Session {
                 }
             };
             self.sync();
-            // A resumed turn that failed on an error the provider called retryable — an outage — gets the turn
-            // tried again: surviving one is what `resume` is for, and a provider often recovers within seconds.
-            let retry_the_turn = failed
-                && !self.out.keep
-                && self.run.resumed
-                && self.run.retryable_failure
-                && turn_retries + 1 < provider::TURN_ATTEMPTS;
-            if matches!(end, Ok(TurnEnd::End)) || (failed && !self.out.keep && !retry_the_turn) {
-                break;
-            }
-            if retry_the_turn {
-                turn_retries += 1;
-                self.run.retryable_failure = false;
-                code = 0;
-                continue;
+            match policy::after_turn(
+                matches!(end, Ok(TurnEnd::End)),
+                failed,
+                self.out.keep,
+                self.run.resumed,
+                self.run.retryable_failure,
+                turn_retries,
+                provider::TURN_ATTEMPTS,
+            ) {
+                policy::Next::End => break,
+                policy::Next::Retry(next) => {
+                    turn_retries = next;
+                    self.run.retryable_failure = false;
+                    code = 0;
+                    continue;
+                }
+                policy::Next::Drain => {}
             }
             match self.take_turn_messages() {
                 Some(TurnStart::End) => {

@@ -15,6 +15,7 @@ trap 'rm -rf -- "$scratch"' EXIT
         sse_framing:src/provider/sse/framing.rs \
         compaction:src/core/compact/policy.rs \
         fold:src/log/fold/policy.rs \
+        turn_exit:src/core/session/mainloop/policy.rs \
         bounds:src/util/bounds.rs
     do
         printf 'mod %s {\nuse vstd::prelude::*;\n' "${entry%%:*}"
