@@ -18,6 +18,7 @@ trap 'rm -rf -- "$scratch"' EXIT
         fold:src/log/fold/policy.rs \
         turn_exit:src/core/session/mainloop/policy.rs \
         tool_batch:src/core/session/toolloop/policy.rs \
+        pending_verbs:src/core/verbs/partition.rs \
         stream_slots:src/provider/stream/policy.rs \
         bounds:src/util/bounds.rs
     do

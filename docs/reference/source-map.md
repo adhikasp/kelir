@@ -52,6 +52,7 @@ a file is missing or an entry is stale.
 | `src/core/session/util.rs` | free helpers for result events, prompt rendering and task input |
 | `src/core/session/tests.rs` | crate-visible helpers shared by the loop's unit tests |
 | `src/core/verbs.rs` | verb parsing, the scheduler and their application at boundaries |
+| `src/core/verbs/partition.rs` | stable extraction of due commands from the live queue |
 | `src/core/compact.rs` | replacing a prefix of the conversation with a summary |
 | `src/core/compact/policy.rs` | safe compaction cuts and ordered preservation of human messages |
 | `src/core/compact/policy_tests.rs` | compaction policy equivalence and pin-order tests |

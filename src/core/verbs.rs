@@ -4,6 +4,8 @@
 //! the middle of a tool call.
 //! [`Scheduler`] is the pure state machine that answers "which verbs are due now?"; the loop only
 
+mod partition;
+
 use serde_json::{Value, json};
 
 use crate::tools;
@@ -184,17 +186,7 @@ impl Scheduler {
 
     /// Take the verbs that apply at `boundary`, keeping the rest in order.
     pub fn due(&mut self, boundary: Boundary) -> Vec<Pending> {
-        let mut due = Vec::new();
-        let mut rest = Vec::with_capacity(self.pending.len());
-        for pending in self.pending.drain(..) {
-            if pending.verb.applies_at(boundary) {
-                due.push(pending);
-            } else {
-                rest.push(pending);
-            }
-        }
-        self.pending = rest;
-        due
+        self.take_where(|verb| verb.applies_at(boundary))
     }
 
     /// The verbs still pending (for a reply or a test).
@@ -204,15 +196,15 @@ impl Scheduler {
 
     /// Take the pending verbs `keep` selects, leaving the rest in order.
     pub fn take_where(&mut self, mut keep: impl FnMut(&Verb) -> bool) -> Vec<Pending> {
-        let mut taken = Vec::new();
-        let mut rest = Vec::with_capacity(self.pending.len());
-        for pending in self.pending.drain(..) {
-            if keep(&pending.verb) {
-                taken.push(pending);
-            } else {
-                rest.push(pending);
-            }
-        }
+        let classified = self
+            .pending
+            .drain(..)
+            .map(|pending| partition::Entry {
+                take: keep(&pending.verb),
+                payload: pending,
+            })
+            .collect();
+        let (taken, rest) = partition::split(classified);
         self.pending = rest;
         taken
     }
@@ -737,6 +729,44 @@ mod tests {
         assert!(scheduler.len() == 1);
         let due = scheduler.due(Boundary::TurnEnd);
         assert_eq!(due[0].seq, 5, "later messages keep their arrival order");
+        assert!(scheduler.is_empty());
+    }
+
+    #[test]
+    fn selective_drain_is_stable_and_calls_the_predicate_once_per_entry() {
+        let mut scheduler = Scheduler::default();
+        scheduler.push(pending(1, Verb::Cancel { id: "one".into() }));
+        scheduler.push(pending(2, Verb::Later { text: "two".into() }));
+        scheduler.push(pending(
+            3,
+            Verb::Say {
+                text: "three".into(),
+                now: false,
+            },
+        ));
+        scheduler.push(pending(4, Verb::Cancel { id: "four".into() }));
+        scheduler.push(pending(
+            5,
+            Verb::Later {
+                text: "five".into(),
+            },
+        ));
+        let mut evaluated = Vec::new();
+        let actions = scheduler.take_where(|verb| {
+            evaluated.push(verb.scope());
+            verb.is_action()
+        });
+        assert_eq!(evaluated, ["now", "turn_end", "queued", "now", "turn_end"]);
+        assert_eq!(actions.iter().map(|p| p.seq).collect::<Vec<_>>(), [1, 4]);
+        assert_eq!(scheduler.due(Boundary::AfterTools)[0].seq, 3);
+        assert_eq!(
+            scheduler
+                .due(Boundary::TurnEnd)
+                .iter()
+                .map(|p| p.seq)
+                .collect::<Vec<_>>(),
+            [2, 5]
+        );
         assert!(scheduler.is_empty());
     }
 
