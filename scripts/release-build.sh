@@ -8,11 +8,15 @@
 # so it can catch a panic.
 set -eu
 cd "$(dirname "$0")/.."
+# Windows keeps its MSVC ABI even when built on Linux.
+build=(cargo build)
+if [[ ${1:-} == --xwin ]]; then
+  build=(cargo xwin build)
+  shift
+fi
 if cargo -Z help 2>/dev/null | grep -q -- '-Z build-std'; then
-  cargo -Z build-std=std,panic_abort \
-        -Z build-std-features=optimize_for_size \
-        build --release "$@"
+  build+=(-Z "build-std=std,panic_abort" -Z build-std-features=optimize_for_size)
 else
   echo "release-build: this toolchain cannot build std; using the stable-flag profile" >&2
-  cargo build --release "$@"
 fi
+"${build[@]}" --release "$@"
