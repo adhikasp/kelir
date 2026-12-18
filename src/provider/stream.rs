@@ -27,7 +27,7 @@ pub enum Delta {
     Reasoning(String),
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default)]
 struct ToolAcc {
     id: String,
     name: String,
@@ -121,7 +121,7 @@ impl Assembler {
     }
 
     fn apply_tool_delta(&mut self, index: usize, call: &Value) {
-        let index = policy::find_or_append(&mut self.calls, index, ToolAcc::default());
+        let index = policy::find_or_insert(&mut self.calls, index, ToolAcc::default());
         let slot = &mut self.calls[index].payload;
         if let Some(id) = call.get("id").and_then(|v| v.as_str())
             && !id.is_empty()
@@ -139,19 +139,17 @@ impl Assembler {
     }
 
     pub fn tool_calls(&self) -> Vec<ToolCall> {
-        let mut calls = self.calls.clone();
-        calls.sort_by_key(|c| c.index);
-        calls
-            .into_iter()
-            .map(|slot| slot.payload)
+        self.calls
+            .iter()
+            .map(|slot| &slot.payload)
             .enumerate()
             .map(|(position, call)| ToolCall {
                 id: if call.id.is_empty() {
                     format!("call_{position}")
                 } else {
-                    call.id
+                    call.id.clone()
                 },
-                name: call.name,
+                name: call.name.clone(),
                 args: parse_arguments(&call.arguments),
             })
             .collect()
@@ -277,6 +275,35 @@ mod tests {
         assert_eq!((&*calls[1].id, &*calls[1].name), ("c1", "later"));
         assert_eq!(calls[0].args, serde_json::json!({"v": 0}));
         assert_eq!(calls[1].args, serde_json::json!({"v": 1}));
+    }
+
+    #[test]
+    fn canonical_result_order_survives_repeated_reads_and_reverse_fragments() {
+        let mut asm = Assembler::new(None);
+        let order = [64, 0, 32, 8, 4, 3, 256];
+        for index in order {
+            asm.apply_tool_delta(
+                index,
+                &json!({"function":{"name":"read","arguments":"{\"id\":"}}),
+            );
+        }
+        assert_eq!(asm.tool_calls().len(), order.len());
+        for index in order.into_iter().rev() {
+            asm.apply_tool_delta(
+                index,
+                &json!({"function":{"arguments":format!("{index}}}")}}),
+            );
+        }
+        for (position, (call, index)) in asm
+            .tool_calls()
+            .into_iter()
+            .zip([0, 3, 4, 8, 32, 64, 256])
+            .enumerate()
+        {
+            assert_eq!(call.id, format!("call_{position}"));
+            assert_eq!(call.name, "read");
+            assert_eq!(call.args, json!({"id":index}));
+        }
     }
 
     #[test]
