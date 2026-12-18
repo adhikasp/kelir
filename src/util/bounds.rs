@@ -123,21 +123,3 @@ verus */
 {
     match byte { b'A'..=b'Z' => byte + 32, _ => byte }
 }
-
-/// Go accepts UTF-8 spellings with micro sign (µ) or lowercase Greek mu (μ).
-#[rustfmt::skip]
-pub fn micro_unit(bytes: &[u8], start: usize) -> /* verus (r: verus */ bool /* verus ) verus */
-/* verus
-    ensures r == (
-        start as int + 3 <= bytes@.len()
-        && ((bytes@[start as int] == 194 && bytes@[start as int + 1] == 181)
-            || (bytes@[start as int] == 206 && bytes@[start as int + 1] == 188))
-        && bytes@[start as int + 2] == 115
-    ),
-verus */
-{
-    if !field_fits(bytes.len(), start, 3) { return false; }
-    ((bytes[start] == 0xc2 && bytes[start + 1] == 0xb5)
-        || (bytes[start] == 0xce && bytes[start + 1] == 0xbc))
-        && bytes[start + 2] == b's'
-}
