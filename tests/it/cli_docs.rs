@@ -193,7 +193,11 @@ async fn the_builtin_kelir_skill_is_live_in_a_session_with_no_repo() {
     // `kelir docs` answers with the same text from inside a call's cwd.
     let run = run_task(&mock, &["docs", "source-map"], &[], None, "").await;
     assert_eq!(run.code, 0, "{}", run.stderr);
-    assert!(run.stdout.contains("src/config.rs"), "{}", run.stdout);
+    assert!(
+        run.stdout.contains("| `src/config/mod.rs` |"),
+        "{}",
+        run.stdout
+    );
 }
 
 #[tokio::test]
