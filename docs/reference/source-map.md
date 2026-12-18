@@ -40,6 +40,8 @@ a file is missing or an entry is stale.
 | `src/core/session/mainloop.rs` | the outer run/idle loop and its boundary helpers |
 | `src/core/session/mainloop/policy.rs` | session resume, termination and retry transitions |
 | `src/core/session/toolloop.rs` | the tool half: run a batch, settle a call, kill a tree |
+| `src/core/session/toolloop/policy.rs` | per-call cancellation and at-most-once settlement |
+| `src/core/session/toolloop/policy_tests.rs` | cancellation and late-result race tests |
 | `src/core/session/turnloop.rs` | the turn half: drive one attempt and its retries |
 | `src/core/session/verbloop.rs` | the verb half: accept, parse, log and apply verbs |
 | `src/core/session/compactloop.rs` | the compaction half of the loop |
