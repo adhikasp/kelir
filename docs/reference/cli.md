@@ -111,7 +111,7 @@ Run a task to completion; `--ask` prints the final text only
 | flag | takes | what it does |
 |---|---|---|
 | `--model` | `<MODEL>` | Model id for this run (overrides the config) |
-| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go` or `local` (there are exactly three) |
+| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt` |
 | `--cwd` | `<CWD>` | Working directory for the session (defaults to the current directory) |
 | `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
 | `--max-steps` | `<N>` | Cap one turn at N steps, then pause it (overrides `max_steps`). There is no cap by default; `0` also means no cap |
@@ -135,7 +135,7 @@ Start the interactive session (the default with no subcommand)
 | flag | takes | what it does |
 |---|---|---|
 | `--model` | `<MODEL>` | Model id for this run (overrides the config) |
-| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go` or `local` (there are exactly three) |
+| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt` |
 | `--cwd` | `<CWD>` | Working directory for the session (defaults to the current directory) |
 | `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
 | `--max-steps` | `<N>` | Cap one turn at N steps, then pause it (overrides `max_steps`). There is no cap by default; `0` also means no cap |
@@ -284,7 +284,7 @@ Headless channel bridge: serve conversations from channel MCP servers
 | flag | takes | what it does |
 |---|---|---|
 | `--model` | `<MODEL>` | Model id for this run (overrides the config) |
-| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go` or `local` (there are exactly three) |
+| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt` |
 | `--cwd` | `<CWD>` | Working directory for the session (defaults to the current directory) |
 | `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
 | `--max-steps` | `<N>` | Cap one turn at N steps, then pause it (overrides `max_steps`). There is no cap by default; `0` also means no cap |
@@ -293,6 +293,16 @@ Headless channel bridge: serve conversations from channel MCP servers
 | `--max-messages` | `<N>` | Stop after this many inbound messages have been answered (tests; default: forever) |
 | `--status-once` | nothing | Dump one JSON status line at startup, then serve (for `ctl status` tests) |
 
+### `kelir auth`
+
+Sign in with ChatGPT to use eligible requests from your plan.
+
+| Command | Purpose |
+|---|---|
+| `kelir auth login [--no-browser] [--add \| --account <ID>]` | Open browser consent or print a link; optionally add or select a registration |
+| `kelir auth status` | List local registrations and the active account without tokens |
+| `kelir auth logout` | Disconnect the active account on this host |
+
 ### `kelir doctor`
 
 Show which key each provider would use (never the key itself)
@@ -300,7 +310,7 @@ Show which key each provider would use (never the key itself)
 | flag | takes | what it does |
 |---|---|---|
 | `--model` | `<MODEL>` | Model id for this run (overrides the config) |
-| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go` or `local` (there are exactly three) |
+| `--provider` | `<PROVIDER>` | Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt` |
 | `--cwd` | `<CWD>` | Working directory for the session (defaults to the current directory) |
 | `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
 | `--max-steps` | `<N>` | Cap one turn at N steps, then pause it (overrides `max_steps`). There is no cap by default; `0` also means no cap |

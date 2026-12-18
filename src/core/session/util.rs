@@ -113,7 +113,12 @@ pub fn provider_list(
 ) -> Option<Vec<crate::tui::complete::ModelRow>> {
     let provider = cfg.provider(name).ok()?;
     let base_url = provider.base_url.clone();
-    let endpoint = crate::provider::models::endpoint_id(name, &base_url);
+    let account = if provider.kind == crate::config::ProviderKind::ChatGpt {
+        Some(crate::provider::siwc::account_id().ok()?)
+    } else {
+        None
+    };
+    let endpoint = crate::provider::models::account_endpoint(name, &base_url, account.as_deref());
     let listed = cache
         .filter(|cache| cache.endpoint == endpoint)
         .cloned()

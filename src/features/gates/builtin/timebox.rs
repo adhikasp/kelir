@@ -446,6 +446,9 @@ impl Timebox {
                 return Err(format!("provider `{}` has no key ({why})", resolved.2));
             }
         }
+        if provider.kind == crate::config::ProviderKind::ChatGpt {
+            return Err("this gate needs its own Chat Completions/API-key provider; ChatGPT plan OAuth is only used by the session".into());
+        }
         let base = self
             .endpoint
             .clone()

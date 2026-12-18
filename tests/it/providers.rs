@@ -2,6 +2,8 @@
 
 #[path = "providers_auth.rs"]
 mod providers_auth;
+#[path = "providers_chatgpt.rs"]
+mod providers_chatgpt;
 
 #[path = "providers_limits.rs"]
 mod providers_limits;

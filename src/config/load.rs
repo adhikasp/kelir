@@ -38,6 +38,12 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
         // trust decision: keep both out of the merged machine layer.
         if let Some(table) = layer.as_table_mut() {
             project_gates = table.remove("gates");
+            if table.get("provider").and_then(toml::Value::as_str) == Some(PROVIDER_CHATGPT) {
+                table.remove("provider");
+                eprintln!(
+                    "kelir: ignoring project default provider chatgpt: select it in machine config or pass --provider chatgpt"
+                );
+            }
             if table.remove("trusted_projects").is_some() {
                 eprintln!(
                     "kelir: warning: `trusted_projects` in a project config is ignored: it is a machine setting"
@@ -72,6 +78,21 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
 
     let mut providers = BTreeMap::new();
     for name in PROVIDERS {
+        if name == PROVIDER_CHATGPT
+            && let Some(entry) = raw.providers.get(name)
+            && (entry.base_url.is_some()
+                || entry.key_env.is_some()
+                || entry.key_cmd.is_some()
+                || entry.refresh_cmd.is_some()
+                || !entry.extra_headers.is_empty()
+                || entry.session_header.is_some()
+                || entry.reasoning_field.is_some()
+                || entry.send_reasoning.is_some())
+        {
+            return Err(ConfigError(
+                "chatgpt uses the official OpenAI endpoint and OAuth only; its URL, credentials, headers and wire format cannot be overridden".into(),
+            ));
+        }
         let entry = overlay(
             builtin_provider(name).unwrap_or_default(),
             raw.providers.get(name).cloned().unwrap_or_default(),
@@ -79,6 +100,7 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
         let kind = match name {
             PROVIDER_OPENROUTER => ProviderKind::OpenRouter,
             PROVIDER_LOCAL => ProviderKind::Local,
+            PROVIDER_CHATGPT => ProviderKind::ChatGpt,
             _ => ProviderKind::OpencodeGo,
         };
         let base_url = entry

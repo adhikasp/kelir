@@ -50,6 +50,10 @@ improve.
 
 ## Quick start
 
+Already have a ChatGPT plan? [Sign in from Kelir](docs/reference/providers.md#use-your-chatgpt-plan)
+and use an eligible model without managing a separate API key. Kelir still runs the agent;
+ChatGPT provides the model.
+
 Get a prebuilt binary from the [latest release](https://github.com/adhikasp/kelir/releases/latest),
 or use an installer. It checks the download against the release's SHA-256 checksum.
 On Windows, install Git for Windows for Bash.

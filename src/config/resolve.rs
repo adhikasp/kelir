@@ -157,9 +157,10 @@ impl Config {
             .cloned()
             .ok_or_else(|| unknown_provider(name))?;
         // A stand-in for either provider (the mock server in tests, a proxy).
-        if let Some(url) = crate::envs::var_os("KELIR_BASE_URL")
-            .map(|url| url.to_string_lossy().trim().to_string())
-            .filter(|url| !url.is_empty())
+        if provider.kind != ProviderKind::ChatGpt
+            && let Some(url) = crate::envs::var_os("KELIR_BASE_URL")
+                .map(|url| url.to_string_lossy().trim().to_string())
+                .filter(|url| !url.is_empty())
         {
             provider.base_url = url;
         }

@@ -139,7 +139,7 @@ async fn gather_one(cfg: &Config, name: &str, refresh: bool) -> ProviderReport {
         Ok(client) => client,
         Err(error) => return ProviderReport::error(name, error.message),
     };
-    let endpoint = crate::provider::models::endpoint_id(name, &client.base_url());
+    let endpoint = client.catalogue_endpoint();
     let now = crate::provider::models::now_ms();
     let cached = crate::provider::models::load(&endpoint);
     if !refresh
@@ -156,7 +156,8 @@ async fn gather_one(cfg: &Config, name: &str, refresh: bool) -> ProviderReport {
     }
     match tokio::time::timeout(FETCH_TIMEOUT, client.models()).await {
         Ok(Ok(models)) => {
-            let cache = Cache::new(name, &client.base_url(), models.clone(), now);
+            let mut cache = Cache::new(name, &client.base_url(), models.clone(), now);
+            cache.endpoint = endpoint;
             let _ = crate::provider::models::store(&cache);
             ProviderReport {
                 provider: name.to_string(),
@@ -194,7 +195,12 @@ pub fn keeps(model: &ModelInfo, filters: &[String], vision: bool, tools: bool) -
     if tools && model.tools != Some(true) {
         return false;
     }
-    let id = model.id.to_lowercase();
+    let id = format!(
+        "{} {}",
+        model.id,
+        model.display_name.as_deref().unwrap_or_default()
+    )
+    .to_lowercase();
     filters
         .iter()
         .all(|needle| id.contains(&needle.to_lowercase()))
@@ -220,10 +226,15 @@ pub fn format_model(model: &ModelInfo) -> String {
     {
         tags.push(format!("effort {}", efforts.join("/")));
     }
+    let name = model
+        .display_name
+        .as_ref()
+        .filter(|name| !name.chars().any(char::is_control) && *name != &model.id)
+        .map_or_else(|| model.id.clone(), |name| format!("{name} ({})", model.id));
     if tags.is_empty() {
-        model.id.clone()
+        name
     } else {
-        format!("{}  {}", model.id, tags.join(" "))
+        format!("{name}  {}", tags.join(" "))
     }
 }
 

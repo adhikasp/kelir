@@ -118,7 +118,8 @@ async fn fetch_models(
     let base_url = client.base_url();
     match tokio::time::timeout(crate::provider::models::FETCH_TIMEOUT, client.models()).await {
         Ok(Ok(models)) => {
-            let cache = crate::provider::models::Cache::new(provider, &base_url, models, now);
+            let mut cache = crate::provider::models::Cache::new(provider, &base_url, models, now);
+            cache.endpoint = endpoint.to_string();
             let _ = crate::provider::models::store(&cache);
             ModelList {
                 cache: Some(cache),
@@ -148,9 +149,8 @@ async fn fetch_models(
 
 /// What a start uses before the fetch lands: the cached list (stale numbers
 /// beat the default) and the reason `state` gives for it.
-fn cached_list(provider: &str, base_url: &str) -> ModelList {
-    let endpoint = crate::provider::models::endpoint_id(provider, base_url);
-    let flushed = crate::provider::models::load(&endpoint);
+fn cached_list(endpoint: &str) -> ModelList {
+    let flushed = crate::provider::models::load(endpoint);
     let why = flushed
         .as_ref()
         .and_then(|cache| cache.error.clone())
@@ -159,8 +159,8 @@ fn cached_list(provider: &str, base_url: &str) -> ModelList {
 }
 
 /// The list to start with, and the fetch still running for the rest.
-pub async fn begin_models(client: &Client, provider: &str, base_url: &str) -> (ModelList, Fetch) {
-    let endpoint = crate::provider::models::endpoint_id(provider, base_url);
+pub async fn begin_models(client: &Client, provider: &str, _base_url: &str) -> (ModelList, Fetch) {
+    let endpoint = client.catalogue_endpoint();
     let mut fetch = start_fetch(client, provider, &endpoint);
     if !fetch.is_running() {
         // Fresh (or a failure still inside its backoff): read from disk.
@@ -168,7 +168,7 @@ pub async fn begin_models(client: &Client, provider: &str, base_url: &str) -> (M
         let why = list.cache.as_ref().and_then(|cache| cache.error.clone());
         return (list.with_why(why), fetch);
     }
-    let early = cached_list(provider, base_url);
+    let early = cached_list(&endpoint);
     match fetch.wait(crate::provider::models::START_GRACE).await {
         Some(list) => (list, fetch),
         // Not a failure, a slow endpoint: use what is cached and let the fetch
@@ -312,8 +312,16 @@ impl Models {
             crate::provider::keys::resolve(&mut provider_cfg)?;
             provider_cfg
         };
-        let client = Client::new(provider_cfg.clone(), cx.id, cx.cfg.cache_ttl.clone())
-            .map_err(|error| error.message)?;
+        let client = if provider == *cx.provider_name
+            && provider_cfg.kind == crate::config::ProviderKind::ChatGpt
+        {
+            // A model change must not silently rebind an open plan session to
+            // another account after a separate login.
+            cx.client.clone()
+        } else {
+            Client::new(provider_cfg.clone(), cx.id, cx.cfg.cache_ttl.clone())
+                .map_err(|error| error.message)?
+        };
         *cx.provider_name = provider.clone();
         *cx.model = model.clone();
         *cx.client = client;
@@ -327,8 +335,7 @@ impl Models {
         }
         // Another model, possibly another provider: resolve from that endpoint's cache (never the network mid-
         // turn) and start a fetch beside the session when it is stale.
-        let base_url = cx.client.base_url();
-        let endpoint = crate::provider::models::endpoint_id(&provider, &base_url);
+        let endpoint = cx.client.catalogue_endpoint();
         self.models = crate::provider::models::load(&endpoint);
         self.fetch = Some(start_fetch(cx.client, &provider, &endpoint));
         let over = cx.cfg.override_window(&model);

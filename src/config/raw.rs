@@ -135,7 +135,14 @@ pub const PROVIDER_GO: &str = "opencode-go";
 /// account, usually no key, and a `base_url` that is the only thing a config has to say.
 pub const PROVIDER_LOCAL: &str = "local";
 
-pub const PROVIDERS: [&str; 3] = [PROVIDER_OPENROUTER, PROVIDER_GO, PROVIDER_LOCAL];
+pub const PROVIDER_CHATGPT: &str = "chatgpt";
+pub const CHATGPT_BASE_URL: &str = "https://api.openai.com/v1";
+pub const PROVIDERS: [&str; 4] = [
+    PROVIDER_OPENROUTER,
+    PROVIDER_GO,
+    PROVIDER_LOCAL,
+    PROVIDER_CHATGPT,
+];
 
 /// Where `local` points when a config says nothing: `llama-server`'s own default port.
 pub const LOCAL_DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080/v1";
@@ -144,12 +151,12 @@ pub const LOCAL_DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080/v1";
 /// because a maintainer's old config said `kelir` and the only useful answer is what the real ones are.
 pub fn unknown_provider(name: &str) -> ConfigError {
     ConfigError(format!(
-        "unknown provider `{name}`: kelir has exactly three, `{PROVIDER_OPENROUTER}`, `{PROVIDER_GO}` and `{PROVIDER_LOCAL}`"
+        "unknown provider `{name}`: kelir has exactly four, `{PROVIDER_OPENROUTER}`, `{PROVIDER_GO}`, `{PROVIDER_LOCAL}` and `{PROVIDER_CHATGPT}`"
     ))
 }
 
 /// An unknown `[providers.<name>]` table is the same error as an unknown
-/// `provider = "…"`: exactly three names exist, and none is special.
+/// `provider = "…"`: exactly four names exist, and none is special.
 pub fn unknown_provider_table(name: &str) -> ConfigError {
     unknown_provider(name)
 }
@@ -166,6 +173,11 @@ pub(super) fn builtin_provider(name: &str) -> Option<RawProvider> {
             // `KELIR_GO_API_KEY` is the *override*; the default source is opencode's own store.
             key_env: Some(crate::provider::keys::GO_ENV.into()),
             session_header: Some("x-opencode-session".into()),
+            ..RawProvider::default()
+        }),
+        PROVIDER_CHATGPT => Some(RawProvider {
+            base_url: Some(CHATGPT_BASE_URL.into()),
+            reasoning_effort: Some("none".into()),
             ..RawProvider::default()
         }),
         PROVIDER_LOCAL => Some(RawProvider {

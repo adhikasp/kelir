@@ -1,4 +1,4 @@
-//! One OpenAI Chat Completions client for both providers.
+//! Chat Completions and ChatGPT-plan Responses transports.
 //! OpenRouter wants the session id in the body (`session_id`) for sticky routing; OpenCode Go
 //! wants `x-opencode-session` and a `kelir/<version>` User-Agent header.
 //! Neither ever gets `provider.order` (it would undo stickiness).
@@ -8,7 +8,9 @@ pub mod chat;
 pub mod governor;
 pub mod keys;
 pub mod models;
+mod responses;
 pub mod retry;
+pub mod siwc;
 pub mod sse;
 pub mod stream;
 pub mod usage;
@@ -50,6 +52,13 @@ impl BuiltRequest {
 }
 
 /// Does an error message name `field` as the thing it refused?
+pub const OPTIONAL_CAPABILITIES: [&str; 4] = [
+    "reasoning_effort",
+    "reasoning",
+    "parallel_tool_calls",
+    "tool_choice",
+];
+
 pub fn names_field(message: &str, field: &str) -> bool {
     message.to_ascii_lowercase().contains(field)
 }
@@ -193,6 +202,9 @@ pub fn request_headers(
         headers.push(("accept".to_string(), accept.to_string()));
     }
     headers.push(("user-agent".to_string(), format!("kelir/{VERSION}")));
+    if cfg.kind == ProviderKind::ChatGpt {
+        return headers;
+    }
     if let Some(key) = cfg.key.as_deref().filter(|key| !key.is_empty()) {
         headers.push(("authorization".to_string(), format!("Bearer {key}")));
     }
@@ -218,6 +230,19 @@ pub fn build_request(
     parallel_calls: bool,
 ) -> BuiltRequest {
     let headers = request_headers(cfg, session_id, Some("text/event-stream"));
+    if cfg.kind == ProviderKind::ChatGpt {
+        return BuiltRequest {
+            url: format!("{}/responses", crate::config::CHATGPT_BASE_URL),
+            headers,
+            body: responses::build_request(
+                model,
+                messages,
+                tools,
+                cfg.reasoning_effort.as_deref(),
+                parallel_calls,
+            ),
+        };
+    }
 
     // A message that carries images puts them in `content` as a list of parts; every other message
     // serialises exactly as before, so a request without images is byte-identical to what it was
@@ -275,6 +300,9 @@ pub fn build_request(
 pub struct Client {
     http: reqwest::Client,
     cfg: ProviderConfig,
+    chatgpt_account: Option<String>,
+    #[cfg(test)]
+    chatgpt_fixture: Option<ChatGptFixture>,
     session_id: String,
     cache_ttl: Option<String>,
 }
@@ -294,16 +322,36 @@ impl Client {
                 false,
             ));
         }
-        let http = reqwest::Client::builder()
+        let chatgpt_account = if cfg.kind == ProviderKind::ChatGpt {
+            if cfg.base_url != crate::config::CHATGPT_BASE_URL {
+                return Err(ProviderError::new("invalid ChatGPT plan endpoint", false));
+            }
+            Some(siwc::account_id().map_err(|why| ProviderError::new(why, false))?)
+        } else {
+            None
+        };
+        let mut http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(20))
             // Streaming chunks are small writes; Nagle would hold them for the
             // peer's delayed ACK.
-            .tcp_nodelay(true)
+            .tcp_nodelay(true);
+        if chatgpt_account.is_some() {
+            // Only the documented host receives the bearer token, including on
+            // redirects. Environment proxies are never used for this credential.
+            http = http
+                .https_only(true)
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none());
+        }
+        let http = http
             .build()
             .map_err(|error| ProviderError::new(format!("http client: {error}"), false))?;
         Ok(Self {
             http,
             cfg,
+            chatgpt_account,
+            #[cfg(test)]
+            chatgpt_fixture: None,
             session_id: session_id.to_string(),
             cache_ttl,
         })
@@ -322,6 +370,30 @@ impl Client {
     /// included): the endpoint the metadata cache belongs to.
     pub fn base_url(&self) -> String {
         self.cfg.base_url.clone()
+    }
+
+    pub fn rereads_api_key(&self, status: Option<u16>) -> bool {
+        self.provider_name() != ProviderKind::ChatGpt && matches!(status, Some(401 | 403))
+    }
+
+    pub fn catalogue_endpoint(&self) -> String {
+        models::account_endpoint(
+            self.provider_name().name(),
+            &self.base_url(),
+            self.chatgpt_account.as_deref(),
+        )
+    }
+
+    async fn chatgpt_access_token(&self) -> Result<String, String> {
+        #[cfg(test)]
+        if let Some(mock) = &self.chatgpt_fixture {
+            return Ok(mock.token.clone());
+        }
+        let account = self
+            .chatgpt_account
+            .as_deref()
+            .ok_or("ChatGPT plan is not connected")?;
+        siwc::access_token_for(account).await
     }
 
     /// What the `error` event and the screen say about a refused request.
@@ -343,8 +415,15 @@ impl Client {
     /// support, the capability gates).
     pub async fn models(&self) -> Result<Vec<crate::provider::models::ModelInfo>, String> {
         let url = models_url(&self.cfg.base_url);
+        #[cfg(test)]
+        let url = self
+            .chatgpt_fixture
+            .as_ref()
+            .map_or(url, |mock| format!("{}/models", mock.base));
         let mut request = self.http.get(&url).header("accept", "application/json");
-        if let Some(key) = self.cfg.key.as_deref() {
+        if self.cfg.kind == ProviderKind::ChatGpt {
+            request = request.bearer_auth(self.chatgpt_access_token().await?);
+        } else if let Some(key) = self.cfg.key.as_deref() {
             request = request.bearer_auth(key);
         }
         let response = request
@@ -358,8 +437,11 @@ impl Client {
             .text()
             .await
             .map_err(|error| crate::provider::models::short_reason(&error.to_string()))?;
-        crate::provider::models::parse(&body)
-            .map_err(|error| crate::provider::models::short_reason(&error))
+        if self.cfg.kind == ProviderKind::ChatGpt {
+            models::parse_chatgpt(&body)
+        } else {
+            models::parse(&body).map_err(|error| models::short_reason(&error))
+        }
     }
 
     pub fn build(&self, model: &str, messages: &[ChatMessage], tools: &[Value]) -> BuiltRequest {
@@ -407,9 +489,32 @@ impl Client {
         request: &BuiltRequest,
         on_delta: &mut dyn FnMut(Delta),
     ) -> Result<Assembler, ProviderError> {
-        let mut builder = self.http.post(&request.url);
-        for (name, value) in &request.headers {
-            builder = builder.header(name.as_str(), value.as_str());
+        let is_chatgpt = self.cfg.kind == ProviderKind::ChatGpt;
+        let url = if is_chatgpt {
+            // Do not trust a caller-supplied BuiltRequest's destination or headers.
+            format!("{}/responses", crate::config::CHATGPT_BASE_URL)
+        } else {
+            request.url.clone()
+        };
+        #[cfg(test)]
+        let url = self
+            .chatgpt_fixture
+            .as_ref()
+            .map_or(url, |mock| format!("{}/responses", mock.base));
+        let mut builder = self.http.post(url);
+        if is_chatgpt {
+            let token = self
+                .chatgpt_access_token()
+                .await
+                .map_err(|why| ProviderError::new(why, false))?;
+            builder = builder
+                .bearer_auth(token)
+                .header("accept", "text/event-stream")
+                .header("user-agent", concat!("kelir/", env!("CARGO_PKG_VERSION")));
+        } else {
+            for (name, value) in &request.headers {
+                builder = builder.header(name.as_str(), value.as_str());
+            }
         }
         let response = builder
             .json(&request.body)
@@ -432,11 +537,47 @@ impl Client {
             // The body is read to drain the connection, and it is *not* put on the event: a gateway that quotes
             // the request (or a 4xx that prints the key) would write a credential into `events.jsonl` and into
             let body = response.text().await.unwrap_or_default();
-            return Err(ProviderError::http(
-                code,
-                self.message_for(code, &body),
-                retry_after,
-            ));
+            let error_code = if is_chatgpt {
+                serde_json::from_str::<Value>(&body)
+                    .ok()
+                    .and_then(|error| error["error"]["code"].as_str().map(str::to_owned))
+            } else {
+                None
+            };
+            let plan_limit =
+                error_code.as_deref() == Some("subscription_sharing_usage_limit_exceeded");
+            let ineligible =
+                error_code.as_deref() == Some("subscription_sharing_user_not_eligible");
+            let message = if plan_limit {
+                format!(
+                    "ChatGPT plan usage limit reached. Manage usage: {}",
+                    siwc::USAGE_URL
+                )
+            } else if ineligible {
+                format!(
+                    "This ChatGPT account or workspace is not eligible for plan usage in Kelir. Manage usage: {}",
+                    siwc::USAGE_URL
+                )
+            } else if is_chatgpt {
+                match code {
+                    401 | 403 => "ChatGPT plan authorization was refused. Run `kelir auth login` and check the selected account or workspace.".to_string(),
+                    429 => format!("ChatGPT plan temporarily rate limited. Manage usage: {}", siwc::USAGE_URL),
+                    // A provider body may echo a request or credential. Match
+                    // known recovery conditions without exposing the raw body.
+                    400 if refused_for_size(&body) => "ChatGPT plan: request too large".to_string(),
+                    400 if names_field(&body, "parallel_tool_calls") => "http 400: ChatGPT plan refused parallel_tool_calls".to_string(),
+                    400 if names_field(&body, "reasoning") => "http 400: ChatGPT plan refused reasoning".to_string(),
+                    404 => "ChatGPT plan: model not found; run `kelir models --provider chatgpt --refresh`".to_string(),
+                    _ => format!("ChatGPT plan: HTTP {code} {}", retry::status_reason(code)),
+                }
+            } else {
+                self.message_for(code, &body)
+            };
+            let mut error = ProviderError::http(code, message, retry_after);
+            if plan_limit || ineligible {
+                error.retryable = false;
+            }
+            return Err(error);
         }
 
         let mut response = response;
@@ -451,9 +592,13 @@ impl Client {
                 Ok(Some(chunk)) => {
                     parser.push(&chunk);
                     while let Some(event) = parser.next_event() {
-                        assembler
-                            .feed_event(&event)
-                            .map_err(|message| partial_error(message, &assembler))?;
+                        if is_chatgpt {
+                            responses::feed_event(&mut assembler, &event)?;
+                        } else {
+                            assembler
+                                .feed_event(&event)
+                                .map_err(|message| partial_error(message, &assembler))?;
+                        }
                         for delta in assembler.take_pending() {
                             on_delta(delta);
                         }
@@ -472,7 +617,7 @@ impl Client {
             }
         }
 
-        if !assembler.done && assembler.finish_reason.is_none() {
+        if !assembler.done && (is_chatgpt || assembler.finish_reason.is_none()) {
             return Err(partial_error(
                 "stream ended before the model finished".to_string(),
                 &assembler,
@@ -490,6 +635,19 @@ fn partial_error(message: impl Into<String>, assembler: &Assembler) -> ProviderE
         error.retryable = false;
     }
     error
+}
+
+#[cfg(test)]
+#[derive(Clone)]
+struct ChatGptFixture {
+    base: String,
+    token: String,
+}
+#[cfg(test)]
+impl std::fmt::Debug for ChatGptFixture {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("[local ChatGPT fixture]")
+    }
 }
 
 #[cfg(test)]
@@ -759,3 +917,7 @@ mod tests {
         assert!(go_on.body.get("parallel_tool_calls").is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "tests/chatgpt_transport.rs"]
+mod chatgpt_transport;

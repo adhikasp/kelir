@@ -1,4 +1,4 @@
-//! STEER-2 end-to-end: exactly three providers, and OpenCode Go's credential read
+//! STEER-2 end-to-end: exactly four providers, and OpenCode Go's credential read
 //! from opencode's own store through the real binary.
 //!
 //! Every test here puts a fake `opencode` on the child's `PATH` (a `.cmd` shim on
@@ -446,7 +446,7 @@ async fn an_openrouter_key_cmd_supplies_the_key() {
 /// A fourth provider name is refused, and the error names the three that exist —
 /// for the flag and for the config file alike.
 #[tokio::test]
-async fn a_fourth_provider_name_is_refused_naming_the_three() {
+async fn an_unknown_provider_name_is_refused_naming_the_four() {
     let mock = Mock::start(vec![]).await;
     for args in [
         vec!["run", "--json", "--provider", "kelir", "hi"],
@@ -455,10 +455,11 @@ async fn a_fourth_provider_name_is_refused_naming_the_three() {
         let run = run_task(&mock, &args, &[], None, "").await;
         assert_eq!(run.code, 2, "{:?}: {}", args, run.stderr);
         assert!(
-            run.stderr.contains("exactly three")
+            run.stderr.contains("exactly four")
                 && run.stderr.contains("openrouter")
                 && run.stderr.contains("opencode-go")
-                && run.stderr.contains("`local`"),
+                && run.stderr.contains("`local`")
+                && run.stderr.contains("`chatgpt`"),
             "{:?}: {}",
             args,
             run.stderr
@@ -468,7 +469,7 @@ async fn a_fourth_provider_name_is_refused_naming_the_three() {
     let config = "[providers.kelir]\nbase_url = \"http://example.invalid/v1\"\n";
     let run = run_task(&mock, &["run", "--json", "hi"], &[], None, config).await;
     assert_eq!(run.code, 2, "{}", run.stderr);
-    assert!(run.stderr.contains("exactly three"), "{}", run.stderr);
+    assert!(run.stderr.contains("exactly four"), "{}", run.stderr);
     assert_eq!(mock.request_count(), 0);
 }
 
@@ -593,7 +594,15 @@ async fn doctor_reports_the_source_and_never_the_key() {
         .iter()
         .map(|provider| provider["provider"].as_str().unwrap_or(""))
         .collect();
-    assert_eq!(names, vec!["openrouter", "opencode-go", "local"]);
+    assert_eq!(names, vec!["openrouter", "opencode-go", "local", "chatgpt"]);
+    assert_eq!(providers[3]["base_url"], "https://api.openai.com/v1");
+    assert_eq!(providers[3]["ok"], false);
+    assert!(
+        providers[3]["error"]
+            .as_str()
+            .unwrap()
+            .contains("kelir auth login")
+    );
     assert_eq!(providers[2]["key_origin"], "none (no key configured)");
     let go = &providers[1];
     assert_eq!(go["key_origin"], "opencode auth export opencode");

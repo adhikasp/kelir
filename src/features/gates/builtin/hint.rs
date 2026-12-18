@@ -100,6 +100,9 @@ impl Hint {
                 return Err(why);
             }
         }
+        if provider.kind == crate::config::ProviderKind::ChatGpt {
+            return Err("this gate needs its own Chat Completions/API-key provider; ChatGPT plan OAuth is only used by the session".into());
+        }
         let base = self
             .endpoint
             .clone()

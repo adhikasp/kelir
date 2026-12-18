@@ -33,6 +33,8 @@ pub const START_GRACE: std::time::Duration = std::time::Duration::from_millis(25
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelInfo {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// Context window in tokens, when the provider states one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<u64>,
@@ -312,6 +314,7 @@ pub fn parse(body: &str) -> Result<Vec<ModelInfo>, String> {
                 .filter(|names| !names.is_empty());
             ModelInfo {
                 id: model.id,
+                display_name: None,
                 vision,
                 context: model
                     .context_length
@@ -326,6 +329,48 @@ pub fn parse(body: &str) -> Result<Vec<ModelInfo>, String> {
             }
         })
         .collect())
+}
+
+/// Normalize the plan-specific account catalogue. A hidden entry is not offered in Kelir.
+pub fn parse_chatgpt(body: &str) -> Result<Vec<ModelInfo>, String> {
+    #[derive(Deserialize)]
+    struct Catalogue {
+        models: Vec<Entry>,
+    }
+    #[derive(Deserialize)]
+    struct Entry {
+        visibility: String,
+        slug: String,
+        display_name: Option<String>,
+    }
+    let catalogue: Catalogue = serde_json::from_str(body)
+        .map_err(|_| "ChatGPT plan: could not read the account model catalogue".to_string())?;
+    let mut seen = std::collections::HashSet::new();
+    Ok(catalogue
+        .models
+        .into_iter()
+        .filter(|m| m.visibility == "list" && !m.slug.is_empty() && seen.insert(m.slug.clone()))
+        .map(|m| ModelInfo {
+            id: m.slug,
+            display_name: m.display_name,
+            ..ModelInfo::default()
+        })
+        .collect())
+}
+
+/// Segregate the account-specific catalogue from other sign-ins on this host.
+/// The fingerprint, not the account ID, appears in cache filenames.
+pub fn account_endpoint(provider: &str, base_url: &str, account: Option<&str>) -> String {
+    let endpoint = endpoint_id(provider, base_url);
+    let Some(account) = account else {
+        return endpoint;
+    };
+    let hash = ring::digest::digest(&ring::digest::SHA256, account.as_bytes());
+    let prefix: String = hash.as_ref()[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{endpoint}-{prefix}")
 }
 
 /// Which endpoint a cached list belongs to: a slug of the provider name plus a hash of the
