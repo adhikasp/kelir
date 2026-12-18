@@ -7,6 +7,14 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- CI runs one test job per OS instead of four shards each: every shard rebuilt the
+  whole crate and restored the same caches, so the matrix paid four compiles per OS
+  for a test stage shorter than the slowest compile. The suite runs at the gate's
+  four nextest threads instead of 8-16, and a newer push to the same ref cancels
+  the older run's matrix.
+
 ## [0.5.5] - 2026-12-18
 
 ### Changed

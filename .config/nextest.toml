@@ -46,20 +46,19 @@ max-threads = 2
 filter = 'test(/^bg::/) | test(/^tools::tools_bg::/) | test(/^tools::tools_process::/) | test(/^resume::resume_jobs::/) | test(/^resume::resume_edges::/) | test(/^resume::gates_adversarial::/) | test(/^gates::/)'
 test-group = 'process-heavy'
 
-# CI runners are 4-core but the suite mostly waits on sleeps, pipes and child
-# processes, so more tests in flight cuts wall time (measured locally: 113 s
-# with 4 in flight, 46-53 s with 12-16; the two groups that share PTY/process
-# resources stay near the conservative default because at 8 they flaked on
-# Windows CI).
+# CI runs one job per OS on a 4-core runner. The gate's four test threads
+# match the box and the default profile: the suite is sleep-bound, so four
+# keeps the runner busy without the 16-thread oversubscription that used to
+# flake PTY/process tests and burn cycles on context switches.
 [profile.ci]
 inherits = "default"
-test-threads = 16
+test-threads = 4
 
 [test-groups.pty-ci]
 max-threads = 2
 
 [test-groups.process-heavy-ci]
-max-threads = 4
+max-threads = 2
 
 [[profile.ci.overrides]]
 filter = 'test(/^tui::tui_pty/) | test(/^tui::tui_scroll::full_screen/) | test(/^tui::tui_status/) | test(/^tui::tui_window/) | test(/^cli::cli_status::/)'

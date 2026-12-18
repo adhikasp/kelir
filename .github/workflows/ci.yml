@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+# A newer push to the same ref makes an older run's result irrelevant; cancel
+# it instead of paying for a full 3-OS matrix twice.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
   # CI compiles from a restored cache and never benefits from incremental
@@ -16,7 +22,7 @@ env:
 
 jobs:
   # Lint is platform-independent: one ubuntu job does shape, format, clippy
-  # and the doctests while the test shards build and run in parallel.
+  # and the doctests.
   lint:
     name: lint
     runs-on: ubuntu-latest
@@ -76,33 +82,22 @@ jobs:
       - name: Doctests
         run: cargo test --doc
 
-  # The suite is mostly waits on sleeps, pipes and child processes, so sharding
-  # it across runners cuts wall time far more than adding threads on one
-  # 4-core box. Every shard builds the same targets, so the incremental cache
-  # one shard saves is a full hit for the rest. macOS gets four shards too:
-  # two Intel shards still spent ~40s in tests each, and cache restore/compile
-  # dominate less than the extra runner minutes. Use the Intel macOS image:
-  # `macos-latest` is arm64, whose hosted capacity backlog has been cancelling
-  # queued jobs after 15 minutes.
+  # One test job per OS. The suite is mostly waits on sleeps, pipes and child
+  # processes, but four shards per OS meant every shard recompiled the whole
+  # crate (and restored the same caches) to cut a test stage that was already
+  # shorter than the slowest OS's compile. One job compiles once, runs the
+  # whole suite at the gate's four threads (profile `ci` in
+  # .config/nextest.toml), and keeps wall time within a few seconds of the
+  # 4-shard matrix while spending roughly a third of the runner minutes. Use
+  # the Intel macOS image: `macos-latest` is arm64, whose hosted capacity
+  # backlog has been cancelling queued jobs after 15 minutes.
   test:
-    name: ${{ matrix.os }} ${{ matrix.shard }}/${{ matrix.shards }}
+    name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-latest, shard: 1, shards: 4, threads: 16 }
-          - { os: ubuntu-latest, shard: 2, shards: 4, threads: 16 }
-          - { os: ubuntu-latest, shard: 3, shards: 4, threads: 16 }
-          - { os: ubuntu-latest, shard: 4, shards: 4, threads: 16 }
-          - { os: macos-15-intel, shard: 1, shards: 4, threads: 8 }
-          - { os: macos-15-intel, shard: 2, shards: 4, threads: 8 }
-          - { os: macos-15-intel, shard: 3, shards: 4, threads: 8 }
-          - { os: macos-15-intel, shard: 4, shards: 4, threads: 8 }
-          - { os: windows-latest, shard: 1, shards: 4, threads: 16 }
-          - { os: windows-latest, shard: 2, shards: 4, threads: 16 }
-          - { os: windows-latest, shard: 3, shards: 4, threads: 16 }
-          - { os: windows-latest, shard: 4, shards: 4, threads: 16 }
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -150,19 +145,17 @@ jobs:
       - name: Test
         shell: bash
         env:
-          # The Intel macOS runner is the slowest box and flaked under 16
-          # concurrent test processes; 8 keeps it busy without starving IPC.
-          NEXTEST_TEST_THREADS: ${{ matrix.threads }}
           # Swatinem/rust-cache exports CARGO_INCREMENTAL=0 for the whole job;
           # override it for the cached platforms so the restored sessions are
           # reused. Linux already builds fast from the dependency cache.
           CARGO_INCREMENTAL: ${{ matrix.os != 'ubuntu-latest' && '1' || '0' }}
-        run: cargo nextest run --no-fail-fast --profile ci --partition count:${{ matrix.shard }}/${{ matrix.shards }}
+        run: cargo nextest run --no-fail-fast --profile ci
 
-      # Only one shard writes the shared cache; the key includes the commit so
-      # a new commit restores the previous one through the prefix fallback.
+      # One job per OS, so this is the only writer of the shared cache; the key
+      # includes the commit so a new commit restores the previous one through
+      # the prefix fallback.
       - name: Save incremental cache
-        if: matrix.os != 'ubuntu-latest' && matrix.shard == 1 && success()
+        if: matrix.os != 'ubuntu-latest' && success()
         uses: actions/cache/save@v4
         with:
           path: target/debug/incremental
