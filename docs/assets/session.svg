@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="816" height="638" viewBox="0 0 816 638" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="816" height="559" viewBox="0 0 816 559" role="img" aria-labelledby="t d">
   <title id="t">Kelir v0.5.3 terminal session</title>
-  <desc id="d">An actual terminal frame captured against a scripted demo model. The user steers the retry fix mid-run, and Kelir verifies that all three tests pass.</desc>
+  <desc id="d">An actual terminal frame captured against a scripted demo model. Kelir reads the code, reproduces the retry bug, edits the helper, and verifies that all three tests pass.</desc>
   <style>text {font-family:"Liberation Mono","Courier New",monospace;font-size:16px;white-space:pre} .chrome {font-size:13px;letter-spacing:1px}</style>
-  <rect x=".5" y=".5" width="815" height="637" rx="15" fill="#181b20" stroke="#3a4148"/>
+  <rect x=".5" y=".5" width="815" height="558" rx="15" fill="#181b20" stroke="#3a4148"/>
   <path d="M1 42 H815" stroke="#353b42"/>
   <circle cx="25" cy="22" r="5" fill="#ec938b"/>
   <circle cx="43" cy="22" r="5" fill="#e6c985"/>
@@ -10,29 +10,27 @@
   <text class="chrome" x="408" y="27" text-anchor="middle" fill="#bfc4ca">KELIR</text>
   <text x="39.60" y="67.00" fill="#83d4cf" font-weight="700" xml:space="preserve">kelir / Session</text>
   <text x="548.40" y="67.00" fill="#a2aab4" xml:space="preserve">Ctrl+F find   F1 help</text>
-  <text x="30.00" y="106.40" fill="#83d4cf" font-weight="700" xml:space="preserve">You</text>
-  <text x="30.00" y="126.10" fill="#edf0f3" xml:space="preserve">› Fix the retry helper so it stops retrying 401s.</text>
-  <text x="30.00" y="165.50" fill="#edf0f3" font-weight="700" xml:space="preserve">Kelir</text>
-  <text x="30.00" y="185.20" fill="#edf0f3" xml:space="preserve">I’ll check which errors the helper retries.</text>
+  <text x="30.00" y="86.70" fill="#83d4cf" font-weight="700" xml:space="preserve">You</text>
+  <text x="30.00" y="106.40" fill="#edf0f3" xml:space="preserve">› Fix the retry helper so it stops retrying 401s.</text>
+  <text x="30.00" y="145.80" fill="#edf0f3" font-weight="700" xml:space="preserve">Kelir</text>
+  <text x="30.00" y="165.50" fill="#edf0f3" xml:space="preserve">I’ll check which errors the helper retries.</text>
+  <text x="49.20" y="204.90" fill="#a2aab4" xml:space="preserve">Read the retry helper and its tests</text>
   <text x="49.20" y="224.60" fill="#ff9389" xml:space="preserve">Reproduce the retry bug</text>
   <text x="682.80" y="224.60" fill="#ff9389" xml:space="preserve">✗ exit 1</text>
   <text x="68.40" y="244.30" fill="#a2aab4" xml:space="preserve">FAILED (failures=1)</text>
-  <text x="30.00" y="283.70" fill="#83d4cf" font-weight="700" xml:space="preserve">You</text>
-  <text x="30.00" y="303.40" fill="#edf0f3" xml:space="preserve">› Keep the public API unchanged.</text>
-  <text x="30.00" y="342.80" fill="#edf0f3" font-weight="700" xml:space="preserve">Kelir</text>
-  <text x="30.00" y="362.50" fill="#edf0f3" xml:space="preserve">The test confirms a 401 gets retried. I’ll keep 429 and 5xx retryable, and</text>
-  <text x="30.00" y="382.20" fill="#edf0f3" xml:space="preserve">leave the callers alone.</text>
-  <text x="49.20" y="421.60" fill="#a2aab4" xml:space="preserve">Limit retries to 429 and 5xx</text>
-  <text x="49.20" y="441.30" fill="#a2aab4" xml:space="preserve">Run the retry tests</text>
-  <text x="30.00" y="480.70" fill="#edf0f3" xml:space="preserve">Fixed in</text>
-  <text x="116.40" y="480.70" fill="#edd09e" xml:space="preserve">retry.py</text>
-  <text x="193.20" y="480.70" fill="#edf0f3" xml:space="preserve">. A 401 now fails immediately; rate limits and server</text>
-  <text x="30.00" y="500.40" fill="#edf0f3" xml:space="preserve">errors still retry.</text>
-  <text x="30.00" y="539.80" fill="#edf0f3" font-weight="700" xml:space="preserve">Verified:</text>
-  <text x="126.00" y="539.80" fill="#edf0f3" xml:space="preserve">all 3 tests pass.</text>
-  <text x="39.60" y="559.50" fill="#a2aab4" xml:space="preserve">● idle</text>
-  <text x="30.00" y="579.20" fill="#83d4cf" font-weight="700" xml:space="preserve">›</text>
-  <text x="49.20" y="579.20" fill="#a2aab4" xml:space="preserve">Message Kelir</text>
-  <text x="30.00" y="598.90" fill="#a2aab4" xml:space="preserve">Fix the retry helper so it stops retrying 401s. · demo-model</text>
-  <text x="222.00" y="618.60" fill="#a2aab4" xml:space="preserve">Enter send   Shift+Enter newline   / commands   F1 help</text>
+  <text x="30.00" y="283.70" fill="#edf0f3" xml:space="preserve">The test confirms a 401 gets retried. I’ll keep 429 and 5xx retryable, and</text>
+  <text x="30.00" y="303.40" fill="#edf0f3" xml:space="preserve">leave the callers alone.</text>
+  <text x="49.20" y="342.80" fill="#a2aab4" xml:space="preserve">Limit retries to 429 and 5xx</text>
+  <text x="49.20" y="362.50" fill="#a2aab4" xml:space="preserve">Run the retry tests</text>
+  <text x="30.00" y="401.90" fill="#edf0f3" xml:space="preserve">Fixed in</text>
+  <text x="116.40" y="401.90" fill="#edd09e" xml:space="preserve">retry.py</text>
+  <text x="193.20" y="401.90" fill="#edf0f3" xml:space="preserve">. A 401 now fails immediately; rate limits and server</text>
+  <text x="30.00" y="421.60" fill="#edf0f3" xml:space="preserve">errors still retry.</text>
+  <text x="30.00" y="461.00" fill="#edf0f3" font-weight="700" xml:space="preserve">Verified:</text>
+  <text x="126.00" y="461.00" fill="#edf0f3" xml:space="preserve">all 3 tests pass.</text>
+  <text x="39.60" y="480.70" fill="#a2aab4" xml:space="preserve">● idle</text>
+  <text x="30.00" y="500.40" fill="#83d4cf" font-weight="700" xml:space="preserve">›</text>
+  <text x="49.20" y="500.40" fill="#a2aab4" xml:space="preserve">Message Kelir</text>
+  <text x="30.00" y="520.10" fill="#a2aab4" xml:space="preserve">Fix the retry helper so it stops retrying 401s. · demo-model</text>
+  <text x="222.00" y="539.80" fill="#a2aab4" xml:space="preserve">Enter send   Shift+Enter newline   / commands   F1 help</text>
 </svg>

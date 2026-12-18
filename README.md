@@ -1,6 +1,6 @@
 <h1 align="center">Kelir</h1>
 
-<p align="center"><strong>Let the agent work. Steer it without starting over.</strong></p>
+<p align="center"><strong>A small coding-agent harness built for the next model, not the last one.</strong></p>
 
 <p align="center">
   <a href="https://github.com/adhikasp/kelir/releases/latest">Download Kelir</a> ·
@@ -8,35 +8,45 @@
   <a href="docs/reference/">Documentation</a>
 </p>
 
-Kelir is a terminal coding agent you can steer from another shell. Let it work on a fix,
-send a correction while the tests are running, and come back to the same session later.
-It ships as a single Rust binary for Linux, macOS, and Windows.
+Give a capable model a task, your project context, and a real shell. Let it decide
+how to do the work.
+
+Kelir is a small Rust harness for terminal coding agents. The model gets three
+built-in tools: `bash`, `edit`, and `compact`. It can read a file with the shell,
+follow a lead with `rg`, or run the project's tests without being handed a
+separate tool for every move. There's no required planning phase. The base
+prompt, project instructions, and skills are text you can change as models
+improve.
 
 <p align="center">
-  <img src="docs/assets/session.svg" width="816" alt="The Kelir terminal: the user asks for a retry bug fix, then sends a follow-up while Kelir works. Kelir reproduces the failure, edits the helper, and verifies all three tests pass.">
+  <img src="docs/assets/session.svg" width="816" alt="A Kelir terminal session. Given one prompt, Kelir reads the retry helper and tests, reproduces the bug, edits the helper, and reruns the tests.">
   <br>
-  <sub>Kelir v0.5.3 in a real terminal. The model replies are scripted; the edit, steering, and tests actually ran.</sub>
+  <sub>The prompt sets the goal, not the steps. Captured in Kelir v0.5.3 with scripted model replies and real shell commands, an edit, and three passing tests.</sub>
 </p>
 
-## What makes it different?
+## What the harness does
 
-- **Change course mid-run.** Type a follow-up without stopping the work, or use
-  `kelir ctl` from another terminal. Watch with `kelir attach`, stop a turn without
-  ending the session, or switch models with the searchable `/model` picker.
-  Other Kelir sessions on the same machine can message it through `kelir peer`.
-- **Pick up where you left off.** The session is an append-only JSONL log, not
-  just the text on screen. Resume from it, inspect full tool output, or use
-  `kelir observe` to see the model's next request. If Kelir can't tell whether an
-  interrupted command finished, it marks the outcome unknown instead of silently
-  running it again. [How sessions work](docs/reference/files.md)
-- **Give the model a real shell, not a menu of shell commands.** Kelir exposes
-  just three built-in tools: `bash`, `edit`, and `compact`. The model finds CLIs
-  and MCP tools when it needs them. Instructions, skills, and optional policy
-  gates are files or scripts you control.
+- **Give the model useful context without stuffing the prompt.** Keep a stable
+  tool list and discover skills, CLIs, and MCP tools as needed. New inputs can
+  arrive at the end of the conversation so compatible providers can reuse the
+  cached prefix. Large tool outputs stay on disk instead of taking over the
+  context window. [Instructions and skills](docs/reference/sources-and-skills.md)
+- **Keep work recoverable.** Sessions live in append-only JSONL logs. Resume
+  from the log, inspect full tool output, or use `kelir observe` to see the
+  model's next request. An interrupted command with an unknown outcome isn't
+  silently rerun. [How sessions work](docs/reference/files.md)
+- **Handle long jobs and coordination.** Long shell commands can become
+  background jobs rather than getting killed at the time limit. Kelir can run
+  child sessions, and live sessions on the same machine can message each other
+  with `kelir peer`. [Background jobs](docs/reference/verbs.md) ·
+  [Child sessions](docs/reference/children.md)
+- **Put policy in your hands.** Optional gates enforce the rules you choose.
+  They aren't an OS sandbox, and Kelir has no built-in approval prompts.
+  [Gates](docs/reference/gates.md) · [Security model](SECURITY.md)
 
 > In Javanese shadow puppetry (*wayang kulit*), the *kelir* is the screen the
-> shadows fall on. The harness has the same job: make the work visible and stay
-> out of the way.
+> shadows fall on. That's the harness: it makes the work visible without
+> deciding how the performance goes.
 
 ## Quick start
 
@@ -80,9 +90,10 @@ without printing them.
 > and use a container or a restricted account when you need isolation.
 > See the [security model](SECURITY.md).
 
-## Try it from two terminals
+## Use it in the terminal or from scripts
 
-Start `kelir` and give it a task. While it's working, run this in another shell:
+Run `kelir` in your project to start an interactive session. Use the searchable
+`/model` picker to switch models, or open a second shell to observe and steer a run:
 
 ```sh
 kelir ls
