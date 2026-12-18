@@ -77,6 +77,8 @@ pub enum Origin {
     OpencodeStore,
     /// No key: a `local` server that names no `key_env`/`key_cmd` is sent no `authorization`.
     NoKey,
+    /// OAuth is refreshed and attached by the dedicated ChatGPT transport.
+    ChatGptOAuth,
 }
 
 impl Origin {
@@ -86,6 +88,7 @@ impl Origin {
             Origin::Env(name) => format!("env {name}"),
             Origin::KeyCmd(argv) => format!("key_cmd {}", program_name(argv)),
             Origin::OpencodeStore => "opencode auth export opencode".to_string(),
+            Origin::ChatGptOAuth => "Sign in with ChatGPT".to_string(),
             Origin::NoKey => "none (no key configured)".to_string(),
         }
     }
@@ -178,6 +181,13 @@ pub const REFRESH_FIX: &str =
 
 /// Resolve the key for one provider and store it on the config (in memory).
 pub fn resolve(provider: &mut ProviderConfig) -> Result<Credential, String> {
+    if provider.kind == ProviderKind::ChatGpt {
+        let _ = super::siwc::account_id()?;
+        let credential = Credential::new(String::new(), Origin::ChatGptOAuth);
+        provider.key = None;
+        provider.key_origin = Some(credential.describe());
+        return Ok(credential);
+    }
     let env = |name: &str| crate::envs::named(name);
     let run = |argv: &[String]| {
         let is_store_read = argv
@@ -218,7 +228,7 @@ pub fn resolve_with(
     let default_env = match provider.kind {
         ProviderKind::OpenRouter => Some(OPENROUTER_ENV),
         ProviderKind::OpencodeGo => Some(GO_ENV),
-        ProviderKind::Local => None,
+        ProviderKind::Local | ProviderKind::ChatGpt => None,
     };
     let named_env = provider
         .key_env
@@ -268,6 +278,7 @@ pub fn resolve_with(
                 .filter(|argv| !argv.is_empty()),
             refresh,
         ),
+        ProviderKind::ChatGpt => Err("run `kelir auth login` for the ChatGPT provider".into()),
         ProviderKind::OpenRouter => Err(format!(
             "provider `openrouter`: missing API key: set {OPENROUTER_ENV} (or `key_env`), or `[providers.openrouter] key_cmd = [\"…\"]`"
         )),

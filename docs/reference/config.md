@@ -44,7 +44,7 @@ and `mcp`; their keys are nested, never flat aliases.
 | `memory_dir` | path | unset | — | directory of notes rendered into the frozen system; later edits arrive as `source` messages | `src/config.rs:load` |
 | `gates` | table | unset | — | external and built-in gates at the six named points; see `docs/reference/gates.md` | `src/config.rs:load` |
 | `trusted_projects` | array of paths | empty | `KELIR_TRUST_PROJECT` | machine-only: projects whose own gates may run; a project layer's `gates` is ignored elsewhere | `src/config.rs:load` |
-| `providers` | table keyed by provider name | both built-in providers | — | per-provider settings; only `openrouter` and `opencode-go` exist | `src/config.rs:load` |
+| `providers` | table keyed by provider name | built-in provider defaults | — | per-provider settings for `openrouter`, `opencode-go`, `local` and `chatgpt`; see [providers](providers.md) | `src/config/load.rs` |
 
 ## `[providers.<name>]`
 

@@ -373,6 +373,7 @@ fn a_window_that_changes_after_a_swap_is_announced_once() {
         "https://example.invalid/v1",
         vec![crate::provider::models::ModelInfo {
             id: "second/model".into(),
+            display_name: None,
             context: Some(262_144),
             tools: None,
             vision: None,

@@ -278,7 +278,14 @@ pub fn summarise_request(
     messages.push(ChatMessage::user(&user));
     let mut request = client.build_with(model, &messages, tools, parallel_calls);
     if !tools.is_empty() {
-        request.body["tool_choice"] = serde_json::Value::String("none".into());
+        if client.provider_name() == crate::config::ProviderKind::ChatGpt {
+            if let Some(input) = request.body["input"].as_array_mut() {
+                input.retain(|item| item["type"] != "additional_tools");
+            }
+            request = request.without_field("parallel_tool_calls");
+        } else {
+            request.body["tool_choice"] = serde_json::Value::String("none".into());
+        }
     }
     request
 }

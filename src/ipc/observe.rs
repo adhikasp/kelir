@@ -112,7 +112,12 @@ pub fn build(dir: &Path, id: &str, cfg: &Config) -> Result<Observed, String> {
         parallel,
     );
     if !allowed {
-        request = request.without_field("reasoning_effort");
+        let field = if provider_cfg.kind == crate::config::ProviderKind::ChatGpt {
+            "reasoning"
+        } else {
+            "reasoning_effort"
+        };
+        request = request.without_field(field);
     }
 
     Ok(Observed {

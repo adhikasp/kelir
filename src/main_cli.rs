@@ -50,6 +50,8 @@ pub enum Command {
     Channel(ChannelArgs),
     /// Show which key each provider would use (never the key itself).
     Doctor(DoctorArgs),
+    /// Sign in with ChatGPT to use eligible requests from your plan.
+    Auth(AuthArgs),
     /// List the models the configured providers offer, with filters.
     Models(ModelsArgs),
     /// Read kelir's own reference (config, CLI, verbs, files, …).
@@ -65,12 +67,38 @@ pub enum Command {
     ChildHost,
 }
 
+#[derive(Debug, Args)]
+pub struct AuthArgs {
+    #[command(subcommand)]
+    pub command: AuthCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AuthCommand {
+    /// Authorize Kelir using your system browser.
+    Login {
+        /// Print the sign-in URL instead of opening a browser.
+        #[arg(long)]
+        no_browser: bool,
+        /// Register another account or workspace instead of the active one.
+        #[arg(long, conflicts_with = "account")]
+        add: bool,
+        /// Select a saved registration ID from `kelir auth status` and sign in.
+        #[arg(long, value_name = "ID")]
+        account: Option<String>,
+    },
+    /// Check whether Kelir has ChatGPT plan credentials on this host.
+    Status,
+    /// Disconnect this Kelir installation from ChatGPT.
+    Logout,
+}
+
 #[derive(Debug, Args, Clone, Default)]
 pub struct CommonArgs {
     /// Model id for this run (overrides the config).
     #[arg(long)]
     pub model: Option<String>,
-    /// Provider name: `openrouter`, `opencode-go` or `local` (there are exactly three).
+    /// Provider name: `openrouter`, `opencode-go`, `local` or `chatgpt`.
     #[arg(long)]
     pub provider: Option<String>,
     /// Working directory for the session (defaults to the current directory).

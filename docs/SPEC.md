@@ -536,21 +536,27 @@ a systemd timer, Task Scheduler, any trigger) calls `kelir run --name <n>
 
 ## Providers
 
-One OpenAI Chat Completions client, and exactly three providers: `openrouter`, `opencode-go`
-(`https://opencode.ai/inference/go`) and `local` (a self-hosted OpenAI-compatible server, default
-`http://127.0.0.1:8080/v1`, no key unless `key_env`/`key_cmd` names one). `provider = "…"` (config,
-`KELIR_CONFIG`, `--provider`) accepts only those three; anything else is a usage error that names them. There are no ad-hoc
-provider names and no `kind = …`: the name *is* the provider. An optional
-`[providers.openrouter]` / `[providers.opencode-go]` / `[providers.local]` table only overrides that provider's settings
-(`base_url`, extra headers, key source, `refresh_cmd`, `reasoning_field`, `reasoning_effort`, `send_reasoning`,
-`session_header`, `max_concurrent_requests`), and a table for any other name is the same usage error.
+Four providers: `openrouter`, `opencode-go`, `local` and `chatgpt`. The first three
+use Chat Completions. `local` is a self-hosted OpenAI-compatible server, default
+`http://127.0.0.1:8080/v1`, without a key unless configured. A different name is
+a usage error whether in `provider = "…"`, `--provider`, or a `[providers.…]` table.
+There are no ad-hoc provider names or `kind` aliases.
+
+`chatgpt` uses the public OpenAI Responses API with its own Sign in with ChatGPT OAuth.
+It sends only to the official endpoints, with `stream: true` and `store: false`, and
+replays visible input and locally executed tool results. Authentication uses a browser
+on a loopback callback with state/nonce and PKCE, a persistent host ID, and a private
+per-user credential store. ChatGPT does not accept custom endpoint or credential settings.
+Only its reasoning effort and concurrency limit are configurable. See the
+[provider reference](reference/providers.md#use-your-chatgpt-plan) for sign-in, account
+selection, and user-specific plan constraints.
 
 Go needs `x-opencode-session` and a `kelir/<version>` User-Agent. Go's `allowance` comes
 from the final usage chunk (`stream_options.include_usage`). The default model is
 `deepseek/deepseek-v4.1-flash-1017` on OpenRouter (the maintainer's call, 2026-11-19); the Go
 equivalent is `deepseek-v4.1-flash`.
 
-The two providers do not carry the same models, and a plan is not a catalogue: a model the
+Providers do not carry the same models, and a plan is not a catalogue: a model the
 maintainer has on OpenRouter may not be in the Go subscription at all. A `model` swap therefore
 reads the lists the providers have already cached and treats a bare id as a *model*, not as
 "keep the current provider": the provider whose list names it runs it, spelled the list's way.
@@ -559,7 +565,7 @@ names the `/model provider/model` that would move it. A body field one provider 
 (`reasoning_effort`, `parallel_tool_calls`) is forgotten on a swap across providers: it is a fact
 about the old provider, not the new one.
 
-**Key sources, first match wins** — see [`src/credentials.rs`]:
+**Key sources, first match wins** — see [provider keys](../src/provider/keys.rs):
 
 - **`openrouter`**: `OPENROUTER_API_KEY`, then `key_env` (a variable named in the table), then
   `key_cmd = ["cmd", …]` (its trimmed stdout).

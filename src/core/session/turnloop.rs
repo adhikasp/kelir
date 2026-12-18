@@ -289,13 +289,13 @@ impl Session {
         error: &provider::ProviderError,
         dropped: &mut Option<String>,
     ) -> bool {
-        // One drop per request: a second 400 means the field was not the
-        // (only) reason, and looping through the body would hide it.
+        // A second 400 means the first field was not the only problem.
         if dropped.is_some() || !error.message.starts_with("http 400") {
             return false;
         }
-        let field = ["reasoning_effort", "parallel_tool_calls", "tool_choice"]
-            .into_iter()
+        let field = provider::OPTIONAL_CAPABILITIES
+            .iter()
+            .copied()
             .find(|field| {
                 request.has_field(field)
                     && !self.provider.refused_fields.contains(*field)
@@ -356,8 +356,7 @@ impl Session {
         }
     }
 
-    /// Re-read the key after a refusal that means "this credential is stale" (HTTP 401/403) and
-    /// rebuild the request with it, once per request.
+    /// Re-read a static or command key once after an HTTP 401/403 refusal.
     pub(crate) fn reread_credential(
         &mut self,
         error: &provider::ProviderError,
@@ -365,7 +364,7 @@ impl Session {
         attempt: u32,
         reread: &mut bool,
     ) -> bool {
-        if *reread || !matches!(error.status, Some(401 | 403)) {
+        if *reread || !self.provider.client.rereads_api_key(error.status) {
             return false;
         }
         *reread = true;
@@ -378,8 +377,7 @@ impl Session {
             }
         };
         if self.provider.active_provider.key == before {
-            // The source had nothing newer: retrying the same key buys nothing, and the provider's own
-            // message (a refusal, not a wait) is the answer.
+            // A refusal with the same key does not warrant another request.
             return false;
         }
         if let Ok(client) = Client::new(

@@ -68,6 +68,15 @@ impl Session {
     /// it or the config asked for it on an unknown model, and nothing this session already saw a 400 for.
     pub(crate) fn capabilities(&self, request: provider::BuiltRequest) -> provider::BuiltRequest {
         let mut request = request;
+        if self.provider.client.provider_name() == crate::config::ProviderKind::ChatGpt {
+            if !self.effort_allowed() {
+                request = request.without_field("reasoning");
+            }
+            for field in &self.provider.refused_fields {
+                request = request.without_field(field);
+            }
+            return request;
+        }
         if !self.effort_allowed() {
             request = request.without_field("reasoning_effort");
         } else if let Some(wanted) = request

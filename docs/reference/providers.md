@@ -1,6 +1,6 @@
 # Providers
 
-**Summary:** exactly three providers — `openrouter`, `opencode-go` and `local` — with where
+**Summary:** four providers: `openrouter`, `opencode-go`, `local` and `chatgpt` — with where
 each key comes from, what is retried and for how long, the concurrency governor,
 and where a model's context window, vision and effort support come from.
 **Read this when:** a request failed, a key is "missing", a retry waits too long,
@@ -8,11 +8,49 @@ a model's window looks wrong, or you are adding a provider (`src/config.rs`,
 `src/credentials.rs`, `src/provider.rs`, `src/retry.rs`, `src/models.rs`,
 `src/governor.rs`).
 
-There are exactly three, and a config naming a fourth is a usage error that says so.
-`--provider` and `provider = "…"` take the same three names. `local` is a self-hosted
+`--provider` and `provider = "…"` accept the same four names. `local` is a self-hosted
 OpenAI-compatible server (`llama-server`, an engine's own `/v1`); set its
 `[providers.local] base_url` (default `http://127.0.0.1:8080/v1`) and switch with
 `--provider local` or `/model local/<id>`.
+
+## Use your ChatGPT plan
+
+```sh
+kelir auth login
+kelir models --provider chatgpt --refresh
+kelir run --provider chatgpt --model <model-slug> --ask "Review the README"
+```
+
+Choose a slug from your account's model list. Eligible requests use your ChatGPT plan; this
+does not grant general API access, and it does not fall back to separately billed API credentials.
+[Manage usage in ChatGPT](https://chatgpt.com/settings/usage).
+To make it the default, set both `provider = "chatgpt"` and the selected `model` in your
+machine config. A project cannot opt you in. For a one-off, pass both flags as above. All existing providers remain available.
+
+Kelir registers its own client using the supported [Sign in with ChatGPT][siwc] flow.
+It never reads a Codex login or uses a ChatGPT private endpoint. Only the official API
+receives the access token; `KELIR_BASE_URL` does not apply. Under `[providers.chatgpt]`,
+only `reasoning_effort` and `max_concurrent_requests` can be configured.
+
+`kelir auth status` shows saved registrations and the selected account without exposing tokens.
+Use `kelir auth login --add` for another account, `kelir auth login --account <registration-id>`
+to switch and reauthorize, and `kelir auth logout` to disconnect the selected account.
+On a headless host you control, use `kelir auth login --no-browser` and forward the printed
+callback port privately over SSH before opening the printed URL. Do not publish the port,
+login link, callback URL or credentials.
+
+This provider is for the signed-in user's own activity. Get that user's explicit authorization
+before scheduling any jobs that spend their plan; do not use it for shared or hosted services,
+a generic proxy, or others' requests. Kelir channel mode does not use it. This integration only exposes Kelir's local tools, not hosted web search, hosted MCP,
+computer use, media generation, or Code Interpreter. Model-backed gates
+that require Chat Completions must use their own separately configured provider.
+Kelir keeps local history and replays visible messages and tool results; it does not
+transfer hidden reasoning between steps. Local Kelir tools still run locally.
+See [current Responses limitations][limits] and [the sign-in terms][terms].
+
+[siwc]: https://developers.openai.com/siwc/token-sharing-open-source
+[limits]: https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations
+[terms]: https://openai.com/policies/sign-in-with-chatgpt-terms/
 
 ## Keys, in the order each provider tries
 
@@ -21,6 +59,7 @@ OpenAI-compatible server (`llama-server`, an engine's own `/v1`); set its
 | `openrouter` | `OPENROUTER_API_KEY` | `key_env` from the config, when it names another variable | `key_cmd` (a command's trimmed stdout) |
 | `opencode-go` | `KELIR_GO_API_KEY` or a configured `key_env`/`key_cmd` (an *override*) | `opencode auth export opencode`, read directly | — |
 | `local` | `key_env` from the config, when set (unset is a missing-key error) | `key_cmd` | no key: no `authorization` header is sent |
+| `chatgpt` | Kelir’s own account-scoped OAuth session | — | — |
 
 The store read is the point: nobody has to copy a token into a
 variable that goes stale. It is one `opencode` invocation, bounded at 5 s, and it

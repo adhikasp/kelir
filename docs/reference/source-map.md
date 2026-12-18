@@ -67,8 +67,14 @@ a file is missing or an entry is stale.
 
 | file | owns |
 |---|---|
-| `src/provider/mod.rs` | one OpenAI Chat Completions client for the configured providers |
+| `src/provider/mod.rs` | API client for Chat Completions and ChatGPT plan Responses |
 | `src/provider/chat.rs` | chat messages in the Chat Completions shape |
+| `src/provider/responses.rs` | ChatGPT plan Responses request and streaming adapter |
+| `src/provider/tests/chatgpt_transport.rs` | Local HTTP fixtures for authenticated Responses transport. |
+| `src/provider/siwc.rs` | local Sign in with ChatGPT, validated identity, and OAuth lifecycle |
+| `src/provider/siwc/exchange.rs` | OAuth token exchange and machine-readable refresh errors |
+| `src/provider/siwc/store.rs` | private, atomically written account vault and refresh lock |
+| `src/provider/siwc/tests.rs` | loopback, token rotation, and OIDC verification fixtures |
 | `src/provider/sse.rs` | the incremental SSE parser (bytes to events) |
 | `src/provider/stream.rs` | assembling a stream into one assistant turn |
 | `src/provider/retry.rs` | what to retry, backoff and the provider's own `Retry-After` |

@@ -166,6 +166,34 @@ async fn run(cli: Cli) -> u8 {
         Some(Command::Kill(args)) => kelir::features::children::cli::kill(args).await,
         Some(Command::Channel(args)) => kelir::features::channel::run(args).await,
         Some(Command::ChildHost) => kelir::core::session::child_host().await,
+        Some(Command::Auth(args)) => {
+            use kelir::{main_cli::AuthCommand, provider::siwc};
+            let result = match args.command {
+                AuthCommand::Login {
+                    no_browser,
+                    add,
+                    account,
+                } => siwc::login_account(!no_browser, account.as_deref(), add)
+                    .await
+                    .map(|()| String::new()),
+                AuthCommand::Status => siwc::status(),
+                AuthCommand::Logout => siwc::logout()
+                    .await
+                    .map(|()| "Signed out of ChatGPT in Kelir.".into()),
+            };
+            match result {
+                Ok(message) => {
+                    if !message.is_empty() {
+                        println!("{message}");
+                    }
+                    0
+                }
+                Err(error) => {
+                    eprintln!("kelir: {error}");
+                    1
+                }
+            }
+        }
         Some(Command::Doctor(args)) => kelir::ipc::doctor::doctor(args),
         Some(Command::Models(args)) => kelir::ipc::models::models(args).await,
         Some(Command::Docs(args)) => kelir::docs::cli(&args),

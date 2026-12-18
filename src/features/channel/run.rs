@@ -511,6 +511,13 @@ async fn drive(args: crate::main_cli::ChannelArgs) -> u8 {
             return 1;
         }
     };
+    let provider = args.common.provider.as_deref().unwrap_or(&cfg.provider);
+    if provider == crate::config::PROVIDER_CHATGPT {
+        eprintln!(
+            "kelir channel: ChatGPT plan usage is for the signed-in user's requests, not channel traffic"
+        );
+        return 2;
+    }
     let cwd = match args
         .common
         .cwd
