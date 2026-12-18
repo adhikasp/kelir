@@ -7,6 +7,19 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-12-18
+
+### Changed
+
+- An MCP server's call timeout now defaults to 120 s (was 60; still set per server with
+  `timeout`). The browse bridge's own 30 s limit plus browser work regularly ran past 60 s.
+- `edit` treats a call with `new` and no `old` (or an empty `old`) and no `edits` as a
+  whole-file write: it creates the file, or replaces an existing one, exactly like
+  `overwrite: true` with `new`. Before, `new` alone failed with "missing `old`" and then the
+  suggested `old: ""` failed with "already exists", two round trips per file. `overwrite: true`
+  stays the explicit form.
+- An unknown tool call now names the available tools in its error.
+
 ### Fixed
 
 - The timebox gate no longer invents a clock out of a task-content duration: the
