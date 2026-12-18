@@ -17,6 +17,9 @@ mod providers_status;
 #[path = "providers_basics.rs"]
 mod providers_basics;
 
+#[path = "target_flags.rs"]
+mod target_flags;
+
 #[path = "providers_windows.rs"]
 mod providers_windows;
 

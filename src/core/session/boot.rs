@@ -343,7 +343,7 @@ pub(crate) async fn prepare(opts: &Options) -> Result<Prepared, Failure> {
     // config (windows, prompts, provider keys) comes from today's machine.
     if let Some(spec) = &opts.resume {
         let cache_id = opts.child.as_ref().and_then(|child| child.cache_id.clone());
-        let reopened = reopen(spec, &cfg, cache_id).await?;
+        let reopened = reopen(spec, &cfg, cache_id, common).await?;
         let task = if opts.task.is_empty() {
             String::new()
         } else {
@@ -420,11 +420,12 @@ pub(crate) async fn prepare(opts: &Options) -> Result<Prepared, Failure> {
         });
     }
 
-    let provider_name = common
-        .provider
-        .clone()
-        .unwrap_or_else(|| cfg.provider.clone());
-    let model = common.model.clone().unwrap_or_else(|| cfg.model.clone());
+    let (provider_name, model, target_note) = crate::core::models::start_target(
+        &cfg,
+        common.provider.as_deref(),
+        common.model.as_deref(),
+    )
+    .map_err(Failure::Usage)?;
     let provider_cfg = cfg
         .provider(&provider_name)
         .map_err(|error| Failure::Usage(error.to_string()))?;
@@ -470,6 +471,11 @@ pub(crate) async fn prepare(opts: &Options) -> Result<Prepared, Failure> {
     let credential = keys::resolve(&mut provider_cfg).map_err(Failure::Usage)?;
     let client = Client::new(provider_cfg.clone(), &id, cfg.cache_ttl.clone())
         .map_err(|error| Failure::Usage(error.message))?;
+    if let Some(note) = target_note {
+        // stdout is the TUI's in an interactive start and the task's answer in a run: a
+        // start note goes to stderr, where it can never become part of either.
+        eprintln!("{note}");
+    }
     // Model metadata from the provider, cached beside the session state and fetched beside the session
     // (never on the first request's critical path); a `[model_windows]`/`window` setting still wins over
     let base_url = client.base_url();
@@ -605,6 +611,7 @@ pub(crate) async fn reopen(
     spec: &str,
     cfg: &Config,
     cache_id: Option<String>,
+    common: &CommonArgs,
 ) -> Result<ReopenedSession, Failure> {
     let id = crate::paths::resolve_session(spec).map_err(Failure::Run)?;
     let dir = crate::paths::session_dir(&id);
@@ -689,6 +696,16 @@ pub(crate) async fn reopen(
             _ => {}
         }
     }
+    // `--model`/`--provider` on a resume override what the log recorded, for this process
+    // only: the log keeps its history and the next `step_started` records the new target.
+    let (provider_name, model) = crate::core::models::override_target(
+        cfg,
+        &provider_name,
+        &model,
+        common.provider.as_deref(),
+        common.model.as_deref(),
+    )
+    .map_err(Failure::Usage)?;
     let provider_cfg = cfg
         .provider(&provider_name)
         .map_err(|error| Failure::Usage(error.to_string()))?;

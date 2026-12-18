@@ -565,7 +565,13 @@ names the `/model provider/model` that would move it. A body field one provider 
 (`reasoning_effort`, `parallel_tool_calls`) is forgotten on a swap across providers: it is a fact
 about the old provider, not the new one.
 
-**Key sources, first match wins** — see [provider keys](../src/provider/keys.rs):
+The start flags ask the same question before the first request and take the same answer:
+`--model provider/model` picks both, a bare `--model` resolves exactly as the `model` verb does
+(from `--provider` when given, else the configured or logged provider), and `--provider` alone
+moves the model in hand (the config's on a start, the log's on a resume) to that provider. On a
+resume both override the log's target for this process only; the next `step_started` records it.
+
+**Key sources, first match wins** — see [`src/credentials.rs`]:
 
 - **`openrouter`**: `OPENROUTER_API_KEY`, then `key_env` (a variable named in the table), then
   `key_cmd = ["cmd", …]` (its trimmed stdout).

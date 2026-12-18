@@ -148,14 +148,7 @@ pub fn model_catalogue(
     cfg: &Config,
     cache: Option<&crate::provider::models::Cache>,
 ) -> Vec<crate::tui::complete::ModelRow> {
-    let mut rows = Vec::new();
-    for name in cfg.providers.keys() {
-        if let Some(listed) = provider_list(cfg, cache, name) {
-            rows.extend(listed);
-        }
-    }
-    rows.sort_by(|a, b| a.provider.cmp(&b.provider).then(a.id.cmp(&b.id)));
-    rows
+    crate::core::models::catalogue(cfg, cache)
 }
 
 /// The skills a `/skill` picker offers, resolved exactly as the system prompt

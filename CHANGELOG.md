@@ -7,6 +7,15 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+### Added
+
+- `--model provider/model` on `run` and `tui` picks the provider and the model in one
+  flag, and both `--model` and `--provider` now apply to a `--resume` too (they
+  override the log's target for that process; the log keeps its history). A bare
+  `--model` id resolves exactly as the `model` verb resolves it: from the
+  providers' cached model lists, the current provider preferred, moving to the
+  provider that lists the model when the current one does not.
+
 ## [0.6.0] - 2026-12-18
 
 ### Added
