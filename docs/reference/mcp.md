@@ -28,7 +28,7 @@ args = ["-y", "some-mcp-server"]
 env = { NOTES_DIR = "C:/notes" }        # extra environment for the server; never printed
 description = "my notes"                # first line only; shown by `kelir mcp ls`
 channel = false                         # true: connected when the session starts
-timeout = 60                            # seconds one call may take (default 60; 0 is refused)
+timeout = 120                           # seconds one call may take (default 120; 0 is refused)
 ```
 
 A server name is letters, digits, `-` and `_`, and not `ls`. Unknown keys are

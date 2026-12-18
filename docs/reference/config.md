@@ -122,7 +122,7 @@ machine's whole, never field by field.
 | `env` | table of strings | empty | server-only environment; never printed | `src/mcp/config.rs:from_raw` |
 | `description` | string | empty | first line shown by `kelir mcp ls` | `src/mcp/config.rs:from_raw` |
 | `channel` | boolean | `false` | connect when the session starts | `src/mcp/config.rs:from_raw` |
-| `timeout` | integer (seconds) | `60`; `0` is refused | time allowed for one call | `src/mcp/config.rs:from_raw` |
+| `timeout` | integer (seconds) | `120`; `0` is refused | time allowed for one call | `src/mcp/config.rs:from_raw` |
 | `reply_tool` | string | channel default | tool a channel server sends answers with | `src/mcp/config.rs:from_raw` |
 | `declare_capabilities` | array of strings | empty | capabilities announced at `initialize`; permission relays are refused | `src/mcp/config.rs:from_raw` |
 

@@ -43,24 +43,31 @@ fn edit(args: &Value, ctx: &Ctx) -> Result<String, String> {
         .get("overwrite")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let hunks = if overwrite {
-        Vec::new()
+    let has_edits = args.get("edits").is_some();
+    let old = args.get("old").and_then(|v| v.as_str());
+    let new = args.get("new").and_then(|v| v.as_str());
+    // A whole-file write: `overwrite: true` with `new`, or the Write-style
+    // shorthand of `new` alone (or with an empty `old`) and no `edits`. The
+    // shorthand is what the model kept sending after `old: ""` was described as
+    // "creates a missing file": answering it with an error cost two round trips
+    // per file and the follow-up (`old: ""` on an existing file) failed too.
+    let whole = if overwrite {
+        if has_edits || args.get("old").is_some() {
+            return Err(format!(
+                "edit: `overwrite` replaces the whole file: send `new` only, not `old`/`edits` ({raw_path})"
+            ));
+        }
+        true
     } else {
-        parse_hunks(args)?
+        !has_edits && new.is_some() && old.unwrap_or("").is_empty()
     };
     let path = resolve(&ctx.cwd, raw_path);
     let display = raw_path.to_string();
 
-    if overwrite {
-        if args.get("edits").is_some() || args.get("old").is_some() {
-            return Err(format!(
-                "edit: `overwrite` replaces the whole file: send `new` only, not `old`/`edits` ({display})"
-            ));
-        }
-        let new = args
-            .get("new")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| "edit: `overwrite` needs `new` (the whole file content)".to_string())?;
+    if whole {
+        let new = new.ok_or_else(|| {
+            "edit: a whole-file write needs `new` (the whole file content)".to_string()
+        })?;
         let existed = path.exists();
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
@@ -73,6 +80,7 @@ fn edit(args: &Value, ctx: &Ctx) -> Result<String, String> {
         let verb = if existed { "overwrote" } else { "created" };
         return Ok(format!("{verb} {display} ({} bytes)", new.len()));
     }
+    let hunks = parse_hunks(args)?;
 
     if !path.exists() {
         return create(&path, &display, &hunks);
@@ -122,7 +130,10 @@ fn parse_hunks(args: &Value) -> Result<Vec<Hunk>, String> {
             old: args
                 .get("old")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| "edit: missing `old` (send \"\" to create a file)".to_string())?
+                .ok_or_else(|| {
+                    "edit: missing `old` (send `new` alone to write the whole file, or `old` + `new` to replace text)"
+                        .to_string()
+                })?
                 .to_string(),
             new: args
                 .get("new")
@@ -164,7 +175,7 @@ fn parse_hunks(args: &Value) -> Result<Vec<Hunk>, String> {
             Ok(hunks)
         }
         (false, None) => Err(
-            "edit: missing `old` and `new` (send \"\" as `old` to create a file, or `edits`)"
+            "edit: missing `old` and `new` (send `new` alone to write the whole file, or `old` + `new`, or `edits`)"
                 .to_string(),
         ),
     }
@@ -252,8 +263,8 @@ fn apply(
     };
     if hunk.old.is_empty() {
         return Err(format!(
-            "edit: {prefix}`old` is empty but {display} already exists; pass the exact text to \
-             replace, or `overwrite: true` with `new` to replace the whole file"
+            "edit: {prefix}`old` is empty but {display} already exists; send `new` alone (or \
+             `overwrite: true`) to replace the whole file, or pass the exact text to replace"
         ));
     }
     let (needle, replacement) = match_line_endings(text, &hunk.old, &hunk.new);
@@ -431,7 +442,7 @@ mod tests {
             Option<&'a str>,
             &'a str,
         );
-        let cases: [EditCase<'_>; 7] = [
+        let cases: [EditCase<'_>; 8] = [
             (
                 "a.txt",
                 Some("one\ntwo\nthree\n"),
@@ -460,6 +471,14 @@ mod tests {
                 "a.txt",
                 Some("keep\n"),
                 edit_args("a.txt", "", "x"),
+                "ok",
+                Some("x"),
+                "overwrote",
+            ),
+            (
+                "a.txt",
+                Some("keep\n"),
+                serde_json::json!({"path":"a.txt","edits":[{"old":"","new":"x"}]}),
                 "error",
                 Some("keep\n"),
                 "already exists",
@@ -507,6 +526,53 @@ mod tests {
                 assert!(!f.ctx.cwd.join(path).exists(), "{path}");
             }
         }
+    }
+
+    #[test]
+    fn new_alone_writes_the_whole_file() {
+        let f = fixture();
+        let created = run(
+            &serde_json::json!({"path":"nested/w.md","description":"write","new":"one\n"}),
+            &f.ctx,
+            "c",
+        );
+        assert_eq!(created.outcome, "ok", "{}", created.result);
+        assert!(
+            created.result.contains("created nested/w.md"),
+            "{}",
+            created.result
+        );
+        assert_eq!(
+            std::fs::read_to_string(f.ctx.cwd.join("nested/w.md")).unwrap(),
+            "one\n"
+        );
+        let replaced = run(
+            &serde_json::json!({"path":"nested/w.md","description":"replace","new":"two\n"}),
+            &f.ctx,
+            "c",
+        );
+        assert_eq!(replaced.outcome, "ok", "{}", replaced.result);
+        assert!(
+            replaced.result.contains("overwrote nested/w.md"),
+            "{}",
+            replaced.result
+        );
+        assert_eq!(
+            std::fs::read_to_string(f.ctx.cwd.join("nested/w.md")).unwrap(),
+            "two\n"
+        );
+        // A call with neither `old` nor `new` is still an error that names both.
+        let empty = run(
+            &serde_json::json!({"path":"nested/w.md","description":"noop","replace_all":true}),
+            &f.ctx,
+            "c",
+        );
+        assert_eq!(empty.outcome, "error");
+        assert!(
+            empty.result.contains("missing `old` and `new`"),
+            "{}",
+            empty.result
+        );
     }
 
     #[test]

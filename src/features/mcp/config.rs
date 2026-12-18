@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 /// Seconds one tool call may take when the server sets no `timeout`.
-pub const DEFAULT_TIMEOUT_SECS: u64 = 60;
+pub const DEFAULT_TIMEOUT_SECS: u64 = 120;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ServerConfig {

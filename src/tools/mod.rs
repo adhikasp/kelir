@@ -198,13 +198,13 @@ pub fn specs() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "edit",
-                "description": "Replace exact strings in one file. One change: `old` + `new`. Several: `edits`, applied in order against the evolving text, all or none. Each `old` matches exactly once unless `replace_all`. An empty `old` creates a missing file. `overwrite: true` with `new` replaces (or creates) the whole file without matching `old`. Line endings are preserved. Prefer this to a python/sed patch, which can fail with exit 0.",
+                "description": "Replace exact strings in one file. One change: `old` + `new`. Several: `edits`, applied in order against the evolving text, all or none. Each `old` matches exactly once unless `replace_all`. Write a whole file by sending `path` + `new` only (or `overwrite: true` with `new`): it creates the file, or replaces an existing file without matching `old`. Line endings are preserved. Prefer this to a python/sed patch, which can fail with exit 0.",
                 "parameters": {
                     "type": "object",
                     "properties": {
                         "path": {"type": "string", "description": "File, relative to the cwd or absolute."},
                         "description": {"type": "string", "description": "Short human-readable label for what the edit does, at most 120 characters; it is what a human sees in the transcript instead of the path. The path stays in the log, never in this field."},
-                        "old": {"type": "string", "description": "Exact text to replace; empty creates a missing file."},
+                        "old": {"type": "string", "description": "Exact text to replace; omit `old` (or send it empty) with `new` to write the whole file."},
                         "new": {"type": "string", "description": "Replacement text."},
                         "replace_all": {"type": "boolean", "description": "Replace every occurrence."},
                         "overwrite": {"type": "boolean", "description": "With `new` only: replace (or create) the whole file without matching `old`."},
@@ -272,7 +272,10 @@ pub async fn dispatch(
             _ => ToolOutcome::error("bash: missing non-empty `command`"),
         },
         "edit" => edit::run(args, ctx, dir),
-        other => ToolOutcome::error(format!("unknown tool: {other}")),
+        other => ToolOutcome::error(format!(
+            "unknown tool: {other} (available: {})",
+            names().join(", ")
+        )),
     }
 }
 
