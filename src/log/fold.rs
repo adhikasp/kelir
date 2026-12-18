@@ -3,6 +3,8 @@
 //! Spilled payloads are read back here, so a request built from blobs is byte-identical to
 //! one built from inline values (the cache prefix cannot change because the log got large).
 
+mod policy;
+
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
@@ -69,15 +71,10 @@ pub fn fold_with_budget(
     }
 
     // The compactions in this log, and which of them a later one supersedes.
-    struct Rule<'a> {
-        seq: u64,
-        through: u64,
-        body: &'a EventBody,
-    }
-    let mut rules: Vec<Rule> = events
+    let mut rules: Vec<_> = events
         .iter()
         .filter_map(|event| match &event.body {
-            EventBody::Compacted { through_seq, .. } => Some(Rule {
+            EventBody::Compacted { through_seq, .. } => Some(policy::Rule {
                 seq: event.seq,
                 through: *through_seq,
                 body: &event.body,
@@ -86,19 +83,11 @@ pub fn fold_with_budget(
         })
         .collect();
     rules.sort_by_key(|rule| rule.seq);
-    let mut superseded = vec![false; rules.len()];
-    for (index, rule) in rules.iter().enumerate() {
-        for later in &rules[index + 1..] {
-            if later.through >= rule.through || later.through >= rule.seq {
-                superseded[index] = true;
-            }
-        }
-    }
-    let mut standing: Vec<&Rule> = rules
+    let standing_in_reverse = policy::standing_in_reverse(&rules);
+    let mut standing: Vec<_> = rules
         .iter()
-        .enumerate()
-        .filter(|(index, _)| !superseded[*index])
-        .map(|(_, rule)| rule)
+        .zip(standing_in_reverse.into_iter().rev())
+        .filter_map(|(rule, standing)| standing.then_some(rule))
         .collect();
     standing.sort_by_key(|rule| rule.through);
 
@@ -226,10 +215,8 @@ fn kept_images(events: &[LogEvent], session_dir: &Path, budget: u64) -> HashSet<
             kept.insert(event.seq);
             continue;
         };
-        // Base64 is four bytes per three, and the wire carries the `data:` prefix beside it.
-        let encoded = meta.len().div_ceil(3) * 4;
-        if spent + encoded <= budget {
-            spent += encoded;
+        if let Some(next) = policy::spend_image_budget(spent, meta.len(), budget) {
+            spent = next;
             kept.insert(event.seq);
         }
     }
@@ -333,6 +320,9 @@ fn render(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod policy_tests;
 
 #[cfg(test)]
 mod tests {
