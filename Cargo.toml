@@ -179,25 +179,13 @@ tempfile = "3"
 strip = true
 lto = true
 codegen-units = 1
-# `-Zopt-level = "z"` plus build-std below: size is the goal of the shipped
-# binary, and hot paths opt back to speed with `#[optimize(speed)]` (#23).
 opt-level = "z"
-# 1.101: no local build paths in the shipped binary (public-repo rule).
-trim-paths = "all"
-# `cargo install` gets the size-optimised profile (1.101).
 # A panic in a tokio task ends the process instead of surfacing as a `JoinError`;
 # sessions are crash-durable, so that is the right behaviour for what ships.
 panic = "abort"
-# `cargo -Z embed-metadata=no` is available in the pinned nightly but Cargo
-# already passes its own `-Z embed-metadata`; setting `-C embed-metadata=no`
-# here conflicts with it. Leaving metadata on costs nothing in the shipped,
-# stripped binary, so no rustflags are needed.
 
 [profile.dev.package.kelir]
 opt-level = 1
-
-# Build-std with the size feature is a *release* concern, set in
-# `.cargo/config.toml` with `-Z` so it cannot touch a test build.
 
 # Keep file:line in panic backtraces, drop variable/type info: that is most of
 # the debug build's time and disk (cold test build 77.5s -> 57.5s, target 3.2 GB

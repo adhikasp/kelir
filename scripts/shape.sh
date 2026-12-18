@@ -9,7 +9,7 @@
 #   2. no milestone/review tag in src/;
 #   3. struct Session has <= 15 fields;
 #   4. Command::new only in src/sys/runner.rs and the bg shim;
-#   5. #![feature(..)] only in src/lib.rs and only from #23's Adopt list;
+#   5. no unstable #![feature(..)] attributes;
 #   6. no rust-version in Cargo.toml;
 #   7. CI's toolchain matches rust-toolchain.toml (unsuffixed; the whole pin
 #      lives in the file, not duplicated in the workflow).
@@ -102,53 +102,14 @@ check_commands() {
   good "Command::new confined to the runner and shim"
 }
 
-# 5. Feature allow-list, from issue #23's two Adopt tables.
-feature_allowed() {
-  case "$1" in
-    # unstable language features (issue #23 §4 Adopt)
-    type_info|default_field_values|try_blocks|try_blocks_heterogeneous|gen_blocks|iter_macro|\
-    return_type_notation|impl_trait_in_assoc_type|type_alias_impl_trait|async_trait_bounds|\
-    deref_patterns|postfix_match|super_let|exhaustive_patterns|trait_alias|\
-    derive_from|macro_metavar_expr|macro_metavar_expr_concat|macro_derive|macro_attr|decl_macro|\
-    impl_restriction|mut_restriction|final_associated_functions|must_not_suspend|new_range|\
-    type_changing_struct_update|import_trait_associated_functions|stmt_expr_attributes|\
-    closure_lifetime_binder|associated_type_defaults|named_fn_trait_parameters|\
-    impl_trait_in_bindings|async_fn_in_trait|return_position_impl_trait_in_trait|\
-    async_closure|let_chains|if_let_guard|never_type|cfg_select|optimize_attribute|\
-    lint_reasons|exclusive_range_pattern|inline_const|associated_type_bounds|\
-    precise_capturing|precise_capturing_in_traits|raw_ref_op|unsafe_attributes|\
-    unsafe_extern_blocks|min_exhaustive_patterns|diagnostic_namespace|do_not_recommend|\
-    generic_arg_infer|impl_trait_projections|cfg_boolean_literals|c_str_literals|\
-    if_let_rescope|shorter_tail_lifetimes|expr_fragment_specifier_2024|\
-    windows_process_extensions_raw_attribute|windows_process_extensions_force_quotes|\
-    process_setsid|unix_send_signal|unix_kill_process_group|exit_status_error|fs_home_dirs|\
-    random|rename_noreplace|nonpoison_mutex|once_cell_try|duration_constructors|\
-    normalize_lexically|error_reporter|iter_intersperse|str_split_remainder|\
-    str_lines_remainder|vec_peek_mut|hash_map_macro|file_buffered) return 0 ;;
-  esac
-  return 1
-}
+# 5. The app and verifier must build with the same stable Rust.
 check_features() {
-  local file line names name
-  while IFS=: read -r file line; do
-    [ -n "$file" ] || continue
-    if [ "$file" != "$src_dir/lib.rs" ]; then
-      bad "$file:$line: #![feature] outside src/lib.rs"
-    fi
-  done < <(grep -rn '#!\[feature' "$src_dir" --include='*.rs' | cut -d: -f1,2 || true)
-  # Parse every feature name on the #![feature(..)] lines in lib.rs.
-  while IFS= read -r line; do
-    names="${line#*#\![feature(}"
-    names="${names%%)*}"
-    while IFS= read -r name; do
-      name="$(echo "$name" | tr -d '[:space:]')"
-      [ -n "$name" ] || continue
-      if ! feature_allowed "$name"; then
-        bad "src/lib.rs: feature '$name' is not on #23's Adopt list"
-      fi
-    done < <(echo "$names" | tr ',' '\n')
-  done < <(grep '#!\[feature(' "$src_dir/lib.rs" || true)
-  good "features only in src/lib.rs, all on the Adopt list"
+  local hits
+  hits=$(grep -rn '#!\[feature' "$src_dir" --include='*.rs' || true)
+  if [ -n "$hits" ]; then
+    bad "unstable #![feature] attributes are not allowed: $hits"
+  fi
+  good "no unstable feature attributes"
 }
 
 # 6. No compatibility floor: the pinned toolchain is the only floor.
@@ -265,7 +226,6 @@ self_test() {
   # `never_patterns` is on #23's Watch list, not its Adopt list (R2): the
   # rule must reject it, and this seed proves the name check is live.
   seed_feature() { echo '#![feature(never_patterns)]' >"$tmp/src/lib.rs"; }
-  seed_feature_place() { echo '#![feature(random)]' >"$tmp/src/tui/editor.rs"; }
   seed_rust_version() { echo 'rust-version = "1.88"' >>"$tmp/Cargo.toml"; }
   seed_ci() { echo '          toolchain: stable' >>"$tmp/.github/workflows/ci.yml"; }
 
@@ -273,8 +233,7 @@ self_test() {
   seed_and_expect_fail tags seed_tag 'milestone/review tags'
   seed_and_expect_fail session-fields seed_session 'has 31 fields'
   seed_and_expect_fail command-new seed_command 'Command::new outside'
-  seed_and_expect_fail feature-name seed_feature "feature 'never_patterns' is not on"
-  seed_and_expect_fail feature-place seed_feature_place '#![feature] outside'
+  seed_and_expect_fail feature-name seed_feature 'unstable #![feature] attributes'
   seed_and_expect_fail rust-version seed_rust_version 'rust-version reappeared'
   seed_and_expect_fail ci-toolchain seed_ci 'names a toolchain other than'
 

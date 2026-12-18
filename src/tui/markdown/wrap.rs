@@ -6,7 +6,6 @@ use super::*;
 // ---------------------------------------------------------------- wrapping
 
 /// Wrap `runs` to `width`, prefixing the first row with `first` and every continuation row with `cont`.
-#[optimize(speed)]
 pub fn wrap_runs(first: &[Run], cont: &[Run], runs: &[Run], width: usize) -> Vec<Row> {
     let width = width.max(1);
     let first_width = prefix_width(first);

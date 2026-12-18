@@ -68,7 +68,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ steps.toolchain.outputs.pin }}
-          components: rustfmt, clippy, rust-src
+          components: rustfmt, clippy
 
       - name: Cache
         uses: Swatinem/rust-cache@v2
@@ -127,7 +127,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ steps.toolchain.outputs.pin }}
-          components: rustfmt, clippy, rust-src
+          components: rustfmt, clippy
 
       - name: Cache
         uses: Swatinem/rust-cache@v2

@@ -79,9 +79,9 @@ cargo test --test it tui_render::
 cargo test --test it providers_retry::
 ```
 
-The lock file `scripts/verus.lock` pins the official archive, checksum and the
-compiler Verus needs. The installer leaves the developer's default compiler alone.
+The lock file `scripts/verus.lock` pins the official archive and checksum.
+`rust-toolchain.toml` pins the same stable compiler for Kelir and Verus. The
+installer leaves the developer's default compiler alone.
 Verus uses `--no-cheating`; it checks the marked contracts and ordinary Rust in
-the real source files. Normal development builds on macOS and Windows still use
-the application's pinned toolchain; the verification gate runs on Linux before
-the CI and release matrices start.
+the real source files. The verification gate runs on Linux before the CI and release matrices start;
+macOS and Windows builds do not install Verus.

@@ -92,6 +92,10 @@ pub enum Flow {
 )]
 pub trait Feature: Send {
     /// Before each step: apply queued work (model fetch result, mcp results).
+    #[expect(
+        async_fn_in_trait,
+        reason = "hooks are statically dispatched by the session"
+    )]
     async fn before_step(&mut self, cx: &mut Cx<'_>) {
         let _ = cx;
     }

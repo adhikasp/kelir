@@ -49,18 +49,13 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
-/// OS randomness. `SystemRng::fill_bytes` panics when the OS has no entropy; catch it so the
-/// callers' emptiness checks can refuse to start or mint rather than abort the session. An empty
-/// result is never used as a token or an id (no predictable fallback).
+/// OS randomness. If the OS cannot supply entropy, refuse to mint rather
+/// than abort the session or fall back to predictable bytes.
 fn random_bytes<const N: usize>() -> Option<[u8; N]> {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-    use std::random::{Rng as _, SystemRng};
-    catch_unwind(AssertUnwindSafe(|| {
-        let mut bytes = [0u8; N];
-        SystemRng.fill_bytes(&mut bytes);
-        bytes
-    }))
-    .ok()
+    use ring::rand::SecureRandom as _;
+    let mut bytes = [0u8; N];
+    ring::rand::SystemRandom::new().fill(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 /// Random hex of `bytes` bytes, used for job and child ids. Empty when the OS has no entropy.
@@ -71,14 +66,10 @@ pub fn random_hex(bytes: usize) -> String {
 }
 
 fn random_bytes_vec(len: usize) -> Option<Vec<u8>> {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-    use std::random::{Rng as _, SystemRng};
-    catch_unwind(AssertUnwindSafe(|| {
-        let mut buf = vec![0u8; len];
-        SystemRng.fill_bytes(&mut buf);
-        buf
-    }))
-    .ok()
+    use ring::rand::SecureRandom as _;
+    let mut bytes = vec![0u8; len];
+    ring::rand::SystemRandom::new().fill(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 /// Compare two secrets without telling a caller how far it got. Length is not a secret (every

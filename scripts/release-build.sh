@@ -1,11 +1,5 @@
 #!/usr/bin/env bash
-# Build the binary that ships (issue #23).
-#
-# The size-optimised profile is in Cargo.toml. `-Z build-std` is a *Cargo* flag,
-# so it has to be on the command line: in `profile.release.rustflags` it would
-# reach rustc, which does not know it. It is deliberately not in `.cargo/config.toml`
-# either: there it would apply to tests too, and a test must keep `panic = "unwind"`
-# so it can catch a panic.
+# Build the binary that ships, with the stable release Cargo profile.
 set -eu
 cd "$(dirname "$0")/.."
 # Windows keeps its MSVC ABI even when built on Linux.
@@ -14,9 +8,19 @@ case "${1:-}" in
   --xwin) build=(cargo xwin build); shift ;;
   --zig) build=(cargo zigbuild); shift ;;
 esac
-if cargo -Z help 2>/dev/null | grep -q -- '-Z build-std'; then
-  build+=(-Z "build-std=std,panic_abort" -Z build-std-features=optimize_for_size)
-else
-  echo "release-build: this toolchain cannot build std; using the stable-flag profile" >&2
+
+# Stable rustc remapping replaces nightly Cargo's trim-paths for release builds.
+# Preserve extra flags from the caller, including the argument boundaries in
+# Cargo's encoded-flags form.
+separator=$'\x1f'
+encoded=${CARGO_ENCODED_RUSTFLAGS:-}
+if [[ ! -v CARGO_ENCODED_RUSTFLAGS && -n ${RUSTFLAGS:-} ]]; then
+  read -r -a extra <<< "$RUSTFLAGS"
+  for flag in "${extra[@]}"; do encoded+="$flag$separator"; done
+  encoded=${encoded%"$separator"}
 fi
+for flag in "--remap-path-prefix=$PWD=/kelir" "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"; do
+  encoded="${encoded:+$encoded$separator}$flag"
+done
+export CARGO_ENCODED_RUSTFLAGS="$encoded"
 "${build[@]}" --release "$@"

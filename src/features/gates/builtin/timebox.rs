@@ -581,7 +581,7 @@ fn parse_ts(text: &str) -> Option<time::OffsetDateTime> {
 /// A duration as a person writes it.
 fn human(duration: Duration) -> String {
     let secs = duration.as_secs();
-    if secs >= 3600 && secs % 3600 == 0 {
+    if secs >= 3600 && secs.is_multiple_of(3600) {
         return format!("{}h", secs / 3600);
     }
     if secs >= 60 {
