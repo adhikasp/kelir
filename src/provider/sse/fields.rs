@@ -17,7 +17,7 @@ pub(super) open spec fn payload_start(line: Seq<u8>, name_len: int) -> int {
 }
 verus */
 
-// Input has already had its trailing CR removed. Only the two exact field
+// Input is one line without the line ending. Only the two exact field
 // names carry data. The payload starts after the colon and at most one space.
 #[rustfmt::skip]
 pub(super) fn parse_field(line: &[u8]) -> /* verus (field: verus */ Option<Field> /* verus ) verus */
@@ -82,4 +82,127 @@ verus */
         }
     };
     Some(if data { Field::Data(start) } else { Field::Event(start) })
+}
+
+// WHATWG UTF-8 decoding ignores at most one signature, only at stream start.
+#[rustfmt::skip]
+pub(super) fn bom_end(block: &[u8], first: bool) -> /* verus (offset: verus */ usize /* verus ) verus */
+/* verus
+    ensures offset <= block@.len(),
+        offset == if first && block@.len() >= 3
+            && block@[0] == 239 && block@[1] == 187 && block@[2] == 191 { 3usize } else { 0usize },
+verus */
+{
+    if first && block.len() >= 3 && block[0] == 0xef && block[1] == 0xbb && block[2] == 0xbf {
+        3
+    } else {
+        0
+    }
+}
+
+pub(super) struct Projection {
+    pub data: Vec<(usize, usize)>,
+    pub event: Option<(usize, usize)>,
+}
+
+/* verus
+pub(super) open spec fn is_data(line: Seq<u8>) -> bool {
+    exact_field(line, seq![100u8, 97u8, 116u8, 97u8])
+}
+
+pub(super) open spec fn is_event(line: Seq<u8>) -> bool {
+    exact_field(line, seq![101u8, 118u8, 101u8, 110u8, 116u8])
+}
+
+pub(super) open spec fn projected(lines: Seq<&[u8]>, data: Seq<(usize, usize)>,
+    event: Option<(usize, usize)>, through: int) -> bool
+{
+    &&& 0 <= through <= lines.len()
+    &&& forall|k: int| 0 <= k < data.len() ==> {
+        let (line, start) = #[trigger] data[k];
+        &&& line < through
+        &&& is_data(lines[line as int]@)
+        &&& start as int == payload_start(lines[line as int]@, 4)
+        &&& start <= lines[line as int]@.len()
+    }
+    &&& forall|j: int| 0 <= j < through && #[trigger] is_data(lines[j]@)
+        ==> exists|k: int| 0 <= k < data.len() && (#[trigger] data[k]).0 == j
+    &&& forall|k: int, j: int| 0 <= k < j < data.len()
+        ==> (#[trigger] data[k]).0 < (#[trigger] data[j]).0
+    &&& match event {
+        None => forall|j: int| 0 <= j < through ==> !#[trigger] is_event(lines[j]@),
+        Some((line, start)) => {
+            &&& line < through
+            &&& is_event(lines[line as int]@)
+            &&& start as int == payload_start(lines[line as int]@, 5)
+            &&& start <= lines[line as int]@.len()
+            &&& forall|j: int| line < j < through ==> !#[trigger] is_event(lines[j]@)
+        },
+    }
+}
+verus */
+
+// For a complete block, select each data slice exactly once and in wire order.
+// Empty values still count; the last event field wins. No copies of the bytes.
+#[rustfmt::skip]
+pub(super) fn project(lines: &[&[u8]]) -> /* verus (parts: verus */ Projection /* verus ) verus */
+/* verus
+    ensures projected(lines@, parts.data@, parts.event, lines@.len() as int),
+verus */
+{
+    let mut parts = Projection { data: Vec::new(), event: None };
+    let mut index = 0;
+    while index < lines.len()
+    /* verus
+        invariant projected(lines@, parts.data@, parts.event, index as int),
+        decreases lines@.len() - index,
+    verus */
+    {
+        /* verus
+        let ghost data_before = parts.data@;
+        let ghost event_before = parts.event;
+        verus */
+        let line = lines[index];
+        let field = parse_field(line);
+        match field {
+            Some(Field::Data(start)) => parts.data.push((index, start)),
+            Some(Field::Event(start)) => parts.event = Some((index, start)),
+            None => {}
+        }
+        /* verus
+        assert(!(is_data(line@) && is_event(line@))) by {
+            if is_data(line@) && is_event(line@) {
+                assert(line@.take(4)[0] == line@[0]);
+                assert(line@.take(5)[0] == line@[0]);
+            }
+        }
+        assert forall|k: int| 0 <= k < parts.data@.len() implies {
+            let (at, start) = #[trigger] parts.data@[k];
+            &&& at < index + 1
+            &&& is_data(lines@[at as int]@)
+            &&& start as int == payload_start(lines@[at as int]@, 4)
+            &&& start <= lines@[at as int]@.len()
+        } by {
+            if k < data_before.len() { assert(parts.data@[k] == data_before[k]); }
+        }
+        assert forall|j: int| 0 <= j < index + 1 && #[trigger] is_data(lines@[j]@)
+            implies exists|k: int| 0 <= k < parts.data@.len() && (#[trigger] parts.data@[k]).0 == j by {
+            if j < index {
+                let k = choose|k: int| 0 <= k < data_before.len() && (#[trigger] data_before[k]).0 == j;
+                assert(parts.data@[k] == data_before[k]);
+            } else {
+                assert(parts.data@[data_before.len() as int].0 == j);
+            }
+        }
+        assert forall|k: int, j: int| 0 <= k < j < parts.data@.len()
+            implies (#[trigger] parts.data@[k]).0 < (#[trigger] parts.data@[j]).0 by {
+            assert(parts.data@[k] == data_before[k]);
+            if j < data_before.len() { assert(parts.data@[j] == data_before[j]); }
+        }
+        assert(!is_event(line@) ==> parts.event == event_before);
+        assert(projected(lines@, parts.data@, parts.event, index as int + 1));
+        verus */
+        index += 1;
+    }
+    parts
 }

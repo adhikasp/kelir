@@ -728,3 +728,20 @@ async fn a_retry_with_a_missing_prompt_blob_never_sends_empty_context() {
     assert_eq!(code, 1);
     assert!(stderr.contains("cannot read spilled payload"), "{stderr}");
 }
+
+#[tokio::test]
+async fn an_initial_sse_bom_does_not_drop_the_first_provider_delta() {
+    let mock = Mock::start(vec![Reply::Sse(format!(
+        "\u{feff}{}",
+        sse(&text_turn("café is the first delta", 0)),
+    ))])
+    .await;
+    let run = run_task(&mock, &["run", "--json", "go"], &[], None, "").await;
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.one_event("turn_ended")["outcome"], "done");
+    assert_eq!(
+        run.one_event("assistant")["text"],
+        "café is the first delta"
+    );
+    assert_eq!(mock.request_count(), 1);
+}

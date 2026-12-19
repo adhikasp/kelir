@@ -16,6 +16,7 @@ pub struct SseEvent {
 pub struct SseParser {
     buf: Vec<u8>,
     eof: bool,
+    consumed_block: bool,
 }
 
 impl SseParser {
@@ -42,7 +43,9 @@ impl SseParser {
             let (remaining, block) = framing::take_frame(std::mem::take(&mut self.buf), self.eof);
             self.buf = remaining;
             let block = block?;
-            if let Some(event) = parse_block(&block) {
+            let offset = fields::bom_end(&block, !self.consumed_block);
+            self.consumed_block = true;
+            if let Some(event) = parse_block(&block[offset..]) {
                 return Some(event);
             }
             // Comment-only or empty block: try the next one.
@@ -56,23 +59,22 @@ impl SseParser {
 }
 
 fn parse_block(block: &[u8]) -> Option<SseEvent> {
-    let text = String::from_utf8_lossy(block);
-    let mut event = None;
-    let mut data: Vec<String> = Vec::new();
-    for line in text.split(['\r', '\n']) {
-        match fields::parse_field(line.as_bytes()) {
-            Some(fields::Field::Data(start)) => data.push(line[start..].to_string()),
-            Some(fields::Field::Event(start)) => event = Some(line[start..].to_string()),
-            None => {}
-        }
-    }
-    if data.is_empty() {
+    let lines: Vec<_> = block.split(|byte| matches!(byte, b'\r' | b'\n')).collect();
+    let parts = fields::project(&lines);
+    if parts.data.is_empty() {
         return None;
     }
-    Some(SseEvent {
-        event,
-        data: data.join("\n"),
-    })
+    let event = parts
+        .event
+        .map(|(line, start)| String::from_utf8_lossy(&lines[line][start..]).into_owned());
+    let mut data = String::new();
+    for (index, (line, start)) in parts.data.into_iter().enumerate() {
+        if index != 0 {
+            data.push('\n');
+        }
+        data.push_str(&String::from_utf8_lossy(&lines[line][start..]));
+    }
+    Some(SseEvent { event, data })
 }
 
 #[cfg(test)]
@@ -159,6 +161,78 @@ mod tests {
             assert_eq!(tail.len(), 1);
             assert_eq!(tail[0].data, "last");
         }
+    }
+
+    #[test]
+    fn a_single_initial_bom_is_ignored_at_every_split() {
+        let bytes = "\u{feff}data: first\r\n\r\n\u{feff}data: ignored\n\n\
+                     data: \u{feff}inside\n\n"
+            .as_bytes();
+        for split in 0..=bytes.len() {
+            let mut parser = SseParser::new();
+            parser.push(&bytes[..split]);
+            let mut out = collect(&mut parser);
+            parser.push(&bytes[split..]);
+            out.extend(collect(&mut parser));
+            assert_eq!(
+                out.iter()
+                    .map(|event| event.data.as_str())
+                    .collect::<Vec<_>>(),
+                ["first", "\u{feff}inside"],
+                "split at {split}"
+            );
+        }
+    }
+
+    #[test]
+    fn event_projection_matches_an_independent_line_reader() {
+        let options: &[&[u8]] = &[
+            b"",
+            b": comment",
+            b"data",
+            b"data:  first",
+            b"data: \xff\xef\xbb\xbf",
+            b"event: first",
+            b"event:",
+            b"event: \xcf\x80",
+            b"datax: ignored",
+        ];
+        for a in options {
+            for b in options {
+                for c in options {
+                    let block = [*a, b"\r\n", *b, b"\n", *c].concat();
+                    let text = String::from_utf8_lossy(&block);
+                    let mut event = None;
+                    let mut data = Vec::new();
+                    for line in text.lines() {
+                        let (name, value) = line.split_once(':').unwrap_or((line, ""));
+                        let value = value.strip_prefix(' ').unwrap_or(value);
+                        match name {
+                            "event" => event = Some(value.into()),
+                            "data" => data.push(value),
+                            _ => {}
+                        }
+                    }
+                    let expected = (!data.is_empty()).then(|| SseEvent {
+                        event,
+                        data: data.join("\n"),
+                    });
+                    assert_eq!(parse_block(&block), expected, "{block:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn two_initial_boms_are_not_both_ignored() {
+        let mut parser = SseParser::new();
+        parser.push(
+            "\u{feff}\u{feff}data: ignored\n\n\
+                     event: not carried forward\n\n\
+                     data:\n\n"
+                .as_bytes(),
+        );
+        assert_eq!(collect(&mut parser), [SseEvent::default()]);
     }
 
     #[test]
