@@ -237,3 +237,113 @@ verus */
     verus */
     keep
 }
+
+// Candidate order is the standing summaries in cutoff order, each followed by
+// sequence-ordered pins, and finally sequence-ordered raw events. Only the
+// adapter resolves sequence numbers to event slots or loads payloads.
+pub(super) enum Render {
+    Summary(usize),
+    Pin {
+        slot: usize,
+        seq: u64,
+        through: u64,
+    },
+    Tail {
+        slot: usize,
+        seq: u64,
+        compacted: bool,
+    },
+}
+
+/* verus
+pub(super) open spec fn valid_pin(item: Render, n: nat) -> Option<usize> {
+    match item {
+        Render::Pin { slot, seq, through } if slot < n && seq <= through => Some(slot),
+        _ => None,
+    }
+}
+
+pub(super) open spec fn seen_pin(items: Seq<Render>, n: nat, before: int, slot: int) -> bool {
+    exists|j: int| 0 <= j < before &&
+        #[trigger] valid_pin(items[j], n) == Some(slot as usize)
+}
+
+pub(super) open spec fn wants(items: Seq<Render>, n: nat, cut: u64, at: int) -> bool {
+    match items[at] {
+        Render::Summary(_) => true,
+        Render::Pin { slot, .. } =>
+            valid_pin(items[at], n) == Some(slot) && !seen_pin(items, n, at, slot as int),
+        Render::Tail { slot, seq, compacted } => slot < n && !compacted && seq > cut,
+    }
+}
+verus */
+
+// Exactly one decision per candidate, so zipping decisions with candidates
+// preserves their order. An out-of-range pin cannot pull a raw-tail event
+// forward; an ignored pin does not use up that event's first valid placement.
+#[rustfmt::skip]
+pub(super) fn plan_render(items: &[Render], events: usize, cut: u64) -> /* verus (keep: verus */ Vec<bool> /* verus ) verus */
+/* verus
+    ensures keep@.len() == items@.len(),
+        forall|k: int| 0 <= k < items@.len() ==>
+            (#[trigger] keep@[k]) == wants(items@, events as nat, cut, k),
+verus */
+{
+    let mut seen = vec![false; events];
+    let mut keep = Vec::with_capacity(items.len());
+    let mut i = 0;
+    while i < items.len()
+    /* verus
+        invariant i <= items@.len(), i == keep@.len(), seen@.len() == events,
+            forall|k: int| 0 <= k < i ==>
+                (#[trigger] keep@[k]) == wants(items@, events as nat, cut, k),
+            forall|slot: int| 0 <= slot < events ==>
+                (#[trigger] seen@[slot]) == seen_pin(items@, events as nat, i as int, slot),
+        decreases items@.len() - i,
+    verus */
+    {
+        /* verus let ghost before = seen@; let ghost prev = keep@; verus */
+        let include = match items[i] {
+            Render::Summary(_) => true,
+            Render::Pin { slot, seq, through } => {
+                if slot >= events || seq > through {
+                    false
+                } else {
+                    let first = !seen[slot];
+                    seen[slot] = true;
+                    first
+                }
+            }
+            Render::Tail { slot, seq, compacted } => slot < events && !compacted && seq > cut,
+        };
+        keep.push(include);
+        /* verus
+        assert(include == wants(items@, events as nat, cut, i as int));
+        assert forall|k: int| 0 <= k <= i implies
+            (#[trigger] keep@[k]) == wants(items@, events as nat, cut, k) by {
+            if k < i { assert(keep@[k] == prev[k]); }
+        }
+        assert forall|s: int| 0 <= s < events implies
+            (#[trigger] seen@[s]) == seen_pin(items@, events as nat, i + 1, s) by {
+            let pin = valid_pin(items@[i as int], events as nat);
+            assert(seen@[s] == (before[s] || pin == Some(s as usize)));
+            if pin == Some(s as usize) {
+                assert(seen_pin(items@, events as nat, i + 1, s)) by {
+                    assert(valid_pin(items@[i as int], events as nat) == Some(s as usize));
+                }
+            } else if before[s] {
+                let j = choose|j: int| 0 <= j < i &&
+                    #[trigger] valid_pin(items@[j], events as nat) == Some(s as usize);
+                assert(0 <= j < i + 1);
+            } else if seen_pin(items@, events as nat, i + 1, s) {
+                let j = choose|j: int| 0 <= j < i + 1 &&
+                    #[trigger] valid_pin(items@[j], events as nat) == Some(s as usize);
+                assert(j < i);
+                assert(seen_pin(items@, events as nat, i as int, s));
+            }
+        }
+        verus */
+        i += 1;
+    }
+    keep
+}

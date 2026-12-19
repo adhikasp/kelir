@@ -87,68 +87,70 @@ pub fn fold_with_budget(
     rules.sort_by_key(|rule| rule.seq);
     let (standing, cutoff) = policy::standing_by_cutoff(&rules);
 
-    // Every raw event that survives is strictly beyond every standing
-    // cutoff. Emit the summaries first, in cutoff order, then the raw tail.
-    if !standing.is_empty() {
-        let by_seq: BTreeMap<u64, &LogEvent> =
-            events.iter().map(|event| (event.seq, event)).collect();
-        let mut rendered_pins = HashSet::new();
-        for index in standing {
-            render_compaction(
-                &mut folded,
-                rules[index].body,
-                &by_seq,
-                &mut rendered_pins,
-                &kept,
-                session_dir,
-            )?;
+    let Some(cutoff) = cutoff else {
+        for event in ordered {
+            render(&mut folded, event, &kept, session_dir)?;
+        }
+        return Ok(folded);
+    };
+
+    // Assemble the ordered candidates before doing any payload I/O. An event’s
+    // dense slot represents its sequence number for pin deduplication.
+    let by_seq: BTreeMap<u64, usize> = ordered
+        .iter()
+        .enumerate()
+        .map(|(slot, event)| (event.seq, slot))
+        .collect();
+    let mut candidates = Vec::new();
+    for index in standing {
+        candidates.push(policy::Render::Summary(index));
+        if let EventBody::Compacted { pinned_seqs, .. } = rules[index].body {
+            let mut pins = pinned_seqs.clone();
+            pins.sort_unstable();
+            for seq in pins {
+                if let Some(&slot) = by_seq.get(&seq) {
+                    candidates.push(policy::Render::Pin {
+                        slot,
+                        seq,
+                        through: rules[index].through,
+                    });
+                }
+            }
         }
     }
-    for event in ordered {
-        // Compaction events render above, at their cutoff, not where they sit.
-        if matches!(event.body, EventBody::Compacted { .. })
-            || cutoff.is_some_and(|through| event.seq <= through)
-        {
+    let tail_start = ordered.partition_point(|event| event.seq <= cutoff);
+    candidates.extend(
+        ordered
+            .iter()
+            .enumerate()
+            .skip(tail_start)
+            .map(|(slot, event)| policy::Render::Tail {
+                slot,
+                seq: event.seq,
+                compacted: matches!(event.body, EventBody::Compacted { .. }),
+            }),
+    );
+
+    let keep = policy::plan_render(&candidates, ordered.len(), cutoff);
+    for (candidate, keep) in candidates.into_iter().zip(keep) {
+        if !keep {
             continue;
         }
-        render(&mut folded, event, &kept, session_dir)?;
+        match candidate {
+            policy::Render::Summary(index) => {
+                if let EventBody::Compacted { summary, .. } = rules[index].body {
+                    let text = summary.resolve_text(session_dir)?;
+                    folded
+                        .messages
+                        .push(ChatMessage::user(&compaction_message(&text)));
+                }
+            }
+            policy::Render::Pin { slot, .. } | policy::Render::Tail { slot, .. } => {
+                render(&mut folded, ordered[slot], &kept, session_dir)?;
+            }
+        }
     }
     Ok(folded)
-}
-
-/// Render one standing compaction: its summary, then its pins verbatim in log
-/// order. A pin is rendered at most once, even when two compactions name it.
-fn render_compaction(
-    folded: &mut Folded,
-    body: &EventBody,
-    by_seq: &BTreeMap<u64, &LogEvent>,
-    rendered_pins: &mut HashSet<u64>,
-    kept: &HashSet<u64>,
-    session_dir: &Path,
-) -> Result<(), String> {
-    let EventBody::Compacted {
-        summary,
-        pinned_seqs,
-        ..
-    } = body
-    else {
-        return Ok(());
-    };
-    let text = summary.resolve_text(session_dir)?;
-    folded
-        .messages
-        .push(ChatMessage::user(&compaction_message(&text)));
-    let mut pins = pinned_seqs.clone();
-    pins.sort_unstable();
-    for pin in pins {
-        if !rendered_pins.insert(pin) {
-            continue;
-        }
-        if let Some(pinned) = by_seq.get(&pin) {
-            render(folded, pinned, kept, session_dir)?;
-        }
-    }
-    Ok(())
 }
 
 /// The events a compaction of `through_seq` is summarised from: everything in the range, plus every
@@ -845,6 +847,27 @@ mod tests {
                 "human note".to_string(),
                 "tail one".to_string(),
                 "tail two".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_out_of_range_legacy_pin_stays_once_in_the_raw_tail() {
+        let events = [
+            started(),
+            user_at(2, "keep this old pin", "cli"),
+            assistant_at(3, "summarized"),
+            user_at(4, "first raw message", "cli"),
+            user_at(5, "late raw message", "cli"),
+            compacted_at(6, 3, "earlier", vec![5, 2, 5, 100]),
+        ];
+        assert_eq!(
+            texts(&fold(&events, Path::new("")).unwrap()),
+            [
+                compaction_message("earlier"),
+                "keep this old pin".into(),
+                "first raw message".into(),
+                "late raw message".into(),
             ]
         );
     }
