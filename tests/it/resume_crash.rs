@@ -658,3 +658,84 @@ async fn check_unwritable_journal(bad: u64, diagnostic: &str) {
     assert!(!path.with_extension("jsonl.torn").exists());
     assert_eq!(mock.request_count(), 1);
 }
+
+#[tokio::test]
+async fn resume_does_not_report_success_if_turn_completion_cannot_be_saved() {
+    let reply = || Reply::Sse(sse(&text_turn("answer", 0)));
+    let mock = Mock::start(vec![reply(), reply(), reply()]).await;
+    let reference =
+        Sandbox::new("shell = 'bash'\n[notify]\nturn_done = 'printf done > completion.marker'\n");
+    let first = reference
+        .kelir(&mock.base_url(), &["run", "--json", "first task"], &[])
+        .await;
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    let reference_id = reference.only_session();
+    let marker = reference
+        .session_dir(&reference_id)
+        .join("completion.marker");
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "done");
+    std::fs::remove_file(&marker).unwrap();
+    let mut initial = reference.log(&reference_id);
+    let last = initial.last().unwrap()["seq"].as_u64().unwrap();
+    let normal = reference
+        .kelir(
+            &mock.base_url(),
+            &["run", "--json", "--resume", &reference_id, "next task"],
+            &[],
+        )
+        .await;
+    assert_eq!(normal.code, 0, "{}", normal.stderr);
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "done");
+    std::fs::remove_file(&marker).unwrap();
+    let normal_log = reference.log(&reference_id);
+    let completion = events_of(&normal_log, "turn_ended").last().unwrap()["seq"]
+        .as_u64()
+        .unwrap();
+    let offset = completion - last;
+    // Allow the answer and its usage events, but no ID for the next TurnEnded.
+    let shift = u64::MAX - (offset - 1) - last;
+    for event in &mut initial {
+        event["seq"] = json!(event["seq"].as_u64().unwrap() + shift);
+    }
+    let path = reference.session_dir(&reference_id).join("events.jsonl");
+    std::fs::write(
+        path,
+        initial
+            .iter()
+            .map(|event| format!("{event}\n"))
+            .collect::<String>(),
+    )
+    .unwrap();
+
+    let exhausted = reference
+        .kelir(
+            &mock.base_url(),
+            &["run", "--json", "--resume", &reference_id, "next task"],
+            &[],
+        )
+        .await;
+    let log = reference.log(&reference_id);
+    assert_eq!(mock.request_count(), 3);
+    assert_eq!(events_of(&log, "turn_ended").len(), 1);
+    assert_eq!(events_of(&log, "assistant").len(), 2);
+    assert_eq!(exhausted.code, 1, "{}", exhausted.stderr);
+    assert!(
+        !marker.exists(),
+        "ran success hook without a completion record"
+    );
+    assert!(
+        events_of(&exhausted.json_lines(), "turn_ended").is_empty(),
+        "published a completion event without a journal record"
+    );
+    let result = exhausted.result().expect("final JSON result");
+    assert_eq!(result["outcome"], "error", "{result}");
+    assert_eq!(result["exit_code"], 1, "{result}");
+    assert_eq!(result["final_text"], "", "{result}");
+    assert!(
+        result["error"]
+            .as_str()
+            .unwrap()
+            .contains("cannot save turn outcome"),
+        "{result}"
+    );
+}

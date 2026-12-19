@@ -11,7 +11,7 @@ impl Session {
 
     /// Run the session: one turn, then more when `--keep` or when messages are
     /// queued. Ends with `session_ended`.
-    pub(crate) async fn run(&mut self, rx: &mut Inbox) -> u8 {
+    pub(crate) async fn run(&mut self, rx: &mut Inbox) -> Result<u8, String> {
         let mut code = 0u8;
         // Every way out of the loop below sets it (the loop always runs at
         // least one turn).
@@ -27,7 +27,7 @@ impl Session {
                 reason: "resumed".into(),
             });
             self.sync();
-            return 0;
+            return Ok(0);
         }
         // `session_start` gates, then the command-line task through `prompt_submit`. A task a gate
         // dropped ends a one-shot run (exit 1) and leaves a TUI waiting for the next message.
@@ -39,7 +39,7 @@ impl Session {
             });
             self.sync();
             self.trust.retire();
-            return 1;
+            return Ok(1);
         }
         // A TUI session starts with no task: wait for the first message.
         if (!self.run.has_task || !task_kept) && self.out.keep {
@@ -51,7 +51,7 @@ impl Session {
                         reason: "end".into(),
                     });
                     self.sync();
-                    return 0;
+                    return Ok(0);
                 }
             }
         }
@@ -59,40 +59,37 @@ impl Session {
         loop {
             self.run.turn += 1;
             let end = self.drive_turn(rx).await;
-            let failed = match &end {
+            let (outcome, pause_reason, text, status) = match end {
                 Ok(TurnEnd::Done) => {
-                    let _ = self.record(EventBody::TurnEnded {
-                        outcome: "done".into(),
-                        reason: None,
-                        final_text: self.run.final_text.clone().into(),
-                    });
-                    self.finish_turn("done");
                     code = 0;
                     reason = "done".into();
-                    false
+                    (
+                        "done",
+                        None,
+                        self.run.final_text.clone(),
+                        policy::TurnStatus::Complete,
+                    )
                 }
                 Ok(TurnEnd::Stopped(why)) => {
                     if !self.out.json && !self.out.tui && !why.is_empty() {
                         eprintln!("→ turn stopped: {why}");
                     }
-                    let _ = self.record(EventBody::TurnEnded {
-                        outcome: "stopped".into(),
-                        reason: None,
-                        final_text: self.run.final_text.clone().into(),
-                    });
-                    self.finish_turn("stopped");
                     reason = "stopped".into();
-                    false
+                    (
+                        "stopped",
+                        None,
+                        self.run.final_text.clone(),
+                        policy::TurnStatus::Complete,
+                    )
                 }
                 Ok(TurnEnd::End) => {
-                    let _ = self.record(EventBody::TurnEnded {
-                        outcome: "stopped".into(),
-                        reason: None,
-                        final_text: self.run.final_text.clone().into(),
-                    });
-                    self.finish_turn("stopped");
                     reason = "end".into();
-                    false
+                    (
+                        "stopped",
+                        None,
+                        self.run.final_text.clone(),
+                        policy::TurnStatus::Terminated,
+                    )
                 }
                 // A pause is never a failure: nothing is broken and the fold is intact.
                 Ok(TurnEnd::Paused(report)) => {
@@ -101,66 +98,69 @@ impl Session {
                         if !self.out.tui {
                             eprintln!("→ {message}");
                         } else {
-                            self.ui_note(message.clone());
+                            self.ui_note(message);
                         }
                     } else {
                         if !self.out.tui {
                             eprintln!("kelir: {message}");
                         }
                         self.ui_note(format!("» {message}"));
-                        self.run.final_text = message.clone();
+                        self.run.final_text = message;
                     }
-                    let text = match report.reason {
-                        PauseReason::Steps => self.run.final_text.clone(),
-                        PauseReason::Provider => message.clone(),
-                    };
-                    let _ = self.record(EventBody::TurnEnded {
-                        outcome: "paused".into(),
-                        reason: Some(report.reason.as_str().into()),
-                        final_text: text.into(),
-                    });
-                    self.finish_turn("paused");
                     code = 0;
                     reason = "paused".into();
-                    false
+                    (
+                        "paused",
+                        Some(report.reason.as_str().into()),
+                        self.run.final_text.clone(),
+                        policy::TurnStatus::Complete,
+                    )
                 }
                 Err(message) => {
                     if !self.out.tui {
                         eprintln!("kelir: {message}");
                     }
-                    self.ui_error(message.clone());
-                    let _ = self.record(EventBody::TurnEnded {
-                        outcome: "error".into(),
-                        reason: None,
-                        final_text: String::new().into(),
-                    });
-                    self.finish_turn("error");
-                    // A long-lived session survives a failed turn: the error is in the log and the next `say`
-                    // gets another chance ( ). A one-shot run still exits 1.
+                    self.ui_error(message);
+                    // A long-lived session can take another turn if this error was saved.
                     if !self.out.keep {
                         code = 1;
                     }
                     reason = "error".into();
-                    true
+                    (
+                        "error",
+                        None,
+                        String::new(),
+                        policy::TurnStatus::Failed {
+                            retryable: self.run.retryable_failure,
+                        },
+                    )
                 }
             };
-            self.sync();
-            let status = if matches!(end, Ok(TurnEnd::End)) {
-                policy::TurnStatus::Terminated
-            } else if failed {
-                policy::TurnStatus::Failed {
-                    retryable: self.run.retryable_failure,
-                }
-            } else {
-                policy::TurnStatus::Complete
-            };
+            let completion = self.record(EventBody::TurnEnded {
+                outcome: outcome.into(),
+                reason: pause_reason,
+                final_text: text.into(),
+            });
+            // No completion announcement, callbacks, or follow-up work for an unwritable journal.
+            if completion.is_ok() {
+                self.finish_turn(outcome);
+            }
             match policy::after_turn(
                 status,
+                completion.is_ok(),
                 self.out.keep,
                 self.run.resumed,
                 turn_retries,
                 provider::TURN_ATTEMPTS,
             ) {
+                policy::Next::JournalFailure => {
+                    let error = completion.expect_err("turn completion was not saved");
+                    let message = format!("cannot save turn outcome: {error}");
+                    self.ui_error(message.clone());
+                    self.report(HerdrState::Error);
+                    self.trust.retire();
+                    return Err(message);
+                }
                 policy::Next::End => break,
                 policy::Next::Retry(next) => {
                     turn_retries = next;
@@ -207,7 +207,7 @@ impl Session {
         // The session is ending: the token it minted is no longer served by anything, so it must not stay on
         // disk for whoever comes next ( ).
         self.trust.retire();
-        code
+        Ok(code)
     }
 
     /// `--keep` and no turn running: take verbs until one starts a turn.

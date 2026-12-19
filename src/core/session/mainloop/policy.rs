@@ -5,6 +5,7 @@ pub(super) enum TurnStatus {
 }
 
 pub(super) enum Next {
+    JournalFailure,
     End,
     Retry(u32),
     Drain,
@@ -20,14 +21,16 @@ verus */
 // resume, for retryable failures and while the attempt budget permits.
 #[rustfmt::skip]
 pub(super) fn after_turn(
-    status: TurnStatus, keep: bool, resumed: bool, retries: u32, limit: u32,
+    status: TurnStatus, saved: bool, keep: bool, resumed: bool, retries: u32, limit: u32,
 ) -> /* verus (next: verus */ Next /* verus ) verus */
 /* verus
     ensures
-        match status {
+        matches!(next, Next::JournalFailure) == !saved,
+        saved ==> match status {
             TurnStatus::Terminated => matches!(next, Next::End),
             TurnStatus::Complete => matches!(next, Next::Drain),
             TurnStatus::Failed { retryable } => match next {
+                Next::JournalFailure => false,
                 Next::End => !keep && !may_retry(resumed, retryable, retries, limit),
                 Next::Retry(count) => !keep && may_retry(resumed, retryable, retries, limit)
                     && count as int == retries as int + 1,
@@ -36,6 +39,9 @@ pub(super) fn after_turn(
         },
 verus */
 {
+    if !saved {
+        return Next::JournalFailure;
+    }
     let retryable = match status {
         TurnStatus::Terminated => return Next::End,
         TurnStatus::Complete => return Next::Drain,
