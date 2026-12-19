@@ -151,9 +151,7 @@ impl Session {
             // token whenever it runs, so a copied-out one goes stale before its own `expires` does
             self.refresh_expiring_key();
 
-            let folded = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
-            // Use the provider's known parallel-call capability.
-            let request = self.step_request(&folded.request_messages());
+            let request = self.logged_step_request()?;
             let request_text = serde_json::to_string(&request.body).unwrap_or_default();
             // Compaction needs actual wire bytes, especially for images.
             self.compact.last_request_bytes = Some(request_text.len() as u64);
@@ -166,7 +164,7 @@ impl Session {
             })?;
             self.run.step = step;
 
-            let assembler = match self.stream(rx, RequestFor::Step, false).await? {
+            let assembler = match self.stream(rx, request, false).await? {
                 StreamEnd::Assembled(assembler) => assembler,
                 StreamEnd::Stopped(reason) => return Ok(TurnEnd::Stopped(reason)),
                 StreamEnd::End => return Ok(TurnEnd::End),
@@ -419,7 +417,7 @@ impl Session {
     pub(crate) async fn stream(
         &mut self,
         rx: &mut Inbox,
-        request: RequestFor<'_>,
+        mut built: provider::BuiltRequest,
         summary: bool,
     ) -> Result<StreamEnd, String> {
         let policy = self.cfg.retry;
@@ -434,7 +432,6 @@ impl Session {
         let mut inbox_open = true;
         // The first request is the one `drive_turn` built (and hashed into
         // `step_started`); a retry is a new request and is built again.
-        let mut built = request.build(self);
         // A `model`/`say --now` that cut a wait short already applied its verb, so the next request
         // is built (new model, new fold) but the `before_step` boundary is not run again.
         let mut rebuild = false;
@@ -470,7 +467,9 @@ impl Session {
                 rebuild = true;
             }
             if rebuild {
-                built = request.build(self);
+                if !summary {
+                    built = self.logged_step_request()?;
+                }
                 rebuild = false;
             }
             budget.record_attempt();

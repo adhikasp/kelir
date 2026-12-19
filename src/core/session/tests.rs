@@ -33,26 +33,11 @@ fn gate_ctx_offers_the_machine_config_dir() {
 }
 
 #[test]
-fn a_step_request_is_rebuilt_after_a_wait() {
-    // `RequestFor::Step` builds from the session's *current* model: that is
-    // what makes a `model` verb during a wait apply to the retry.
-    let request = RequestFor::Step.build(&test_session("first/model"));
-    assert_eq!(request.body["model"], "first/model");
-    let fixed = provider::build_request(
-        &test_provider(),
-        "ses_1",
-        "pinned/model",
-        &[],
-        &[],
-        None,
-        false,
-    );
+fn a_step_request_is_built_from_the_current_model() {
+    let session = test_session("second/model");
     assert_eq!(
-        RequestFor::Built(&fixed)
-            .build(&test_session("second/model"))
-            .body["model"],
-        "pinned/model",
-        "a compaction request is built once, from the model it was made with"
+        session.logged_step_request().unwrap().body["model"],
+        "second/model"
     );
 }
 

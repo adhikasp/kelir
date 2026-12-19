@@ -250,10 +250,7 @@ impl Session {
         let mut tries = 0;
         let summary = loop {
             tries += 1;
-            let assembler = match self
-                .stream(rx, RequestFor::Built(&summarising), true)
-                .await?
-            {
+            let assembler = match self.stream(rx, summarising.clone(), true).await? {
                 StreamEnd::Assembled(assembler) => assembler,
                 StreamEnd::Stopped(reason) => return Ok(CompactRun::Stopped(reason)),
                 StreamEnd::End => return Ok(CompactRun::End),

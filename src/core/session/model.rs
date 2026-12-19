@@ -64,6 +64,12 @@ impl Session {
         ))
     }
 
+    /// Build the request from the complete recorded conversation or surface the journal error.
+    pub(crate) fn logged_step_request(&self) -> Result<provider::BuiltRequest, String> {
+        let folded = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
+        Ok(self.step_request(&folded.request_messages()))
+    }
+
     /// Apply what this provider/model actually takes: `reasoning_effort` only where the provider advertises
     /// it or the config asked for it on an unknown model, and nothing this session already saw a 400 for.
     pub(crate) fn capabilities(&self, request: provider::BuiltRequest) -> provider::BuiltRequest {

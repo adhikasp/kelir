@@ -473,34 +473,6 @@ impl PauseReport {
     }
 }
 
-/// Where a request comes from, so it can be rebuilt after a wait: a `model` verb during the
-/// wait changes the model (and the provider), and the next attempt has to use it.
-pub(crate) enum RequestFor<'a> {
-    /// A step: the fold, built from the session's current model.
-    Step,
-    /// The compaction's own request: it is built once, from the model it was
-    /// made with.
-    Built(&'a provider::BuiltRequest),
-}
-
-impl RequestFor<'_> {
-    pub(crate) fn build(&self, session: &Session) -> provider::BuiltRequest {
-        match self {
-            RequestFor::Built(request) => (*request).clone(),
-            RequestFor::Step => {
-                // The fold cannot fail here for a reason a rebuild would fix;
-                // an unreadable blob is the parser's error to report.
-                let messages = crate::log::fold::fold(&session.log.events, &session.log.dir)
-                    .map(|folded| folded.request_messages())
-                    .unwrap_or_default();
-                // The same builder `drive_turn` used for the first attempt, so a retry keeps's capability decisions
-                // (`parallel_calls`, the `reasoning_effort` gate and the fields this session already saw a 400 for) as
-                session.step_request(&messages)
-            }
-        }
-    }
-}
-
 /// What [`Session::accept_at_once`] did with a verb.
 pub(crate) enum AtOnce {
     /// Accepted and applied now; the turn may have ended because of it.
