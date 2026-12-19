@@ -6,7 +6,7 @@
 
 mod policy;
 
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::log::event::{EventBody, LogEvent};
@@ -185,53 +185,61 @@ pub struct QueuedCompaction {
 
 /// The last settled-but-unapplied `compact` tool call's focus and handoff target, if any.
 pub fn queued_compaction(events: &[LogEvent], session_dir: &Path) -> Option<QueuedCompaction> {
-    let mut queued_by_call: BTreeMap<String, QueuedCompaction> = BTreeMap::new();
-    let mut pending: Option<QueuedCompaction> = None;
+    use policy::{QueueEvent, Request};
+    const CHUNK: usize = 64;
+    let mut ids = HashMap::<&str, (usize, bool)>::new();
+    let mut state = (Vec::new(), None);
+    let mut commands = Vec::new();
+    let mut push = |command| {
+        commands.push(command);
+        if commands.len() == CHUNK {
+            policy::replay_queue(&mut state, &commands);
+            commands.clear();
+        }
+    };
     for event in events {
         match &event.body {
             EventBody::Assistant { tool_calls, .. } => {
-                for call in tool_calls.iter().filter(|call| call.name == "compact") {
-                    let queued = call.args.resolve(session_dir).ok().map(|args| {
-                        let focus = args
-                            .get("focus")
-                            .and_then(|value| value.as_str())
-                            .map(str::to_string)
-                            .filter(|focus| !focus.trim().is_empty());
-                        let provider = args.get("provider").and_then(|value| value.as_str());
-                        let model = args.get("model").and_then(|value| value.as_str());
-                        let handoff = crate::core::session::types::handoff_target(provider, model)
-                            .ok()
-                            .flatten();
-                        QueuedCompaction { focus, handoff }
-                    });
-                    let queued = queued.unwrap_or(QueuedCompaction {
-                        focus: None,
-                        handoff: None,
-                    });
-                    queued_by_call.insert(call.id.clone(), queued);
+                for call in tool_calls {
+                    let is_compact = call.name == "compact";
+                    let next_id = ids.len();
+                    let (id, seen_compact) = ids.entry(&call.id).or_insert((next_id, false));
+                    *seen_compact |= is_compact;
+                    push(QueueEvent::Requested(Request {
+                        id: *id,
+                        compact: is_compact.then_some(call),
+                    }));
                 }
             }
-            EventBody::CallSettled(settle) if settle.kind == "tool" && settle.outcome == "ok" => {
-                let Some(result) = &settle.result else {
+            EventBody::CallSettled(settle) if settle.kind == "tool" => {
+                let Some(&(id, seen_compact)) = ids.get(settle.id.as_str()) else {
                     continue;
                 };
-                let Some(queued) = queued_by_call.get(&settle.id) else {
-                    continue;
-                };
-                let queued_result = result
-                    .resolve_text(session_dir)
-                    .map(|text| text.contains("compaction queued"))
-                    .unwrap_or(false);
-                if queued_result {
-                    pending = Some(queued.clone());
-                }
+                let queued = seen_compact
+                    && settle.outcome == "ok"
+                    && settle.result.as_ref().is_some_and(|result| {
+                        result
+                            .resolve_text(session_dir)
+                            .is_ok_and(|text| text.contains("compaction queued"))
+                    });
+                push(QueueEvent::Settled { id, queued });
             }
-            // Any compaction after the queue's own event settles it.
-            EventBody::Compacted { .. } => pending = None,
+            EventBody::Compacted { .. } => push(QueueEvent::Applied),
             _ => {}
         }
     }
-    pending
+    policy::replay_queue(&mut state, &commands);
+
+    let call = state.1?;
+    let args = call.args.resolve(session_dir).ok();
+    let string = |key: &str| args.as_ref().and_then(|args| args.get(key)?.as_str());
+    let focus = string("focus")
+        .filter(|focus| !focus.trim().is_empty())
+        .map(str::to_owned);
+    let handoff = crate::core::session::types::handoff_target(string("provider"), string("model"))
+        .ok()
+        .flatten();
+    Some(QueuedCompaction { focus, handoff })
 }
 
 /// The summarising request. It is the live request up to the cut — same system message, same
@@ -573,6 +581,14 @@ mod tests {
             },
         ));
         assert_eq!(queued_compaction(&events, dir), None, "already applied");
+        let mut duplicate = events[3].clone();
+        duplicate.seq = 6;
+        events.push(duplicate);
+        assert_eq!(
+            queued_compaction(&events, dir),
+            None,
+            "an old settlement must not revive a completed compaction"
+        );
     }
 
     #[test]
