@@ -13,13 +13,19 @@ pub(super) open spec fn stands<T>(rules: Seq<Rule<T>>, index: int) -> bool {
 verus */
 
 // A later summary replaces an earlier one if its range covers the earlier
-// cutoff or its event. Track the maximum later cutoff in one backwards pass.
+// cutoff or its event. A standing rule has a strictly larger cutoff than all
+// later ones, so the backwards pass emits standing indices in cutoff order.
 #[rustfmt::skip]
-pub(super) fn standing_in_reverse<T>(rules: &[Rule<T>]) -> /* verus (plan: verus */ (Vec<bool>, Option<u64>) /* verus ) verus */
+pub(super) fn standing_by_cutoff<T>(rules: &[Rule<T>]) -> /* verus (plan: verus */ (Vec<usize>, Option<u64>) /* verus ) verus */
 /* verus
-    ensures plan.0@.len() == rules@.len(),
-        forall|j: int| 0 <= j < rules@.len() ==>
-            (#[trigger] plan.0@[rules@.len() - 1 - j]) == stands(rules@, j),
+    ensures
+        forall|k: int| 0 <= k < plan.0@.len() ==>
+            0 <= (#[trigger] plan.0@[k]) < rules@.len() && stands(rules@, plan.0@[k] as int),
+        forall|j: int| 0 <= j < rules@.len() && (#[trigger] stands(rules@, j)) ==>
+            exists|k: int| 0 <= k < plan.0@.len() && (#[trigger] plan.0@[k]) == j,
+        forall|k: int, l: int| 0 <= k < l < plan.0@.len() ==>
+            (#[trigger] plan.0@[k]) > (#[trigger] plan.0@[l])
+            && rules@[plan.0@[k] as int].through < rules@[plan.0@[l] as int].through,
         forall|j: int| 0 <= j < rules@.len() && (#[trigger] stands(rules@, j)) ==>
             plan.1.is_some() && rules@[j].through <= plan.1.unwrap(),
         plan.1.is_some() ==> exists|j: int| 0 <= j < rules@.len()
@@ -35,12 +41,16 @@ verus */
     /* verus
         invariant
             0 <= index <= rules@.len(),
-            standing@.len() == rules@.len() - index,
+            forall|k: int| 0 <= k < standing@.len() ==>
+                index <= (#[trigger] standing@[k]) < rules@.len() && stands(rules@, standing@[k] as int),
+            forall|k: int, l: int| 0 <= k < l < standing@.len() ==>
+                (#[trigger] standing@[k]) > (#[trigger] standing@[l])
+                && rules@[standing@[k] as int].through < rules@[standing@[l] as int].through,
             has_later == (index < rules@.len()),
             forall|j: int| index <= j < rules@.len() ==> (#[trigger] rules@[j]).through <= high,
             has_later ==> exists|j: int| index <= j < rules@.len() && (#[trigger] rules@[j]).through == high,
-            forall|j: int| index <= j < rules@.len() ==>
-                (#[trigger] standing@[rules@.len() - 1 - j]) == stands(rules@, j),
+            forall|j: int| index <= j < rules@.len() && (#[trigger] stands(rules@, j)) ==>
+                exists|k: int| 0 <= k < standing@.len() && (#[trigger] standing@[k]) == j,
             forall|j: int| index <= j < rules@.len() && (#[trigger] stands(rules@, j)) ==>
                 cutoff.is_some() && rules@[j].through <= cutoff.unwrap(),
             cutoff.is_some() ==> exists|j: int| index <= j < rules@.len()
@@ -67,17 +77,36 @@ verus */
         }
         let ghost before = standing@;
         verus */
-        standing.push(survives);
         if survives {
+            standing.push(index);
             cutoff = Some(rule.through);
         }
         /* verus
-        assert forall|j: int| index <= j < rules@.len() implies
-            (#[trigger] standing@[rules@.len() - 1 - j]) == stands(rules@, j) by {
-                if j > index {
-                    assert(before[rules@.len() - 1 - j] == stands(rules@, j));
-                }
+        assert forall|k: int| 0 <= k < standing@.len() implies
+            index <= (#[trigger] standing@[k]) < rules@.len() && stands(rules@, standing@[k] as int) by {
+            if k < before.len() { assert(standing@[k] == before[k]); }
+        }
+        assert forall|k: int, l: int| 0 <= k < l < standing@.len() implies
+            (#[trigger] standing@[k]) > (#[trigger] standing@[l])
+            && rules@[standing@[k] as int].through < rules@[standing@[l] as int].through by {
+            if l < before.len() {
+                assert(before[k] > before[l]);
+                assert(rules@[before[k] as int].through < rules@[before[l] as int].through);
+            } else {
+                assert(standing@[l] == index);
+                assert(before[k] > index);
+                assert(rules@[before[k] as int].through < rule.through);
             }
+        }
+        assert forall|j: int| index <= j < rules@.len() && (#[trigger] stands(rules@, j)) implies
+            exists|k: int| 0 <= k < standing@.len() && (#[trigger] standing@[k]) == j by {
+            if j == index {
+                assert(standing@[standing@.len() - 1] == j);
+            } else {
+                let k = choose|k: int| 0 <= k < before.len() && (#[trigger] before[k]) == j;
+                assert(standing@[k] == j);
+            }
+        }
         verus */
         if !has_later || rule.through > high {
             high = rule.through;
@@ -95,30 +124,6 @@ verus */
     }
     verus */
     (standing, cutoff)
-}
-
-/// Advance only past summaries whose cutoff is strictly before this event.
-/// The caller emits that contiguous span, then resumes from its end.
-#[rustfmt::skip]
-pub(super) fn summaries_before<T>(rules: &[Rule<T>], first: usize, seq: u64) -> /* verus (next: verus */ usize /* verus ) verus */
-/* verus
-    requires first <= rules@.len(),
-    ensures first <= next <= rules@.len(),
-        forall|j: int| first <= j < next ==> (#[trigger] rules@[j]).through < seq,
-        next < rules@.len() ==> rules@[next as int].through >= seq,
-verus */
-{
-    let mut next = first;
-    while next < rules.len() && rules[next].through < seq
-    /* verus
-        invariant first <= next <= rules@.len(),
-            forall|j: int| first <= j < next ==> (#[trigger] rules@[j]).through < seq,
-        decreases rules@.len() - next,
-    verus */
-    {
-        next += 1;
-    }
-    next
 }
 
 // Four wire bytes per three file bytes, rounded up. Compare by subtraction

@@ -83,55 +83,37 @@ pub fn fold_with_budget(
         })
         .collect();
     rules.sort_by_key(|rule| rule.seq);
-    let (standing_in_reverse, cutoff) = policy::standing_in_reverse(&rules);
-    let mut standing: Vec<_> = rules
-        .into_iter()
-        .zip(standing_in_reverse.into_iter().rev())
-        .filter_map(|(rule, standing)| standing.then_some(rule))
-        .collect();
-    standing.sort_by_key(|rule| rule.through);
+    let (standing, cutoff) = policy::standing_by_cutoff(&rules);
 
-    let by_seq: BTreeMap<u64, &LogEvent> = events.iter().map(|event| (event.seq, event)).collect();
     // The log is normally in seq order; a transcript builder may hand in a
     // later `compacted` event beside an earlier range, so order it here.
     let mut ordered: Vec<&LogEvent> = events.iter().collect();
     ordered.sort_by_key(|event| event.seq);
-    let mut rendered_pins: HashSet<u64> = HashSet::new();
-
-    // A compaction renders at `through_seq` — where its range ends — not where its event was written.
-    let mut next = 0usize;
-    for event in ordered {
-        let end = policy::summaries_before(&standing, next, event.seq);
-        for rule in &standing[next..end] {
+    // Every raw event that survives is strictly beyond every standing
+    // cutoff. Emit the summaries first, in cutoff order, then the raw tail.
+    if !standing.is_empty() {
+        let by_seq: BTreeMap<u64, &LogEvent> =
+            events.iter().map(|event| (event.seq, event)).collect();
+        let mut rendered_pins = HashSet::new();
+        for index in standing {
             render_compaction(
                 &mut folded,
-                rule.body,
+                rules[index].body,
                 &by_seq,
                 &mut rendered_pins,
                 &kept,
                 session_dir,
             )?;
         }
-        next = end;
-        // A compaction event never renders where it sits: it either rendered
-        // at its range above, or a later compaction superseded it.
-        if matches!(event.body, EventBody::Compacted { .. }) {
-            continue;
-        }
-        if cutoff.is_some_and(|through| event.seq <= through) {
+    }
+    for event in ordered {
+        // Compaction events render above, at their cutoff, not where they sit.
+        if matches!(event.body, EventBody::Compacted { .. })
+            || cutoff.is_some_and(|through| event.seq <= through)
+        {
             continue;
         }
         render(&mut folded, event, &kept, session_dir)?;
-    }
-    for rule in &standing[next..] {
-        render_compaction(
-            &mut folded,
-            rule.body,
-            &by_seq,
-            &mut rendered_pins,
-            &kept,
-            session_dir,
-        )?;
     }
     Ok(folded)
 }
@@ -832,6 +814,31 @@ mod tests {
                 "a pin renders once: {name}"
             );
         }
+    }
+
+    #[test]
+    fn standing_summaries_precede_the_unsummarized_tail_in_cutoff_order() {
+        let events = [
+            started(),
+            assistant_at(12, "tail two"),
+            compacted_at(20, 9, "large", vec![2, 3]),
+            user_at(3, "human note", "tui"),
+            compacted_at(21, 4, "small", vec![2]),
+            assistant_at(11, "tail one"),
+            user_at(2, "original task", "tui"),
+            assistant_at(9, "covered at the boundary"),
+        ];
+        assert_eq!(
+            texts(&fold(&events, Path::new("")).unwrap()),
+            [
+                compaction_message("small"),
+                "original task".to_string(),
+                compaction_message("large"),
+                "human note".to_string(),
+                "tail one".to_string(),
+                "tail two".to_string(),
+            ]
+        );
     }
 
     /// The transcript of a second compaction includes the first summary: the range is folded, and
