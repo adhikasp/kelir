@@ -20,6 +20,7 @@ trap 'rm -rf -- "$scratch"' EXIT
         tool_batch:src/core/session/toolloop/policy.rs \
         pending_verbs:src/core/verbs/partition.rs \
         stream_slots:src/provider/stream/policy.rs \
+        display_cut:src/tui/markdown/stream/policy.rs \
         bounds:src/util/bounds.rs
     do
         printf 'mod %s {\nuse vstd::prelude::*;\n' "${entry%%:*}"

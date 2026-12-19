@@ -1,6 +1,8 @@
 //! The agent's markdown, rendered into styled rows.
 //! Three pieces, each testable alone:
 
+mod policy;
+
 use super::render::Renderer;
 use super::*;
 
@@ -401,20 +403,6 @@ fn opening_len(text: &str) -> usize {
     text.find('\n').map_or(0, |at| at + 1)
 }
 
-/// How many of the `text`'s completed lines are whole, and where each of them
-/// ends.
-fn complete_lines(text: &str) -> Vec<usize> {
-    let mut ends = Vec::new();
-    let mut offset = 0usize;
-    for line in text.split_inclusive('\n') {
-        offset += line.len();
-        if line.ends_with('\n') {
-            ends.push(offset);
-        }
-    }
-    ends
-}
-
 /// How much of `text` (an open block, from `from` on) is final, keeping at least `keep`
 /// complete lines after the cut for the live area.
 pub fn stable_cut(
@@ -428,32 +416,27 @@ pub fn stable_cut(
     if !in_fence && looks_like_table(rest) {
         return None;
     }
-    let ends = complete_lines(rest);
     let keep = keep.max(1);
     match shape {
         Shape::Fence { .. } => {
             // Every complete line but the last `keep` (the one being typed is
             // not final, and a couple of rows stay for the live area).
-            let index = ends.len().checked_sub(keep + 1)?;
-            Some(from + ends[index])
+            policy::fence_cut(rest.as_bytes(), keep).map(|cut| from + cut)
         }
         Shape::List if !in_fence => {
             // The cut is just before a top-level item, with `keep` complete
             // lines after it: every item before that one can never change.
-            let lines: Vec<&str> = rest.split_inclusive('\n').collect();
-            let mut cut = None;
-            for (index, end) in ends.iter().enumerate() {
-                if ends.len() - 1 - index < keep {
-                    break;
-                }
-                if lines
-                    .get(index + 1)
-                    .is_some_and(|next| next.strip_suffix('\n').is_some_and(is_top_item))
-                {
-                    cut = Some(from + end);
-                }
-            }
-            cut
+            let mut offset = from;
+            let lines: Vec<_> = rest
+                .split_inclusive('\n')
+                .map_while(|line| {
+                    let complete = line.strip_suffix('\n')?;
+                    let start = offset;
+                    offset += line.len();
+                    Some((start, is_top_item(complete)))
+                })
+                .collect();
+            policy::list_cut(&lines, keep)
         }
         _ => None,
     }
@@ -524,5 +507,77 @@ pub fn open_rows(text: &str, shape: Option<&Shape>, delivered: usize, layout: La
         Some(shape) => piece_rows(text, from, text.len(), shape, layout),
         // The block's first line is still arriving: render it tolerantly.
         None => render_block(text.trim_end_matches('\n'), layout),
+    }
+}
+
+#[cfg(test)]
+mod cutoff_tests {
+    use super::*;
+
+    fn previous(
+        text: &str,
+        from: usize,
+        shape: &Shape,
+        in_fence: bool,
+        keep: usize,
+    ) -> Option<usize> {
+        let rest = text.get(from..)?;
+        if !in_fence && looks_like_table(rest) {
+            return None;
+        }
+        let lines: Vec<_> = rest.split_inclusive('\n').collect();
+        let ends: Vec<_> = lines
+            .iter()
+            .take_while(|line| line.ends_with('\n'))
+            .scan(from, |offset, line| {
+                *offset += line.len();
+                Some(*offset)
+            })
+            .collect();
+        let keep = keep.max(1);
+        match shape {
+            Shape::Fence { .. } => Some(ends[ends.len().checked_sub(keep.checked_add(1)?)?]),
+            Shape::List if !in_fence => ends
+                .iter()
+                .enumerate()
+                .take_while(|(index, _)| ends.len() - 1 - index >= keep)
+                .filter(|(index, _)| {
+                    lines
+                        .get(index + 1)
+                        .is_some_and(|next| next.strip_suffix('\n').is_some_and(is_top_item))
+                })
+                .map(|(_, end)| *end)
+                .last(),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn proof_backed_cuts_match_existing_rendering_on_complete_and_partial_lines() {
+        let fence = Shape::of("```rust\n").unwrap();
+        let fragments = ["", "- é\n", "  second line\n", "\n", "1. 文\n", "| a |\n"];
+        for mut encoded in 0..fragments.len().pow(4) {
+            let mut text = String::new();
+            for _ in 0..4 {
+                text.push_str(fragments[encoded % fragments.len()]);
+                encoded /= fragments.len();
+            }
+            text.push_str("unfinished 🙂");
+            for from in text
+                .char_indices()
+                .map(|(offset, _)| offset)
+                .chain([text.len()])
+            {
+                for keep in [0, 1, 2, 4, usize::MAX] {
+                    for (shape, in_fence) in [(&fence, true), (&Shape::List, false)] {
+                        assert_eq!(
+                            stable_cut(&text, from, shape, in_fence, keep),
+                            previous(&text, from, shape, in_fence, keep),
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(stable_cut("é\nx\ny\n", 1, &fence, true, 1), None);
     }
 }

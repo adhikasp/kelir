@@ -212,7 +212,8 @@ check requires exactly one row for every Rust file under src.
 | `src/tui/theme.rs` | every style and glyph, with `NO_COLOR` and ASCII fallbacks |
 | `src/tui/markdown/mod.rs` | the agent's markdown renderer |
 | `src/tui/markdown/render.rs` | markdown blocks to styled rows |
-| `src/tui/markdown/stream.rs` | incremental markdown rendering during a stream |
+| `src/tui/markdown/stream.rs` | streamed markdown |
+| `src/tui/markdown/stream/policy.rs` | proved fence boundary |
 | `src/tui/markdown/table.rs` | markdown tables |
 | `src/tui/markdown/wrap.rs` | wrapping and display width |
 | `src/tui/scrollback.rs` | text into terminal rows |
