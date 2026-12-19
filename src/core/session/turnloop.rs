@@ -556,30 +556,30 @@ impl Session {
                 rebuild = true;
                 continue;
             }
-            // A summary is tried once; a step within its budget.
-            let will_retry = error.retryable && !summary && budget.fits(Duration::ZERO);
-            // The wait, decided before it is recorded so the event can say how
-            // long it is (and the screen can count it down).
-            let wait = will_retry
-                .then(|| {
+            // Decide once, so the logged delay is exactly the wait taken.
+            use crate::provider::retry::Disposition;
+            let proposed =
+                (error.retryable && !summary && budget.fits(Duration::ZERO)).then(|| {
                     crate::provider::retry::delay(&policy, attempt - 1, error.retry_after, &mut rng)
-                })
-                .filter(|wait| budget.fits(*wait));
+                });
+            let action = budget.disposition(error.retryable, summary, proposed);
             self.record(EventBody::Error {
                 location: "provider".into(),
                 message: error.message.clone(),
                 retryable: error.retryable,
                 status: error.status,
                 attempt: Some(attempt),
-                retry_in_ms: wait.map(|wait| wait.as_millis() as u64),
+                retry_in_ms: match action {
+                    Disposition::Wait(wait) => Some(wait.as_millis() as u64),
+                    _ => None,
+                },
             })?;
-            if !will_retry {
-                if !summary {
-                    self.run.retryable_failure = error.retryable;
-                }
-                // A retryable failure whose budget is spent is an outage, not a bug: the turn pauses and a
-                // later `say` starts the next attempt from the same fold.
-                if error.retryable && !summary {
+            let wait = match action {
+                Disposition::Fail => return Err(error.message),
+                Disposition::Pause { exhausted } => {
+                    if exhausted {
+                        self.run.retryable_failure = true;
+                    }
                     self.sync();
                     return Ok(StreamEnd::Paused(PauseReport {
                         reason: PauseReason::Provider,
@@ -588,20 +588,9 @@ impl Session {
                         detail: error.reason(),
                     }));
                 }
-                return Err(error.message);
-            }
-            self.sync();
-            // A wait the budget cannot afford (or the count cap reached) means the provider asked for
-            // longer than what is left: pausing now is honest, waiting a little and failing is not.
-            let Some(wait) = wait else {
-                self.sync();
-                return Ok(StreamEnd::Paused(PauseReport {
-                    reason: PauseReason::Provider,
-                    attempts: budget.attempts(),
-                    waited: budget.spent(),
-                    detail: error.reason(),
-                }));
+                Disposition::Wait(wait) => wait,
             };
+            self.sync();
             budget.charge(wait);
             self.show_wait(error.status, wait, attempt);
             match self.wait_for(rx, wait, &mut inbox_open).await? {

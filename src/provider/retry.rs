@@ -7,6 +7,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod timing;
+pub use timing::Disposition;
 
 /// Exponential base: the first wait is drawn from `[0, 2 s)`.
 pub const DEFAULT_BASE_MS: u64 = 2_000;
@@ -158,6 +159,24 @@ impl Budget {
         )
     }
 
+    /// Evaluate the caller's proposed wait against the current request budget.
+    pub fn disposition(
+        &self,
+        retryable: bool,
+        summary: bool,
+        proposed: Option<Duration>,
+    ) -> Disposition<Duration> {
+        timing::disposition(
+            retryable,
+            summary,
+            self.attempts,
+            self.cap,
+            self.total.map(|duration| duration.as_nanos()),
+            self.spent.as_nanos(),
+            proposed.map(|wait| (wait.as_nanos(), wait)),
+        )
+    }
+
     /// Charge a wait (called only when [`Budget::fits`] said yes).
     pub fn charge(&mut self, wait: Duration) {
         self.spent = self.spent.saturating_add(wait);
@@ -225,8 +244,8 @@ pub fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
     if value.is_empty() {
         return None;
     }
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(Duration::from_secs(seconds).min(MAX_PARSED));
+    if let Some(seconds) = timing::bounded_decimal(value.as_bytes(), MAX_PARSED.as_secs()) {
+        return Some(Duration::from_secs(seconds));
     }
     absolute(value, now)
 }
@@ -618,6 +637,15 @@ mod tests {
         assert_eq!(parse_retry_after("-5", now()), None);
         // Huge values are clamped instead of overflowing.
         assert_eq!(parse_retry_after("999999999999", now()), Some(MAX_PARSED));
+        assert_eq!(
+            parse_retry_after("18446744073709551616", now()),
+            Some(MAX_PARSED)
+        );
+        assert_eq!(parse_retry_after("18446744073709551616!", now()), None);
+        assert_eq!(
+            parse_retry_after("0000000000000000000000120", now()),
+            Some(Duration::from_secs(120))
+        );
         // The obsolete asctime form parses too.
         assert_eq!(
             parse_retry_after("Tue Nov 14 22:14:50 2023", now()),

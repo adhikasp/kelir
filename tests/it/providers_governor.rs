@@ -100,15 +100,14 @@ async fn retry_after_zero_is_not_a_hot_loop() {
 
 // ------------------------------------------------------------ absurd headers
 
-/// Negative, garbage, overflowing and fractional `Retry-After` values are not
-/// hints: the exponential schedule takes over, nothing panics, nothing waits
-/// for ever.
+/// Negative, malformed and fractional `Retry-After` values fall back to the schedule.
+/// A digits-only value is valid regardless of machine integer width and tested separately.
 #[tokio::test]
 async fn absurd_retry_after_values_fall_back_to_the_schedule() {
     let mock = Mock::start(vec![
         too_many("-5"),
         too_many("tomorrow"),
-        too_many("99999999999999999999999"),
+        too_many("99999999999999999999999s"),
         too_many("1.5"),
         too_many("1e3"),
         Reply::Sse(sse(&text_turn("fine", 0))),

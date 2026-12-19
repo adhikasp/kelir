@@ -664,3 +664,31 @@ async fn an_interrupt_before_the_wait_begins_is_not_lost() {
         late.len()
     );
 }
+
+#[tokio::test]
+async fn a_decimal_retry_after_larger_than_u64_pauses_without_retrying() {
+    let mock = Mock::start(vec![
+        Reply::HttpWith(
+            429,
+            vec![("Retry-After".into(), "18446744073709551616".into())],
+            "wait".into(),
+        ),
+        Reply::Sse(sse(&text_turn("must not retry", 0))),
+    ])
+    .await;
+    let run = run_task(
+        &mock,
+        &["run", "--json", "go"],
+        &[],
+        None,
+        "[retry]\nbase_ms = 1\ncap_ms = 1\nmax_wait = 1\nmax_attempts = 2\n",
+    )
+    .await;
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert_eq!(run.one_event("turn_ended")["outcome"], "paused");
+    assert_eq!(run.events_of("assistant").len(), 0);
+    assert_eq!(mock.request_count(), 1);
+    let errors = provider_errors(&run.events);
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0]["retry_in_ms"].is_null());
+}
