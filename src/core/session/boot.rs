@@ -737,6 +737,7 @@ pub(crate) async fn reopen(
         })
         .unwrap_or_default();
 
+    let journal = resume::inspect(&events);
     Ok(ReopenedSession {
         id: id.clone(),
         dir: dir.clone(),
@@ -749,11 +750,11 @@ pub(crate) async fn reopen(
         }),
         cfg_provider: provider_cfg,
         reopened: Reopened {
-            in_flight: resume::interrupted(&events),
-            unsettled: resume::unsettled(&events),
+            in_flight: journal.interrupted,
+            unsettled: journal.unsettled,
             damage: resume::log_damage(&read),
-            step: resume::last_step(&events),
-            turns: resume::turns_done(&events),
+            step: journal.step,
+            turns: journal.turns,
             tools: if tools.is_empty() {
                 tools::names()
             } else {

@@ -25,6 +25,20 @@ pub struct UnsettledCall {
 
 /// The calls left without a result, in the order the model asked for them.
 pub fn unsettled(events: &[LogEvent]) -> Vec<UnsettledCall> {
+    inspect(events).unsettled
+}
+
+pub(crate) struct ResumeLog {
+    pub(crate) unsettled: Vec<UnsettledCall>,
+    pub(crate) interrupted: bool,
+    pub(crate) step: u32,
+    pub(crate) turns: u32,
+}
+
+/// Read the journal once for the facts needed to start a resumed session.
+pub(crate) fn inspect(events: &[LogEvent]) -> ResumeLog {
+    use policy::Marker;
+    let mut position = policy::Position::default();
     // Feed the verified reducer in bounded chunks. Long logs do not require a
     // second full copy just to classify events and intern tool IDs.
     const CHUNK: usize = 64;
@@ -47,23 +61,38 @@ pub fn unsettled(events: &[LogEvent]) -> Vec<UnsettledCall> {
         }
     };
     for event in events {
-        match &event.body {
+        let marker = match &event.body {
+            EventBody::StepStarted { step, .. } => Marker::Step(*step),
+            EventBody::TurnEnded { outcome, .. } => Marker::TurnEnded {
+                resumable: matches!(outcome.as_str(), "stopped" | "paused" | "error"),
+            },
+            EventBody::SessionEnded { .. } => Marker::SessionEnded,
+            EventBody::User { .. } | EventBody::StepUsage(_) => Marker::Activity,
             EventBody::Assistant { tool_calls, .. } => {
                 for call in tool_calls {
                     apply(Event::Requested, call.id.as_str(), call.name.as_str());
                 }
+                Marker::Activity
             }
-            EventBody::CallStarted(start) if start.kind == "tool" => {
-                apply(Event::Started, start.id.as_str(), start.info.name.as_str());
+            EventBody::CallStarted(start) => {
+                if start.kind == "tool" {
+                    apply(Event::Started, start.id.as_str(), start.info.name.as_str());
+                }
+                Marker::Activity
             }
-            EventBody::CallSettled(settle) if settle.kind == "tool" => {
-                apply(Event::Settled, settle.id.as_str(), "");
+            EventBody::CallSettled(settle) => {
+                if settle.kind == "tool" {
+                    apply(Event::Settled, settle.id.as_str(), "");
+                }
+                Marker::Activity
             }
-            _ => {}
-        }
+            _ => continue,
+        };
+        policy::note(&mut position, marker);
     }
     policy::replay(&mut open, &commands);
-    open.into_iter()
+    let unsettled = open
+        .into_iter()
         .map(|entry| {
             let (call_id, name) = entry.payload;
             UnsettledCall {
@@ -72,7 +101,13 @@ pub fn unsettled(events: &[LogEvent]) -> Vec<UnsettledCall> {
                 started: entry.started,
             }
         })
-        .collect()
+        .collect();
+    ResumeLog {
+        unsettled,
+        interrupted: position.active || position.last_resumable || !position.closed,
+        step: position.step,
+        turns: position.turns,
+    }
 }
 
 /// Was a turn running when the log stopped? A turn with no `turn_ended` after
@@ -342,6 +377,50 @@ mod tests {
         let mut events = events;
         events.extend([settled(6, "a"), settled(7, "b")]);
         assert!(unsettled(&events).is_empty());
+    }
+
+    #[test]
+    fn one_pass_resume_state_matches_independent_log_queries() {
+        for mut encoded in 0..8_u32.pow(5) {
+            let mut events = Vec::new();
+            for seq in 1..=5 {
+                let event = match encoded % 8 {
+                    0 => step(seq),
+                    1 => LogEvent::new(
+                        seq,
+                        EventBody::StepStarted {
+                            step: (6 - seq) as u32,
+                            provider: "p".into(),
+                            model: "m".into(),
+                            request_hash: "0".into(),
+                        },
+                    ),
+                    2 => assistant(seq, &[]),
+                    3 => turn_ended(seq),
+                    4 => {
+                        let mut event = turn_ended(seq);
+                        if let EventBody::TurnEnded { outcome, .. } = &mut event.body {
+                            *outcome = "paused".into();
+                        }
+                        event
+                    }
+                    5 => LogEvent::new(
+                        seq,
+                        EventBody::SessionEnded {
+                            reason: "end".into(),
+                        },
+                    ),
+                    6 => started(seq, "a"),
+                    _ => settled(seq, "a"),
+                };
+                events.push(event);
+                encoded /= 8;
+            }
+            let actual = inspect(&events);
+            assert_eq!(actual.step, last_step(&events));
+            assert_eq!(actual.turns, turns_done(&events));
+            assert_eq!(actual.interrupted, interrupted(&events));
+        }
     }
 
     #[test]

@@ -220,3 +220,63 @@ verus */
     }
     verus */
 }
+
+#[derive(Clone, Copy)]
+pub(super) enum Marker {
+    Activity,
+    Step(u32),
+    TurnEnded { resumable: bool },
+    SessionEnded,
+}
+
+#[derive(Default)]
+pub(super) struct Position {
+    pub step: u32,
+    pub turns: u32,
+    pub active: bool,
+    pub last_resumable: bool,
+    pub closed: bool,
+}
+
+/* verus
+pub(super) open spec fn advance(before: Position, marker: Marker) -> Position {
+    match marker {
+        Marker::Step(number) => Position {
+            active: true,
+            step: if number > before.step { number } else { before.step },
+            ..before
+        },
+        Marker::Activity => Position { active: true, ..before },
+        Marker::TurnEnded { resumable } => Position {
+            turns: if before.turns == u32::MAX { 0 } else { (before.turns + 1) as u32 },
+            active: false,
+            last_resumable: resumable,
+            ..before
+        },
+        Marker::SessionEnded => Position { closed: true, ..before },
+    }
+}
+verus */
+
+// The resume decision, highest provider step, and count of completed turns
+// are derived together from the same ordered journal.
+#[rustfmt::skip]
+pub(super) fn note(position: &mut Position, marker: Marker) /* verus -> (result: ()) verus */
+/* verus
+    ensures *final(position) == advance(*old(position), marker),
+verus */
+{
+    match marker {
+        Marker::Step(number) => {
+            position.step = position.step.max(number);
+            position.active = true;
+        }
+        Marker::Activity => position.active = true,
+        Marker::TurnEnded { resumable } => {
+            position.turns = if position.turns == u32::MAX { 0 } else { position.turns + 1 };
+            position.active = false;
+            position.last_resumable = resumable;
+        }
+        Marker::SessionEnded => position.closed = true,
+    }
+}
