@@ -11,6 +11,22 @@ use std::time::{Duration, Instant};
 use crate::support::*;
 use serde_json::{Value, json};
 
+#[tokio::test]
+async fn mixed_sse_endings_deliver_text_and_terminal_usage_through_http_eof() {
+    let reply = format!(
+        "data: {}\r\n\ndata: {}\n\r\ndata: {}\r\r",
+        delta("café 🍋"),
+        finish("stop"),
+        usage_chunk(200, 8, 12, 40),
+    );
+    let mock = Mock::start(vec![Reply::Sse(reply)]).await;
+    let run = run_task(&mock, &["run", "--json", "go"], &[], None, "").await;
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.result()["final_text"], "café 🍋");
+    assert_eq!(run.one_event("assistant")["usage"]["prompt_tokens"], 200);
+    assert_eq!(mock.request_count(), 1);
+}
+
 /// F1: two parallel `sleep`s must overlap in wall-clock time. The existing
 /// ordering test cannot tell concurrent from sequential execution.
 #[tokio::test]

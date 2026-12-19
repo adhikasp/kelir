@@ -1,7 +1,7 @@
 //! Incremental Server-Sent Events parser.
 //! Bytes arrive in arbitrary pieces, so the parser buffers until a full event block is present.
-//! Both `\n\n` and `\r\n\r\n` framing are accepted, `data:` lines are joined with `\n`, and
-//! comment/keepalive blocks are skipped.
+//! LF, CRLF, and bare CR line endings may be mixed. Data lines are joined with LF;
+//! comment and keepalive blocks are skipped.
 
 mod fields;
 mod framing;
@@ -15,6 +15,7 @@ pub struct SseEvent {
 #[derive(Debug, Default)]
 pub struct SseParser {
     buf: Vec<u8>,
+    eof: bool,
 }
 
 impl SseParser {
@@ -30,10 +31,15 @@ impl SseParser {
         !self.buf.is_empty()
     }
 
+    /// Resolve a trailing CR on clean EOF without dispatching an unsealed event.
+    pub fn finish(&mut self) {
+        self.eof = true;
+    }
+
     /// The next complete event, if one has arrived.
     pub fn next_event(&mut self) -> Option<SseEvent> {
         loop {
-            let (remaining, block) = framing::take_frame(std::mem::take(&mut self.buf));
+            let (remaining, block) = framing::take_frame(std::mem::take(&mut self.buf), self.eof);
             self.buf = remaining;
             let block = block?;
             if let Some(event) = parse_block(&block) {
@@ -53,8 +59,7 @@ fn parse_block(block: &[u8]) -> Option<SseEvent> {
     let text = String::from_utf8_lossy(block);
     let mut event = None;
     let mut data: Vec<String> = Vec::new();
-    for raw in text.split('\n') {
-        let line = raw.strip_suffix('\r').unwrap_or(raw);
+    for line in text.split(['\r', '\n']) {
         match fields::parse_field(line.as_bytes()) {
             Some(fields::Field::Data(start)) => data.push(line[start..].to_string()),
             Some(fields::Field::Event(start)) => event = Some(line[start..].to_string()),
@@ -83,7 +88,7 @@ mod tests {
     }
 
     #[test]
-    fn framing_matches_the_original_search_for_all_short_buffers() {
+    fn framing_matches_a_line_tokenizer_for_all_short_buffers() {
         let alphabet = b"\r\n:x";
         for len in 0..=7 {
             for mut encoded in 0..4_usize.pow(len) {
@@ -94,31 +99,65 @@ mod tests {
                         byte
                     })
                     .collect();
-                let expected = bytes
-                    .windows(4)
-                    .position(|window| window == b"\r\n\r\n")
-                    .map(|at| (at, 4))
-                    .into_iter()
-                    .chain(
-                        bytes
-                            .windows(2)
-                            .position(|window| window == b"\n\n")
-                            .map(|at| (at, 2)),
-                    )
-                    .min();
-                assert_eq!(framing::first_boundary(&bytes), expected, "{bytes:?}");
-                let (remaining, frame) = framing::take_frame(bytes.clone());
-                match expected {
-                    Some((at, width)) => {
-                        assert_eq!(frame.as_deref(), Some(&bytes[..at]));
-                        assert_eq!(remaining, bytes[at + width..]);
+                for eof in [false, true] {
+                    let mut endings: Vec<(usize, usize)> = Vec::new();
+                    let mut cursor = 0;
+                    while cursor < bytes.len() {
+                        let width = match &bytes[cursor..] {
+                            [b'\r', b'\n', ..] => 2,
+                            [b'\r'] if !eof => break,
+                            [b'\r' | b'\n', ..] => 1,
+                            _ => {
+                                cursor += 1;
+                                continue;
+                            }
+                        };
+                        endings.push((cursor, width));
+                        cursor += width;
                     }
-                    None => {
-                        assert_eq!(frame, None);
-                        assert_eq!(remaining, bytes);
+                    let expected = endings.windows(2).find_map(|pair| {
+                        let [(at, first), (next, second)] = pair else {
+                            unreachable!()
+                        };
+                        (at + first == *next).then_some((*at, first + second))
+                    });
+                    assert_eq!(
+                        framing::first_boundary(&bytes, eof),
+                        expected,
+                        "{bytes:?} eof={eof}"
+                    );
+                    let (remaining, frame) = framing::take_frame(bytes.clone(), eof);
+                    match expected {
+                        Some((at, width)) => {
+                            assert_eq!(frame.as_deref(), Some(&bytes[..at]));
+                            assert_eq!(remaining, bytes[at + width..]);
+                        }
+                        None => {
+                            assert_eq!(frame, None);
+                            assert_eq!(remaining, bytes);
+                        }
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn mixed_endings_and_a_final_bare_cr_work_at_every_split() {
+        let stream = "event: delta\rdata: café\r\ndata: 🍋\n\r\ndata: last\r\r".as_bytes();
+        for split in 0..=stream.len() {
+            let mut parser = SseParser::new();
+            parser.push(&stream[..split]);
+            let mut events = collect(&mut parser);
+            parser.push(&stream[split..]);
+            events.extend(collect(&mut parser));
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].event.as_deref(), Some("delta"));
+            assert_eq!(events[0].data, "café\n🍋");
+            parser.finish();
+            let tail = collect(&mut parser);
+            assert_eq!(tail.len(), 1);
+            assert_eq!(tail[0].data, "last");
         }
     }
 
@@ -174,6 +213,15 @@ mod tests {
         p.push(b"data: torn");
         assert_eq!(p.next_event(), None);
         assert_eq!(p.take_remainder(), b"data: torn".to_vec());
+    }
+
+    #[test]
+    fn clean_eof_does_not_dispatch_after_only_one_line_ending() {
+        let mut parser = SseParser::new();
+        parser.push(b"data: incomplete\r");
+        parser.finish();
+        assert_eq!(parser.next_event(), None);
+        assert_eq!(parser.take_remainder(), b"data: incomplete\r");
     }
 
     #[test]

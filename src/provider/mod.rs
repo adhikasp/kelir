@@ -588,32 +588,39 @@ impl Client {
             if assembler.done {
                 break;
             }
-            match response.chunk().await {
+            let eof = match response.chunk().await {
                 Ok(Some(chunk)) => {
                     parser.push(&chunk);
-                    while let Some(event) = parser.next_event() {
-                        if is_chatgpt {
-                            responses::feed_event(&mut assembler, &event)?;
-                        } else {
-                            assembler
-                                .feed_event(&event)
-                                .map_err(|message| partial_error(message, &assembler))?;
-                        }
-                        for delta in assembler.take_pending() {
-                            on_delta(delta);
-                        }
-                        if assembler.done {
-                            break;
-                        }
-                    }
+                    false
                 }
-                Ok(None) => break,
+                Ok(None) => {
+                    parser.finish();
+                    true
+                }
                 Err(error) => {
                     return Err(partial_error(
                         format!("stream interrupted: {error}"),
                         &assembler,
                     ));
                 }
+            };
+            while let Some(event) = parser.next_event() {
+                if is_chatgpt {
+                    responses::feed_event(&mut assembler, &event)?;
+                } else {
+                    assembler
+                        .feed_event(&event)
+                        .map_err(|message| partial_error(message, &assembler))?;
+                }
+                for delta in assembler.take_pending() {
+                    on_delta(delta);
+                }
+                if assembler.done {
+                    break;
+                }
+            }
+            if eof {
+                break;
             }
         }
 
