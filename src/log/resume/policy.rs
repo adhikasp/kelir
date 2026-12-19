@@ -145,27 +145,33 @@ verus */
     }
 }
 
-pub(super) struct Replayed<T> {
-    pub key: usize,
-    pub event: Event,
-    pub payload: T,
+pub(super) enum Journal<T> {
+    Tool {
+        key: usize,
+        event: Event,
+        payload: T,
+    },
+    Position(Marker),
 }
 
 /* verus
 pub(super) open spec fn matches_replay<T>(
-    before: Seq<Pending<T>>, after: Seq<Pending<T>>, command: Replayed<T>,
+    before: (Seq<Pending<T>>, Position), after: (Seq<Pending<T>>, Position), command: Journal<T>,
 ) -> bool {
-    match command.event {
-        Event::Requested =>
-            after == before.push(Pending { key: command.key, payload: command.payload, started: false }),
-        Event::Started => starting(before, after, command.key, command.payload),
-        Event::Settled => removal(before, after, command.key),
+    match command {
+        Journal::Tool { key, event, payload } => after.1 == before.1 && match event {
+            Event::Requested =>
+                after.0 == before.0.push(Pending { key, payload, started: false }),
+            Event::Started => starting(before.0, after.0, key, payload),
+            Event::Settled => removal(before.0, after.0, key),
+        },
+        Journal::Position(marker) => after.0 == before.0 && after.1 == advance(before.1, marker),
     }
 }
 
 pub(super) open spec fn exact_trace<T>(
-    commands: Seq<Replayed<T>>, trace: Seq<Seq<Pending<T>>>, count: int,
-    input: Seq<Pending<T>>, output: Seq<Pending<T>>,
+    commands: Seq<Journal<T>>, trace: Seq<(Seq<Pending<T>>, Position)>, count: int,
+    input: (Seq<Pending<T>>, Position), output: (Seq<Pending<T>>, Position),
 ) -> bool {
     &&& 0 <= count <= commands.len()
     &&& trace.len() == count + 1
@@ -176,33 +182,38 @@ pub(super) open spec fn exact_trace<T>(
 }
 verus */
 
-// Reduce a bounded slice of log transitions in arrival order. Its output is
-// the result of exactly one application of every input, including reuse of
-// provider IDs, and is the starting state for the next slice.
+// Both the tool occurrences and the resume cursor are reduced in journal order.
+// The result of one bounded chunk is the input to the next.
 #[rustfmt::skip]
-pub(super) fn replay<T: Copy>(open: &mut Vec<Pending<T>>, commands: &[Replayed<T>]) /* verus -> (result: ()) verus */
+pub(super) fn replay<T: Copy>(
+    open: &mut Vec<Pending<T>>, position: &mut Position, commands: &[Journal<T>],
+) /* verus -> (result: ()) verus */
 /* verus
-    ensures exists|trace: Seq<Seq<Pending<T>>>|
-        #[trigger] exact_trace(commands@, trace, commands@.len() as int, old(open)@, final(open)@),
+    ensures exists|trace: Seq<(Seq<Pending<T>>, Position)>|
+        #[trigger] exact_trace(commands@, trace, commands@.len() as int,
+            (old(open)@, *old(position)), (final(open)@, *final(position))),
 verus */
 {
     let mut i = 0;
-    /* verus let ghost mut trace = seq![old(open)@]; verus */
+    /* verus let ghost mut trace = seq![(old(open)@, *old(position))]; verus */
     while i < commands.len()
     /* verus
-        invariant exact_trace(commands@, trace, i as int, old(open)@, open@),
+        invariant exact_trace(commands@, trace, i as int,
+            (old(open)@, *old(position)), (open@, *position)),
         decreases commands@.len() - i,
     verus */
     {
-        let command = &commands[i];
         /* verus
         let ghost prior = trace;
-        let ghost before = open@;
+        let ghost before = (open@, *position);
         verus */
-        replay_one(open, command.key, command.event, command.payload);
+        match &commands[i] {
+            Journal::Tool { key, event, payload } => replay_one(open, *key, *event, *payload),
+            Journal::Position(marker) => note(position, *marker),
+        }
         /* verus
-        assert(matches_replay(before, open@, commands@[i as int]));
-        proof { trace = prior.push(open@); }
+        assert(matches_replay(before, (open@, *position), commands@[i as int]));
+        proof { trace = prior.push((open@, *position)); }
         assert forall|j: int| 0 <= j <= i implies
             matches_replay(trace[j], trace[j + 1], #[trigger] commands@[j]) by {
             if j < i {
@@ -213,10 +224,12 @@ verus */
         i += 1;
     }
     /* verus
-    assert(exists|witness: Seq<Seq<Pending<T>>>|
-        #[trigger] exact_trace(commands@, witness, commands@.len() as int, old(open)@, open@)) by {
+    assert(exists|witness: Seq<(Seq<Pending<T>>, Position)>|
+        #[trigger] exact_trace(commands@, witness, commands@.len() as int,
+            (old(open)@, *old(position)), (open@, *position))) by {
         assert(i == commands@.len());
-        assert(exact_trace(commands@, trace, commands@.len() as int, old(open)@, open@));
+        assert(exact_trace(commands@, trace, commands@.len() as int,
+            (old(open)@, *old(position)), (open@, *position)));
     }
     verus */
 }

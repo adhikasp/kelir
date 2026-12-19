@@ -37,7 +37,7 @@ pub(crate) struct ResumeLog {
 
 /// Read the journal once for the facts needed to start a resumed session.
 pub(crate) fn inspect(events: &[LogEvent]) -> ResumeLog {
-    use policy::Marker;
+    use policy::{Journal, Marker};
     let mut position = policy::Position::default();
     // Feed the verified reducer in bounded chunks. Long logs do not require a
     // second full copy just to classify events and intern tool IDs.
@@ -45,19 +45,22 @@ pub(crate) fn inspect(events: &[LogEvent]) -> ResumeLog {
     let mut open = Vec::new();
     let mut keys = HashMap::new();
     let mut commands = Vec::new();
-    let mut apply = |event, call_id, name| {
-        // Intern by exact string equality. Slot identity is still occurrence-based:
-        // two occurrences may refer to the same provider id.
+    let mut push = |command| {
+        commands.push(command);
+        if commands.len() == CHUNK {
+            policy::replay(&mut open, &mut position, &commands);
+            commands.clear();
+        }
+    };
+    let mut tool = |event, call_id, name| {
+        // Intern by exact string equality. Two occurrences can still refer to
+        // the same provider id; the reducer distinguishes them by order.
         let next_key = keys.len();
         let key = *keys.entry(call_id).or_insert(next_key);
-        commands.push(policy::Replayed {
+        Journal::Tool {
             key,
             event,
             payload: (call_id, name),
-        });
-        if commands.len() == CHUNK {
-            policy::replay(&mut open, &commands);
-            commands.clear();
         }
     };
     for event in events {
@@ -70,27 +73,31 @@ pub(crate) fn inspect(events: &[LogEvent]) -> ResumeLog {
             EventBody::User { .. } | EventBody::StepUsage(_) => Marker::Activity,
             EventBody::Assistant { tool_calls, .. } => {
                 for call in tool_calls {
-                    apply(Event::Requested, call.id.as_str(), call.name.as_str());
+                    push(tool(Event::Requested, call.id.as_str(), call.name.as_str()));
                 }
                 Marker::Activity
             }
             EventBody::CallStarted(start) => {
                 if start.kind == "tool" {
-                    apply(Event::Started, start.id.as_str(), start.info.name.as_str());
+                    push(tool(
+                        Event::Started,
+                        start.id.as_str(),
+                        start.info.name.as_str(),
+                    ));
                 }
                 Marker::Activity
             }
             EventBody::CallSettled(settle) => {
                 if settle.kind == "tool" {
-                    apply(Event::Settled, settle.id.as_str(), "");
+                    push(tool(Event::Settled, settle.id.as_str(), ""));
                 }
                 Marker::Activity
             }
             _ => continue,
         };
-        policy::note(&mut position, marker);
+        push(Journal::Position(marker));
     }
-    policy::replay(&mut open, &commands);
+    policy::replay(&mut open, &mut position, &commands);
     let unsettled = open
         .into_iter()
         .map(|entry| {
@@ -348,6 +355,34 @@ mod tests {
         );
         events.extend([settled(131, "a"), settled(132, "a"), settled(133, "b")]);
         assert!(unsettled(&events).is_empty());
+    }
+
+    #[test]
+    fn a_resume_boundary_keeps_position_and_calls_in_sync() {
+        let mut events = (1..=64).map(turn_ended).collect::<Vec<_>>();
+        events.push(assistant(65, &[("x", "lookup")]));
+        events.push(step(66));
+        events.push(started(67, "x"));
+        let in_flight = inspect(&events);
+        assert!(in_flight.interrupted);
+        assert_eq!(in_flight.step, 1);
+        assert_eq!(in_flight.turns, 64);
+        assert_eq!(in_flight.unsettled[0].call_id, "x");
+        assert!(in_flight.unsettled[0].started);
+
+        events.push(settled(68, "x"));
+        events.push(turn_ended(69));
+        events.push(LogEvent::new(
+            70,
+            EventBody::SessionEnded {
+                reason: "done".into(),
+            },
+        ));
+        let finished = inspect(&events);
+        assert!(!finished.interrupted);
+        assert_eq!(finished.step, 1);
+        assert_eq!(finished.turns, 65);
+        assert!(finished.unsettled.is_empty());
     }
 
     #[test]

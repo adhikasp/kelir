@@ -58,9 +58,11 @@ pub fn fold_with_budget(
     image_budget: u64,
 ) -> Result<Folded, String> {
     let mut folded = Folded::default();
-    // Which images stay as pixels is decided over the whole range before anything renders: the
-    // budget is spent newest-first, so an earlier image's fate depends on the later ones.
-    let kept = kept_images(events, session_dir, image_budget);
+    // Replay callers can supply events out of order. Render and budget against
+    // the same stable sequence order, even for a transcript built from ranges.
+    let mut ordered: Vec<&LogEvent> = events.iter().collect();
+    ordered.sort_by_key(|event| event.seq);
+    let kept = kept_images(&ordered, session_dir, image_budget);
     // The system message is frozen in `session_started` and never compacted
     // away, so it is read before the range logic.
     for event in events {
@@ -85,10 +87,6 @@ pub fn fold_with_budget(
     rules.sort_by_key(|rule| rule.seq);
     let (standing, cutoff) = policy::standing_by_cutoff(&rules);
 
-    // The log is normally in seq order; a transcript builder may hand in a
-    // later `compacted` event beside an earlier range, so order it here.
-    let mut ordered: Vec<&LogEvent> = events.iter().collect();
-    ordered.sort_by_key(|event| event.seq);
     // Every raw event that survives is strictly beyond every standing
     // cutoff. Emit the summaries first, in cutoff order, then the raw tail.
     if !standing.is_empty() {
@@ -177,9 +175,9 @@ pub fn compaction_message(summary: &str) -> String {
 /// Which attachment events still go as pixels: the newest ones whose bytes fit the budget. An image
 /// that does not fit is rendered as a line naming the file, which is the same pointer `kelir view`
 /// resolves, so the model can open it again when it is the one it needs.
-fn kept_images(events: &[LogEvent], session_dir: &Path, budget: u64) -> HashSet<u64> {
-    let mut kept = HashSet::new();
-    let mut spent = 0u64;
+fn kept_images(events: &[&LogEvent], session_dir: &Path, budget: u64) -> HashSet<u64> {
+    let mut sizes = Vec::new();
+    let mut seqs = Vec::new();
     for event in events.iter().rev() {
         let EventBody::Source {
             kind, name, path, ..
@@ -190,19 +188,19 @@ fn kept_images(events: &[LogEvent], session_dir: &Path, budget: u64) -> HashSet<
         if kind != "attachment" {
             continue;
         }
-        let rel = path.clone().unwrap_or_else(|| name.clone());
-        let Ok(meta) = std::fs::metadata(session_dir.join(&rel)) else {
-            // A missing file must still fail the fold the way it always did, not turn into a note:
-            // a silently truncated context is worse than an error an operator can see.
-            kept.insert(event.seq);
-            continue;
-        };
-        if let Some(next) = policy::spend_image_budget(spent, meta.len(), budget) {
-            spent = next;
-            kept.insert(event.seq);
-        }
+        let rel = path.as_ref().unwrap_or(name);
+        // Missing files still fail in render rather than turning into a note.
+        sizes.push(
+            std::fs::metadata(session_dir.join(rel))
+                .ok()
+                .map(|meta| meta.len()),
+        );
+        seqs.push(event.seq);
     }
-    kept
+    seqs.into_iter()
+        .zip(policy::select_images(&sizes, budget))
+        .filter_map(|(seq, keep)| keep.then_some(seq))
+        .collect()
 }
 
 fn render(
@@ -557,6 +555,16 @@ mod tests {
         // Room for two of the three: the newest two stay, the first becomes a line.
         let folded = fold_with_budget(&events, &dir, 8_000).unwrap();
         assert_eq!(folded.image_notes, 1);
+        let mut shuffled = events.clone();
+        shuffled.swap(1, 3);
+        let replayed = fold_with_budget(&shuffled, &dir, 8_000).unwrap();
+        assert_eq!(replayed.image_notes, folded.image_notes);
+        assert_eq!(
+            serde_json::to_value(replayed.request_messages()).unwrap(),
+            serde_json::to_value(folded.request_messages()).unwrap(),
+            "image selection must depend on journal sequence, not input slice order",
+        );
+
         let images: Vec<_> = folded
             .messages
             .iter()

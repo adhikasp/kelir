@@ -149,3 +149,91 @@ verus */
     }
     Some(spent + blocks * 4)
 }
+
+/* verus
+pub(super) open spec fn image_cost(bytes: u64) -> int {
+    ((bytes as int + 2) / 3) * 4
+}
+
+pub(super) open spec fn image_trace(
+    sizes: Seq<Option<u64>>, budget: u64, keep: Seq<bool>, spend: Seq<u64>,
+) -> bool {
+    &&& keep.len() <= sizes.len()
+    &&& spend.len() == keep.len() + 1
+    &&& spend[0] == 0
+    &&& forall|j: int| 0 <= j <= keep.len() ==> #[trigger] spend[j] <= budget
+    &&& forall|j: int| 0 <= j < keep.len() ==> match sizes[j] {
+        None => (#[trigger] keep[j]) && spend[j + 1] == spend[j],
+        Some(bytes) => {
+            let next = spend[j] as int + image_cost(bytes);
+            ((#[trigger] keep[j]) == (next <= budget))
+                && spend[j + 1] as int == if keep[j] { next } else { spend[j] as int }
+        },
+    }
+}
+verus */
+
+// Greedy newest-first allocation. Unknown sizes do not spend budget, but
+// remain selected so the renderer sees and reports the missing file.
+#[rustfmt::skip]
+pub(super) fn select_images(sizes: &[Option<u64>], budget: u64) -> /* verus (selected: verus */ Vec<bool> /* verus ) verus */
+/* verus
+    ensures
+        selected@.len() == sizes@.len(),
+        exists|spend: Seq<u64>| #[trigger] image_trace(sizes@, budget, selected@, spend),
+verus */
+{
+    let mut keep = Vec::with_capacity(sizes.len());
+    let mut spent = 0u64;
+    let mut i = 0;
+    /* verus let ghost mut spend = seq![0u64]; verus */
+    while i < sizes.len()
+    /* verus
+        invariant i == keep@.len(), i <= sizes@.len(),
+            image_trace(sizes@, budget, keep@, spend), spend[i as int] == spent,
+        decreases sizes@.len() - i,
+    verus */
+    {
+        /* verus
+        let ghost prev_keep = keep@;
+        let ghost prev_spend = spend;
+        verus */
+        let selected = match sizes[i] {
+            None => true,
+            Some(bytes) => match spend_image_budget(spent, bytes, budget) {
+                Some(next) => {
+                    spent = next;
+                    true
+                }
+                None => false,
+            },
+        };
+        keep.push(selected);
+        /* verus
+        proof { spend = prev_spend.push(spent); }
+        assert forall|j: int| 0 <= j <= i implies #[trigger] spend[j] <= budget by {
+            assert(spend[j] == prev_spend[j]);
+        }
+        assert forall|j: int| 0 <= j <= i implies match sizes@[j] {
+            None => (#[trigger] keep@[j]) && spend[j + 1] == spend[j],
+            Some(bytes) => {
+                let next = spend[j] as int + image_cost(bytes);
+                ((#[trigger] keep@[j]) == (next <= budget))
+                    && spend[j + 1] as int == if keep@[j] { next } else { spend[j] as int }
+            },
+        } by {
+            if j < i {
+                assert(keep@[j] == prev_keep[j]);
+                assert(spend[j + 1] == prev_spend[j + 1]);
+            }
+        }
+        verus */
+        i += 1;
+    }
+    /* verus
+    assert(exists|witness: Seq<u64>| #[trigger] image_trace(sizes@, budget, keep@, witness)) by {
+        assert(image_trace(sizes@, budget, keep@, spend));
+    }
+    verus */
+    keep
+}
