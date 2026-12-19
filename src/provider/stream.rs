@@ -155,6 +155,42 @@ impl Assembler {
             .collect()
     }
 
+    pub(super) fn mark_response_call(&mut self, index: usize, id: &str, name: &str) {
+        let at = policy::find_or_insert(&mut self.calls, index, ToolAcc::default());
+        self.calls[at].payload.id.push_str(id);
+        self.calls[at].payload.name.push_str(name);
+    }
+
+    pub(super) fn has_tool_calls(&self) -> bool {
+        !self.calls.is_empty()
+    }
+
+    pub(super) fn response_tool_markers(&self) -> impl Iterator<Item = (usize, &str, &str)> {
+        self.calls.iter().map(|slot| {
+            (
+                slot.index,
+                slot.payload.id.as_str(),
+                slot.payload.name.as_str(),
+            )
+        })
+    }
+
+    pub(super) fn set_response_calls<'a>(
+        &mut self,
+        calls: impl Iterator<Item = (usize, &'a str, &'a str, &'a str)>,
+    ) {
+        self.calls = calls
+            .map(|(index, id, name, arguments)| policy::Slot {
+                index,
+                payload: ToolAcc {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    arguments: arguments.to_owned(),
+                },
+            })
+            .collect();
+    }
+
     pub fn has_content(&self) -> bool {
         !self.text.is_empty() || !self.reasoning.is_empty() || !self.calls.is_empty()
     }

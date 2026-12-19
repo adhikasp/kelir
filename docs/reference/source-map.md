@@ -77,6 +77,7 @@ check requires exactly one row for every Rust file under src.
 | `src/provider/mod.rs` | API client for Chat Completions and ChatGPT plan Responses |
 | `src/provider/chat.rs` | chat messages in the Chat Completions shape |
 | `src/provider/responses.rs` | ChatGPT plan Responses request and streaming adapter |
+| `src/provider/responses/policy.rs` | proved completion order |
 | `src/provider/tests/chatgpt_transport.rs` | authenticated Responses HTTP fixtures |
 | `src/provider/siwc.rs` | ChatGPT authentication lifecycle |
 | `src/provider/siwc/exchange.rs` | OAuth token exchange and machine-readable refresh errors |

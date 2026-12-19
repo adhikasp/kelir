@@ -1,6 +1,8 @@
 //! ChatGPT-plan inference through the public Responses endpoint. The session
 //! continues to own its history and tool execution; this module only maps wire formats.
 
+mod policy;
+
 use serde_json::{Value, json};
 
 use super::ProviderError;
@@ -108,7 +110,9 @@ pub(super) fn feed_event(assembler: &mut Assembler, event: &SseEvent) -> Result<
         Some("response.output_item.added") if value["item"]["type"] == "function_call" => {
             let item = &value["item"];
             let (Some(index), Some(id), Some(name)) = (
-                value["output_index"].as_u64(),
+                value["output_index"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok()),
                 item["call_id"].as_str().filter(|s| !s.is_empty()),
                 item["name"].as_str().filter(|s| !s.is_empty()),
             ) else {
@@ -120,9 +124,7 @@ pub(super) fn feed_event(assembler: &mut Assembler, event: &SseEvent) -> Result<
             };
             // Remember that a call started so an interrupted stream is not resent.
             // The terminal response is authoritative for the complete arguments.
-            assembler.feed_json(&json!({"choices":[{"delta":{"tool_calls":[
-                {"index":index,"id":id,"function":{"name":name}}
-            ]}}]}));
+            assembler.mark_response_call(index, id, name);
         }
         Some("response.completed") => complete(assembler, &value["response"])?,
         Some("response.failed" | "error") => {
@@ -150,12 +152,12 @@ pub(super) fn feed_event(assembler: &mut Assembler, event: &SseEvent) -> Result<
 
 fn complete(assembler: &mut Assembler, response: &Value) -> Result<(), ProviderError> {
     let mut final_text = String::new();
-    let mut calls = Vec::new();
     let output = response["output"]
         .as_array()
         .ok_or_else(|| stream_error(assembler, "Responses completion omitted its output", true))?;
-    for (index, item) in output.iter().enumerate() {
-        match item["type"].as_str() {
+    let mut items = Vec::with_capacity(output.len());
+    for item in output {
+        let entry = match item["type"].as_str() {
             Some("function_call") => {
                 let (Some(id), Some(name), Some(arguments)) = (
                     item["call_id"].as_str().filter(|s| !s.is_empty()),
@@ -168,9 +170,11 @@ fn complete(assembler: &mut Assembler, response: &Value) -> Result<(), ProviderE
                         false,
                     ));
                 };
-                calls.push(json!({
-                    "index":index,"id":id,"function":{"name":name,"arguments":arguments}
-                }));
+                Some(policy::Terminal {
+                    id: id.as_bytes(),
+                    name: name.as_bytes(),
+                    payload: (id, name, arguments),
+                })
             }
             Some("message") => {
                 for part in item["content"].as_array().into_iter().flatten() {
@@ -183,9 +187,26 @@ fn complete(assembler: &mut Assembler, response: &Value) -> Result<(), ProviderE
                         final_text.push_str(text);
                     }
                 }
+                None
             }
-            _ => {}
-        }
+            _ => None,
+        };
+        items.push(entry);
+    }
+    let markers: Vec<_> = assembler
+        .response_tool_markers()
+        .map(|(index, id, name)| policy::Marker {
+            index,
+            id: id.as_bytes(),
+            name: name.as_bytes(),
+        })
+        .collect();
+    if !policy::matches_markers(&markers, &items) {
+        return Err(stream_error(
+            assembler,
+            "Responses completion disagreed with a started function call",
+            false,
+        ));
     }
     // A terminal frame can supply text that was not separately sent as a delta.
     // Never replace text already delivered to the UI while tracking live byte offsets.
@@ -198,59 +219,12 @@ fn complete(assembler: &mut Assembler, response: &Value) -> Result<(), ProviderE
             false,
         ));
     }
-    // Fill in-progress markers from the authoritative terminal output. Output
-    // indices are global (including text and reasoning), not tool ordinals.
-    let started = assembler.tool_calls();
-    if started.is_empty() {
-        assembler.feed_json(&json!({"choices":[{"delta":{"tool_calls":calls}}]}));
-    } else {
-        let mut delta = Vec::new();
-        for call in &calls {
-            let id = call["id"].as_str().unwrap_or_default();
-            let existing = started.iter().find(|existing| existing.id == id);
-            if let Some(existing) = existing {
-                if Some(existing.name.as_str()) != call["function"]["name"].as_str() {
-                    return Err(stream_error(
-                        assembler,
-                        "Responses function name changed during completion",
-                        false,
-                    ));
-                }
-                delta.push(json!({"index": call["index"], "function":{"arguments": call["function"]["arguments"]}}));
-            } else {
-                delta.push(call.clone());
-            }
-        }
-        if started
-            .iter()
-            .any(|existing| !calls.iter().any(|call| call["id"] == existing.id))
-        {
-            return Err(stream_error(
-                assembler,
-                "Responses completion omitted a started function call",
-                false,
-            ));
-        }
-        assembler.feed_json(&json!({"choices":[{"delta":{"tool_calls":delta}}]}));
-        let assembled = assembler.tool_calls();
-        if assembled.len() != calls.len()
-            || assembled.iter().zip(&calls).any(|(actual, expected)| {
-                expected["id"] != actual.id
-                    || expected["function"]["name"] != actual.name
-                    || expected["function"]["arguments"]
-                        .as_str()
-                        .map(super::chat::parse_arguments)
-                        .as_ref()
-                        != Some(&actual.args)
-            })
-        {
-            return Err(stream_error(
-                assembler,
-                "Responses completion rearranged function calls",
-                false,
-            ));
-        }
-    }
+    // Output indices are global, including non-tool slots. The validated
+    // terminal items are authoritative, so install them once in wire order.
+    assembler.set_response_calls(items.into_iter().enumerate().filter_map(|(index, item)| {
+        let (id, name, arguments) = item?.payload;
+        Some((index, id, name, arguments))
+    }));
 
     if let Some(usage) = response["usage"].as_object() {
         let count = |key: &str| usage.get(key).and_then(Value::as_u64).unwrap_or_default();
@@ -265,10 +239,10 @@ fn complete(assembler: &mut Assembler, response: &Value) -> Result<(), ProviderE
         });
     }
     assembler.finish_reason = Some(
-        if calls.is_empty() {
-            "stop"
-        } else {
+        if assembler.has_tool_calls() {
             "tool_calls"
+        } else {
+            "stop"
         }
         .into(),
     );
@@ -306,7 +280,7 @@ fn response_error(assembler: &Assembler, error: &Value) -> ProviderError {
         ),
         _ => ProviderError::new("ChatGPT Responses request failed", false),
     };
-    if !assembler.tool_calls().is_empty() {
+    if assembler.has_tool_calls() {
         result.tool_call_started = true;
         result.retryable = false;
     }
@@ -314,7 +288,7 @@ fn response_error(assembler: &Assembler, error: &Value) -> ProviderError {
 }
 
 fn stream_error(assembler: &Assembler, message: &str, retryable: bool) -> ProviderError {
-    let tool_call_started = !assembler.tool_calls().is_empty();
+    let tool_call_started = assembler.has_tool_calls();
     let mut result = ProviderError::new(message, retryable && !tool_call_started);
     result.tool_call_started = tool_call_started;
     result
@@ -432,6 +406,73 @@ mod tests {
             ),
             (12, 3, 8)
         );
+    }
+
+    #[test]
+    fn sparse_started_markers_and_new_terminal_calls_keep_wire_order() {
+        let mut assembler = Assembler::new(None);
+        for (index, id, name) in [(3, "last", "edit"), (1, "first", "bash")] {
+            event(
+                &mut assembler,
+                json!({"type":"response.output_item.added","output_index":index,
+                "item":{"type":"function_call","call_id":id,"name":name}}),
+            )
+            .unwrap();
+        }
+        event(
+            &mut assembler,
+            json!({"type":"response.completed","response":{"output":[
+                {"type":"message","content":[{"type":"output_text","text":"Done"}]},
+                {"type":"function_call","call_id":"first","name":"bash","arguments":"{\"x\":1}"},
+                {"type":"function_call","call_id":"middle","name":"read","arguments":"{\"x\":2}"},
+                {"type":"function_call","call_id":"last","name":"edit","arguments":"{\"x\":3}"}
+            ]}}),
+        )
+        .unwrap();
+        let calls = assembler.tool_calls();
+        assert_eq!(
+            calls.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
+            ["first", "middle", "last"]
+        );
+        assert_eq!(calls[2].args, json!({"x":3}));
+        assert!(assembler.done);
+    }
+
+    #[test]
+    fn completion_cannot_move_rename_or_remove_started_calls() {
+        let call = json!({"type":"function_call","call_id":"known","name":"edit","arguments":"{}"});
+        let message =
+            json!({"type":"message","content":[{"type":"output_text","text":"hello world"}]});
+        let renamed =
+            json!({"type":"function_call","call_id":"known","name":"other","arguments":"{}"});
+        for output in [
+            json!([call, message]),
+            json!([message, renamed]),
+            json!([message]),
+        ] {
+            let mut assembler = Assembler::new(None);
+            event(
+                &mut assembler,
+                json!({"type":"response.output_text.delta","delta":"hello"}),
+            )
+            .unwrap();
+            assert_eq!(assembler.take_pending(), [Delta::Text("hello".into())]);
+            event(
+                &mut assembler,
+                json!({"type":"response.output_item.added","output_index":1,
+                "item":{"type":"function_call","call_id":"known","name":"edit"}}),
+            )
+            .unwrap();
+            let error = event(
+                &mut assembler,
+                json!({"type":"response.completed","response":{"output":output}}),
+            )
+            .unwrap_err();
+            assert!(error.tool_call_started);
+            assert!(!error.retryable && !assembler.done);
+            assert_eq!(assembler.text, "hello");
+            assert!(assembler.take_pending().is_empty());
+        }
     }
 
     #[test]
