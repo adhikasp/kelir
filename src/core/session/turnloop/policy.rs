@@ -76,3 +76,46 @@ verus */
         _ => Decision::Continue,
     }
 }
+
+pub(super) enum Admission {
+    Paused(u32),
+    TurnExhausted,
+    SessionExhausted,
+    Ready { turn_steps: u32, journal_step: u32 },
+}
+
+// Admit one logical step, not one network retry. The journal ID is reserved
+// here but the caller only advances it once the request is ready to record.
+#[rustfmt::skip]
+pub(super) fn admit_step(turn_steps: u32, journal_step: u32, cap: Option<u32>) -> /* verus (admission: verus */ Admission /* verus ) verus */
+/* verus
+    ensures
+        if reached(turn_steps, cap) {
+            admission == Admission::Paused(cap.unwrap())
+        } else if turn_steps == u32::MAX {
+            admission == Admission::TurnExhausted
+        } else if journal_step == u32::MAX {
+            admission == Admission::SessionExhausted
+        } else {
+            match admission {
+                Admission::Ready { turn_steps: next_turn, journal_step: next_journal } =>
+                    next_turn as int == turn_steps as int + 1 &&
+                    next_journal as int == journal_step as int + 1 &&
+                    (cap.is_some() ==> next_turn <= cap.unwrap()),
+                _ => false,
+            }
+        },
+verus */
+{
+    match cap {
+        Some(limit) if turn_steps >= limit => return Admission::Paused(limit),
+        _ => {}
+    }
+    if turn_steps == u32::MAX {
+        return Admission::TurnExhausted;
+    }
+    if journal_step == u32::MAX {
+        return Admission::SessionExhausted;
+    }
+    Admission::Ready { turn_steps: turn_steps + 1, journal_step: journal_step + 1 }
+}

@@ -25,17 +25,28 @@ impl Session {
         self.run.turn_steps = 0;
         self.gates_do(|gates, _| gates.reset_turn());
         loop {
-            // An explicit cap counts the steps of *this* turn: reaching it pauses the turn (the work so far is
-            // kept, and the next message opens a new turn with a fresh count).
-            if let Some(cap) = self.cfg.max_steps
-                && self.run.turn_steps >= cap
-            {
-                return Ok(TurnEnd::Paused(PauseReport::steps(cap)));
-            }
-            self.run.turn_steps += 1;
+            // A per-turn cap pauses without discarding progress.
+            let journal_step =
+                match policy::admit_step(self.run.turn_steps, self.run.step, self.cfg.max_steps) {
+                    policy::Admission::Paused(cap) => {
+                        return Ok(TurnEnd::Paused(PauseReport::steps(cap)));
+                    }
+                    policy::Admission::TurnExhausted => {
+                        return Err("Turn step limit exhausted.".into());
+                    }
+                    policy::Admission::SessionExhausted => {
+                        return Err("Session step limit exhausted. Start a new session.".into());
+                    }
+                    policy::Admission::Ready {
+                        turn_steps,
+                        journal_step,
+                    } => {
+                        self.run.turn_steps = turn_steps;
+                        journal_step
+                    }
+                };
 
-            // ---------------------------------------------------- before_step A metadata fetch that ran beside
-            // the session is applied here: this is the first boundary that reads the window, so the list has had
+            // Apply metadata before this boundary reads the provider window.
             let Self {
                 log:
                     Log {
@@ -85,13 +96,11 @@ impl Session {
                 return Ok(end);
             }
 
-            // Compaction applies here and nowhere else: after the previous batch settled, before the next request,
-            // never between a tool call and its result.
+            // Compact only between a settled batch and the next request.
             if let Some(end) = self.maybe_compact(rx).await? {
                 return Ok(end);
             }
-            // Sources edited on disk while the turn ran: one `source` message
-            // each, at the tail. Never a system rewrite.
+            // Append changed sources without rewriting the system prompt.
             {
                 let Self {
                     log:
@@ -143,21 +152,19 @@ impl Session {
             self.refresh_expiring_key();
 
             let folded = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
-            // Ask for several calls in one message when the provider says the model takes them, or (cold or slow
-            // list) when the model's family is known to; the loop already runs a batch concurrently and appends
+            // Use the provider's known parallel-call capability.
             let request = self.step_request(&folded.request_messages());
             let request_text = serde_json::to_string(&request.body).unwrap_or_default();
-            // What this request weighs on the wire: the byte trigger compares this, because an image
-            // costs almost no tokens and a lot of bytes.
+            // Compaction needs actual wire bytes, especially for images.
             self.compact.last_request_bytes = Some(request_text.len() as u64);
-            self.run.step += 1;
-            let step = self.run.step;
+            let step = journal_step;
             self.record(EventBody::StepStarted {
                 step,
                 provider: self.provider.provider_name.clone(),
                 model: self.provider.model.clone(),
                 request_hash: crate::util::fnv1a64_hex(request_text.as_bytes()),
             })?;
+            self.run.step = step;
 
             let assembler = match self.stream(rx, RequestFor::Step, false).await? {
                 StreamEnd::Assembled(assembler) => assembler,
@@ -199,17 +206,14 @@ impl Session {
                     }),
             })?;
             if let Some(usage) = &assembler.usage {
-                // The size of the context the provider just saw: what the auto
-                // trigger compares to the window.
+                // The auto-compaction trigger compares usage to the window.
                 self.compact.last_prompt_tokens = Some(usage.prompt_tokens);
                 self.note_warnings();
             }
-            // Even a turn that ends up stopped keeps the last thing the model
-            // said in `turn_ended.final_text`.
+            // Keep the last reply even when the turn eventually stops.
             self.run.final_text = text.clone();
             self.sync();
-            // Documented test hook: die where a crash would leave the log
-            // between an assistant message and its tool calls.
+            // Test durability between the assistant event and tool execution.
             crash_at("usage");
 
             if !self.out.json && self.out.echo_assistant && !text.is_empty() {
@@ -219,8 +223,7 @@ impl Session {
 
             if calls.is_empty() {
                 self.run.final_text = text;
-                // ------------------------------------------------------ turn_end A gate can send the model back once
-                // per turn with a reason, or replace the final text.
+                // The turn-end gate may request one retry or replace the reply.
                 if self
                     .features
                     .gates
@@ -278,8 +281,7 @@ impl Session {
         }
     }
 
-    /// A 400 that names one of the capability fields kelir added: remove it from the request being retried
-    /// and remember it, so no later request in this session pays the same 400.
+    /// Drop a rejected optional field for this retry and subsequent requests.
     pub(crate) fn drop_refused_field(
         &mut self,
         request: &mut provider::BuiltRequest,

@@ -551,3 +551,69 @@ async fn a_human_compact_keeps_the_task_and_human_messages_verbatim() {
         requests[2].messages()[0]["content"]
     );
 }
+
+#[tokio::test]
+async fn resuming_at_the_largest_step_reports_exhaustion_without_a_request() {
+    let mock = Mock::start(vec![
+        Reply::Sse(sse(&text_turn("first answer", 0))),
+        Reply::Sse(sse(&text_turn("last answer", 0))),
+    ])
+    .await;
+    let sandbox = Sandbox::new("");
+    let first = sandbox
+        .kelir(&mock.base_url(), &["run", "--json", "first task"], &[])
+        .await;
+    assert_eq!(first.code, 0, "stderr: {}", first.stderr);
+    let id = sandbox.only_session();
+    let path = sandbox.session_dir(&id).join("events.jsonl");
+    let mut events = sandbox.log(&id);
+    for event in &mut events {
+        if event.get("step").and_then(Value::as_u64) == Some(1) {
+            event["step"] = json!(u32::MAX - 1);
+        }
+    }
+    std::fs::write(
+        path,
+        events
+            .into_iter()
+            .map(|event| format!("{event}\n"))
+            .collect::<String>(),
+    )
+    .unwrap();
+
+    let last = sandbox
+        .kelir(
+            &mock.base_url(),
+            &["run", "--json", "--resume", &id, "last task"],
+            &[],
+        )
+        .await;
+    assert_eq!(last.code, 0, "stderr: {}", last.stderr);
+
+    let exhausted = sandbox
+        .kelir(
+            &mock.base_url(),
+            &["run", "--json", "--resume", &id, "one more task"],
+            &[],
+        )
+        .await;
+    assert_eq!(exhausted.code, 1, "stderr: {}", exhausted.stderr);
+    assert!(
+        exhausted.stderr.contains("Session step limit exhausted"),
+        "stderr: {}",
+        exhausted.stderr
+    );
+    assert_eq!(mock.request_count(), 2);
+    let log = sandbox.log(&id);
+    assert_eq!(
+        events_of(&log, "step_started")
+            .iter()
+            .map(|event| event["step"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [u64::from(u32::MAX) - 1, u64::from(u32::MAX)],
+    );
+    assert_eq!(
+        events_of(&log, "turn_ended").last().unwrap()["outcome"],
+        "error"
+    );
+}
