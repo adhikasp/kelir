@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::config::Config;
 use crate::log::event::{EventBody, LogEvent};
+use crate::util::bounds::token_sum;
 
 /// Everything `observe` knows, before it is printed.
 pub struct Observed {
@@ -239,8 +240,8 @@ fn cache_stats(events: &[LogEvent]) -> CacheStats {
         if let Some(usage) = event.body.usage()
             && usage.kind.is_none()
         {
-            stats.prompt_tokens += usage.prompt_tokens;
-            stats.cached_tokens += usage.cached_tokens;
+            stats.prompt_tokens = token_sum(stats.prompt_tokens, usage.prompt_tokens);
+            stats.cached_tokens = token_sum(stats.cached_tokens, usage.cached_tokens);
             stats.last_prompt = usage.prompt_tokens;
             stats.last_cached = usage.cached_tokens;
         }

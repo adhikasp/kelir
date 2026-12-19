@@ -6,7 +6,10 @@ use std::collections::BTreeSet;
 
 use serde_json::{Value, json};
 
-use crate::{log::event::EventBody, util::bounds::token_sum};
+use crate::{
+    log::event::{EventBody, Usage},
+    util::bounds::{TokenCounts, account_usage, token_sum},
+};
 
 /// The prompt size above which the session warns (`warn_prompt_tokens`).
 pub const DEFAULT_WARN_PROMPT_TOKENS: u64 = 150_000;
@@ -16,6 +19,17 @@ pub struct LastUsage {
     pub prompt: u64,
     pub cached: u64,
     pub completion: u64,
+}
+
+impl From<&Usage> for TokenCounts {
+    fn from(usage: &Usage) -> Self {
+        Self {
+            prompt: usage.prompt_tokens,
+            completion: usage.completion_tokens,
+            cached: usage.cached_tokens,
+            written: usage.cache_write_tokens,
+        }
+    }
 }
 
 /// The most recent `error` event.
@@ -95,21 +109,27 @@ impl Tally {
             EventBody::Assistant { .. } | EventBody::StepUsage(_)
                 if let Some(usage) = body.usage() =>
             {
-                self.prompt = token_sum(self.prompt, usage.prompt_tokens);
-                self.completion = token_sum(self.completion, usage.completion_tokens);
-                self.cached = token_sum(self.cached, usage.cached_tokens);
-                self.cache_write = token_sum(self.cache_write, usage.cache_write_tokens);
+                let before = TokenCounts {
+                    prompt: self.prompt,
+                    completion: self.completion,
+                    cached: self.cached,
+                    written: self.cache_write,
+                };
+                let (total, primary) = account_usage(before, usage.into(), usage.kind.is_none());
+                self.prompt = total.prompt;
+                self.completion = total.completion;
+                self.cached = total.cached;
+                self.cache_write = total.written;
                 if let Some(cost) = usage.cost_usd {
                     self.cost_usd = Some(self.cost_usd.unwrap_or(0.0) + cost);
                     self.cost_requests += 1;
                 }
-                // A summary is not a step, and not the context the next request carries.
-                if usage.kind.is_none() {
+                if let Some(primary) = primary {
                     self.requests += 1;
                     self.last = Some(LastUsage {
-                        prompt: usage.prompt_tokens,
-                        cached: usage.cached_tokens,
-                        completion: usage.completion_tokens,
+                        prompt: primary.prompt,
+                        cached: primary.cached,
+                        completion: primary.completion,
                     });
                     self.last_usage_seq = seq;
                 }

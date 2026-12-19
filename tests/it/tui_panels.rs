@@ -349,3 +349,78 @@ async fn a_queued_follow_up_is_a_user_message_and_is_not_echoed_twice() {
         "{text}"
     );
 }
+
+#[test]
+fn provider_usage_replay_does_not_overflow_the_tui() {
+    use kelir::log::event::{EventBody, LogEvent, Usage};
+    use kelir::provider::usage::{Tally, Warn};
+    use kelir::tui::View;
+
+    let (mut app, _) = workspace();
+    let events: Vec<_> = [u64::MAX - 1, 4]
+        .into_iter()
+        .enumerate()
+        .map(|(index, count)| {
+            LogEvent::new(
+                index as u64 + 1,
+                EventBody::StepUsage(Usage {
+                    prompt_tokens: count,
+                    completion_tokens: count,
+                    cached_tokens: count,
+                    cache_write_tokens: count,
+                    cost_usd: None,
+                    allowance: None,
+                    kind: None,
+                }),
+            )
+        })
+        .collect();
+    for event in &events {
+        app.apply(View::Log(event.clone()));
+    }
+    let replayed = Tally::from_events(&events, Warn::default());
+    assert_eq!(app.status.prompt_tokens, u64::MAX);
+    assert_eq!(app.status.prompt_tokens, replayed.prompt);
+    assert_eq!(app.status.completion_tokens, replayed.completion);
+    assert_eq!(app.status.cached_tokens, replayed.cached);
+    assert_eq!(replayed.cache_write, u64::MAX);
+    assert_eq!(app.status.last_prompt_tokens, 4);
+}
+
+#[test]
+fn auxiliary_usage_does_not_replace_the_primary_prompt_in_tui_state() {
+    use kelir::log::event::{EventBody, LogEvent, Usage};
+    use kelir::provider::usage::{Tally, Warn};
+    use kelir::tui::View;
+
+    let (mut app, _) = workspace();
+    let events: Vec<_> = [
+        (80_000, None),
+        (12_000, Some("compact")),
+        (800, Some("gate")),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (prompt, kind))| {
+        LogEvent::new(
+            index as u64 + 1,
+            EventBody::StepUsage(Usage {
+                prompt_tokens: prompt,
+                completion_tokens: 10,
+                cached_tokens: 0,
+                cache_write_tokens: 0,
+                cost_usd: None,
+                allowance: None,
+                kind: kind.map(String::from),
+            }),
+        )
+    })
+    .collect();
+    for event in &events {
+        app.apply(View::Log(event.clone()));
+    }
+    let replayed = Tally::from_events(&events, Warn::default());
+    assert_eq!(app.status.prompt_tokens, 92_800);
+    assert_eq!(app.status.prompt_tokens, replayed.prompt);
+    assert_eq!(app.status.last_prompt_tokens, replayed.last.unwrap().prompt);
+}

@@ -114,3 +114,38 @@ async fn observe_names_an_unknown_session() {
     assert_eq!(out.code, 1, "{}", out.stderr);
     assert!(out.stdout.is_empty());
 }
+
+#[tokio::test]
+async fn observe_keeps_cache_statistics_readable_after_large_usage_counts() {
+    let reply = |text, usage| Reply::Sse(sse(&[delta(text), finish("stop"), usage]));
+    let mock = Mock::start(vec![
+        reply("first", usage_chunk(u64::MAX, 0, u64::MAX, 0)),
+        reply("second", usage_chunk(1, 0, 1, 0)),
+    ])
+    .await;
+    let mut live = LiveSession::start(
+        &mock,
+        &["run", "--keep", "--json", "first prompt"],
+        "compact_keep = 100\n",
+    )
+    .await;
+    assert_eq!(live.wait_for("turn_ended").await["outcome"], "done");
+    let send = live.ctl(&["say", "new prompt"]).await;
+    assert_eq!(send.code, 0, "{}", send.stderr);
+    assert_eq!(live.wait_for("turn_ended").await["outcome"], "done");
+    assert_eq!(mock.request_count(), 2);
+
+    let sandbox = Sandbox::from_live(&live);
+    let observed = sandbox
+        .kelir(&mock.base_url(), &["observe", &live.id], &[])
+        .await;
+    assert_eq!(observed.code, 0, "{}", observed.stderr);
+    assert!(
+        observed
+            .stdout
+            .contains("cache: 100% overall, 100% on the last step"),
+        "{}",
+        observed.stdout
+    );
+    let _ = live.end().await;
+}
