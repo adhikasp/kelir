@@ -31,3 +31,35 @@ fn a_late_process_can_only_be_stopped_with_an_existing_pending_deadline() {
     assert!(!force_pending(&mut slot, "settled"));
     assert_eq!(slot.forced, Some("late process"));
 }
+
+#[test]
+fn publishing_preserves_terminal_result_and_stop_precedence() {
+    for completed in [None, Some(42)] {
+        for forced in [None, Some("stop this call")] {
+            for batch_stop in [None, Some("stop the batch")] {
+                let slot = Slot {
+                    result: completed,
+                    forced,
+                    deadline: Some(17),
+                };
+                match into_report(slot, batch_stop.as_ref()) {
+                    Report::Forced(reason, result) => {
+                        assert_eq!(Some(reason), forced);
+                        assert_eq!(result, completed);
+                    }
+                    Report::Finished(result) => {
+                        assert!(forced.is_none());
+                        assert_eq!(Some(result), completed);
+                    }
+                    Report::Skipped(reason) => {
+                        assert!(forced.is_none() && completed.is_none());
+                        assert_eq!(Some(*reason), batch_stop);
+                    }
+                    Report::Missing => {
+                        assert!(forced.is_none() && completed.is_none() && batch_stop.is_none());
+                    }
+                }
+            }
+        }
+    }
+}

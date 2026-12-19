@@ -102,3 +102,32 @@ verus */
     }
     false
 }
+
+pub(super) enum Report<'a, T, R> {
+    Finished(T),
+    Forced(R, Option<T>),
+    Skipped(&'a R),
+    Missing,
+}
+
+// One consumed slot yields one report. Running calls retain their first
+// stop reason, even if an ordinary completion won the worker race.
+#[rustfmt::skip]
+pub(super) fn into_report<'a, T, R, D>(slot: Slot<T, R, D>, batch_stop: Option<&'a R>) -> /* verus (report: verus */ Report<'a, T, R> /* verus ) verus */
+/* verus
+    ensures report == if let Some(reason) = slot.forced { Report::Forced(reason, slot.result) }
+                      else if let Some(result) = slot.result { Report::Finished(result) }
+                      else if let Some(reason) = batch_stop { Report::Skipped(reason) }
+                      else { Report::Missing },
+verus */
+{
+    if let Some(reason) = slot.forced {
+        Report::Forced(reason, slot.result)
+    } else if let Some(result) = slot.result {
+        Report::Finished(result)
+    } else if let Some(reason) = batch_stop {
+        Report::Skipped(reason)
+    } else {
+        Report::Missing
+    }
+}

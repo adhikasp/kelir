@@ -231,24 +231,10 @@ impl Session {
             }
         }
 
-        // Anything still unsettled is settled by the session: aborted, and
-        // reported as stopped (it ran) or skipped (it never did).
+        // Stop leftover workers before publishing. An unsettled slot gets a
+        // fallback in the same ordered pass as the ordinary results.
         for handle in &handles {
             handle.abort();
-        }
-        for (index, slot) in slots.iter_mut().enumerate() {
-            if slot.result.is_some() {
-                continue;
-            }
-            let outcome = match (&slot.forced, &batch.stopped) {
-                (Some(reason), _) => ToolOutcome::stopped(reason),
-                (None, Some(reason)) => ToolOutcome::skipped(reason),
-                (None, None) => ToolOutcome::error(format!(
-                    "tool task for call {} did not settle (panicked or cancelled)",
-                    index + 1
-                )),
-            };
-            policy::settle(slot, (outcome, Duration::ZERO));
         }
         // Every call of the batch has settled: none is a `stop --call` target
         // any more, and the next batch repopulates the list.
@@ -256,21 +242,30 @@ impl Session {
 
         // Calls that became background jobs, recorded after the whole batch.
         let mut promoted: Vec<String> = Vec::new();
-        for ((dir, call), slot) in plan.iter().zip(slots) {
-            let (mut outcome, elapsed) = slot.result.unwrap_or_else(|| {
-                (
-                    ToolOutcome::error("the call never reported a result"),
-                    Duration::ZERO,
-                )
-            });
-            if let Some(reason) = &slot.forced {
-                // The call was stopped: keep the partial output the model can
-                // still use, and say where the whole of it is.
-                outcome = self.stopped_outcome(dir, reason);
-            }
+        for (index, ((dir, call), slot)) in plan.iter().zip(slots).enumerate() {
+            let (mut outcome, elapsed, may_rewrite) =
+                match policy::into_report(slot, batch.stopped.as_ref()) {
+                    policy::Report::Finished((outcome, elapsed)) => (outcome, elapsed, true),
+                    policy::Report::Forced(reason, result) => (
+                        self.stopped_outcome(dir, &reason),
+                        result.map_or(Duration::ZERO, |(_, duration)| duration),
+                        false,
+                    ),
+                    policy::Report::Skipped(reason) => {
+                        (ToolOutcome::skipped(reason), Duration::ZERO, false)
+                    }
+                    policy::Report::Missing => (
+                        ToolOutcome::error(format!(
+                            "tool task for call {} did not settle (panicked or cancelled)",
+                            index + 1
+                        )),
+                        Duration::ZERO,
+                        true,
+                    ),
+                };
             // `after_tool` gates may replace the result the model reads,
-            // or append a note to it. Only a call that ran and finished.
-            if slot.forced.is_none()
+            // or append a note to it, but never rewrite a forced stop or skip.
+            if may_rewrite
                 && matches!(outcome.outcome.as_str(), "ok" | "error")
                 && self
                     .features
