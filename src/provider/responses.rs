@@ -1,7 +1,7 @@
 //! ChatGPT-plan inference through the public Responses endpoint. The session
 //! continues to own its history and tool execution; this module only maps wire formats.
 
-mod policy;
+pub(super) mod policy;
 
 use serde_json::{Value, json};
 
@@ -124,7 +124,13 @@ pub(super) fn feed_event(assembler: &mut Assembler, event: &SseEvent) -> Result<
             };
             // Remember that a call started so an interrupted stream is not resent.
             // The terminal response is authoritative for the complete arguments.
-            assembler.mark_response_call(index, id, name);
+            if !assembler.mark_response_call(index, id, name) {
+                return Err(stream_error(
+                    assembler,
+                    "Responses stream announced conflicting function calls at one index",
+                    false,
+                ));
+            }
         }
         Some("response.completed") => complete(assembler, &value["response"])?,
         Some("response.failed" | "error") => {
@@ -210,7 +216,7 @@ fn complete(assembler: &mut Assembler, response: &Value) -> Result<(), ProviderE
     }
     // A terminal frame can supply text that was not separately sent as a delta.
     // Never replace text already delivered to the UI while tracking live byte offsets.
-    if final_text.starts_with(&assembler.text) {
+    if policy::is_prefix(assembler.text.as_bytes(), final_text.as_bytes()) {
         assembler.text.push_str(&final_text[assembler.text.len()..]);
     } else {
         return Err(stream_error(
@@ -471,6 +477,53 @@ mod tests {
             assert!(error.tool_call_started);
             assert!(!error.retryable && !assembler.done);
             assert_eq!(assembler.text, "hello");
+            assert!(assembler.take_pending().is_empty());
+        }
+    }
+
+    #[test]
+    fn conflicting_replay_stops_without_changing_the_announced_call() {
+        for (id, name) in [("different", "read"), ("known", "different")] {
+            let mut assembler = Assembler::new(None);
+            event(
+                &mut assembler,
+                json!({"type":"response.output_item.added","output_index":1,
+                "item":{"type":"function_call","call_id":"known","name":"read"}}),
+            )
+            .unwrap();
+            let error = event(
+                &mut assembler,
+                json!({"type":"response.output_item.added","output_index":1,
+                "item":{"type":"function_call","call_id":id,"name":name}}),
+            )
+            .unwrap_err();
+            assert!(error.tool_call_started && !error.retryable && !assembler.done);
+            assert_eq!(
+                assembler.response_tool_markers().collect::<Vec<_>>(),
+                [(1, "known", "read")]
+            );
+        }
+    }
+
+    #[test]
+    fn incompatible_terminal_text_does_not_replace_delivered_unicode_or_set_usage() {
+        for terminal in ["év", "évyé", "éva"] {
+            let mut assembler = Assembler::new(None);
+            event(
+                &mut assembler,
+                json!({"type":"response.output_text.delta","delta":"évä"}),
+            )
+            .unwrap();
+            assert_eq!(assembler.take_pending(), [Delta::Text("évä".into())]);
+            let error = event(
+                &mut assembler,
+                json!({"type":"response.completed","response":{
+                "output":[{"type":"message","content":[{"type":"output_text","text":terminal}]}],
+                "usage":{"input_tokens":17}}}),
+            )
+            .unwrap_err();
+            assert!(!error.retryable && !assembler.done && assembler.usage.is_none());
+            assert_eq!(assembler.text, "évä");
             assert!(assembler.take_pending().is_empty());
         }
     }

@@ -155,10 +155,34 @@ impl Assembler {
             .collect()
     }
 
-    pub(super) fn mark_response_call(&mut self, index: usize, id: &str, name: &str) {
-        let at = policy::find_or_insert(&mut self.calls, index, ToolAcc::default());
-        self.calls[at].payload.id.push_str(id);
-        self.calls[at].payload.name.push_str(name);
+    pub(super) fn mark_response_call(&mut self, index: usize, id: &str, name: &str) -> bool {
+        match self.calls.binary_search_by_key(&index, |slot| slot.index) {
+            // A Responses item carries the whole identity, not Chat Completions
+            // fragments. Replaying it must not append the same ID or name.
+            Ok(at) => {
+                let old = &self.calls[at].payload;
+                super::responses::policy::same_identity(
+                    old.id.as_bytes(),
+                    old.name.as_bytes(),
+                    id.as_bytes(),
+                    name.as_bytes(),
+                )
+            }
+            Err(at) => {
+                self.calls.insert(
+                    at,
+                    policy::Slot {
+                        index,
+                        payload: ToolAcc {
+                            id: id.to_owned(),
+                            name: name.to_owned(),
+                            arguments: String::new(),
+                        },
+                    },
+                );
+                true
+            }
+        }
     }
 
     pub(super) fn has_tool_calls(&self) -> bool {

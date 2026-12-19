@@ -10,30 +10,54 @@ pub(super) struct Terminal<'a, T> {
     pub payload: T,
 }
 
-#[rustfmt::skip]
-fn same_bytes(left: &[u8], right: &[u8]) -> /* verus (same: verus */ bool /* verus ) verus */
 /* verus
-    ensures same == (left@ == right@),
+pub(super) open spec fn has_prefix(prefix: Seq<u8>, whole: Seq<u8>) -> bool {
+    prefix.len() <= whole.len() &&
+    forall|j: int| 0 <= j < prefix.len() ==> (#[trigger] prefix[j]) == whole[j]
+}
 verus */
+
+// A byte prefix of two UTF-8 strings ends on a character boundary because
+// the prefix is itself a complete string. The caller supplies that type check.
+#[rustfmt::skip]
+pub(super) fn is_prefix(prefix: &[u8], whole: &[u8]) -> /* verus (matches: verus */ bool /* verus ) verus */
+/* verus ensures matches == has_prefix(prefix@, whole@), verus */
 {
-    if left.len() != right.len() {
+    if prefix.len() > whole.len() {
         return false;
     }
     let mut i = 0;
-    while i < left.len()
+    while i < prefix.len()
     /* verus
-        invariant i <= left@.len(), left@.len() == right@.len(),
-            forall|j: int| 0 <= j < i ==> (#[trigger] left@[j]) == right@[j],
-        decreases left@.len() - i,
+        invariant i <= prefix@.len() <= whole@.len(),
+            forall|j: int| 0 <= j < i ==> (#[trigger] prefix@[j]) == whole@[j],
+        decreases prefix@.len() - i,
     verus */
     {
-        if left[i] != right[i] {
+        if prefix[i] != whole[i] {
             return false;
         }
         i += 1;
     }
-    /* verus assert(left@ =~= right@); verus */
     true
+}
+
+#[rustfmt::skip]
+fn same_bytes(left: &[u8], right: &[u8]) -> /* verus (same: verus */ bool /* verus ) verus */
+/* verus ensures same == (left@ == right@), verus */
+{
+    let equal = left.len() == right.len() && is_prefix(left, right);
+    /* verus if equal { assert(left@ =~= right@); } verus */
+    equal
+}
+
+#[rustfmt::skip]
+pub fn same_identity(
+    old_id: &[u8], old_name: &[u8], new_id: &[u8], new_name: &[u8],
+) -> /* verus (identical: verus */ bool /* verus ) verus */
+/* verus ensures identical == (old_id@ == new_id@ && old_name@ == new_name@), verus */
+{
+    same_bytes(old_id, new_id) && same_bytes(old_name, new_name)
 }
 
 /* verus
@@ -72,7 +96,7 @@ verus */
             /* verus assert(!agrees(markers@[i as int], terminal@)); verus */
             return false;
         };
-        if !same_bytes(mark.id, call.id) || !same_bytes(mark.name, call.name) {
+        if !same_identity(mark.id, mark.name, call.id, call.name) {
             /* verus assert(!agrees(markers@[i as int], terminal@)); verus */
             return false;
         }

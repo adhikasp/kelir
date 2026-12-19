@@ -155,3 +155,39 @@ async fn a_plan_limit_pauses_instead_of_retrying_and_discards_provider_details()
     assert!(!error.message.contains(FIXTURE_TOKEN));
     let _ = server.await.unwrap();
 }
+
+#[tokio::test]
+async fn replayed_tool_marker_preserves_unicode_suffix_and_terminal_usage() {
+    let marker = json!({"type":"response.output_item.added","output_index":1,"item":{
+        "type":"function_call","call_id":"call_1","name":"read"}});
+    let body = events(&[
+        json!({"type":"response.output_text.delta","delta":"Café☕"}),
+        marker.clone(),
+        marker,
+        json!({"type":"response.completed","response":{"usage":{"input_tokens":7,"output_tokens":3},"output":[
+            {"type":"message","content":[{"type":"output_text","text":"Café☕ selesai 🐱"}]},
+            {"type":"function_call","call_id":"call_1","name":"read","arguments":"{}"}
+        ]}}),
+    ]);
+    let (cli, server) = fixture(body, "200 OK", "text/event-stream").await;
+    let mut deltas = Vec::new();
+    let answer = cli
+        .stream_with(&cli.build("fixture-model", &[], &[]), &mut |d| {
+            deltas.push(d)
+        })
+        .await
+        .unwrap();
+    assert_eq!(answer.text, "Café☕ selesai 🐱");
+    assert_eq!(
+        deltas,
+        [
+            Delta::Text("Café☕".into()),
+            Delta::Text(" selesai 🐱".into())
+        ]
+    );
+    assert_eq!(answer.tool_calls().len(), 1);
+    assert_eq!(answer.tool_calls()[0].id, "call_1");
+    let usage = answer.usage.unwrap();
+    assert_eq!((usage.prompt_tokens, usage.completion_tokens), (7, 3));
+    let _ = server.await.unwrap();
+}
