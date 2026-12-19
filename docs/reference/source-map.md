@@ -39,6 +39,7 @@ check requires exactly one row for every Rust file under src.
 | `src/core/session/toolloop/policy.rs` | cancellation and one result per call |
 | `src/core/session/toolloop/policy_tests.rs` | cancellation and late-result tests |
 | `src/core/session/turnloop.rs` | provider attempts and retries |
+| `src/core/session/turnloop/policy.rs` | stop, end, follow-up, and pause ordering at turn boundaries |
 | `src/core/session/verbloop.rs` | the verb half: accept, parse, log and apply verbs |
 | `src/core/session/compactloop.rs` | compaction in the session loop |
 | `src/core/session/model.rs` | model capabilities and request shaping |

@@ -5,6 +5,18 @@
 use super::types::*;
 use super::*;
 
+mod policy;
+
+fn boundary_end(phase: policy::Phase<String>, applied: Applied) -> Option<TurnEnd> {
+    match policy::decide(phase, applied.end, applied.stopped) {
+        policy::Decision::Continue => None,
+        policy::Decision::End => Some(TurnEnd::End),
+        policy::Decision::Stop(reason) => Some(TurnEnd::Stopped(reason)),
+        policy::Decision::Pause(cap) => Some(TurnEnd::Paused(PauseReport::steps(cap))),
+        policy::Decision::Done => Some(TurnEnd::Done),
+    }
+}
+
 impl Session {
     pub(crate) async fn drive_turn(&mut self, rx: &mut Inbox) -> Result<TurnEnd, String> {
         self.run.final_text.clear();
@@ -69,11 +81,8 @@ impl Session {
             };
             features.before_step(&mut cx).await;
             let applied = self.apply(Boundary::BeforeStep).await?;
-            if applied.end {
-                return Ok(TurnEnd::End);
-            }
-            if let Some(reason) = applied.stopped {
-                return Ok(TurnEnd::Stopped(reason));
+            if let Some(end) = boundary_end(policy::Phase::BeforeStep, applied) {
+                return Ok(end);
             }
 
             // Compaction applies here and nowhere else: after the previous batch settled, before the next request,
@@ -243,25 +252,15 @@ impl Session {
                 }
                 // ---------------------------------------------------- after_step
                 let applied = self.apply(Boundary::AfterStep).await?;
-                if applied.end {
-                    return Ok(TurnEnd::End);
+                let phase = policy::Phase::AfterAnswer {
+                    messages: applied.messages,
+                    steps: self.run.turn_steps,
+                    job_cap: self.run.step_cap,
+                };
+                if let Some(end) = boundary_end(phase, applied) {
+                    return Ok(end);
                 }
-                if let Some(reason) = applied.stopped {
-                    return Ok(TurnEnd::Stopped(reason));
-                }
-                // A `say` that arrived while the model was answering gets
-                // another step in the same turn.
-                if applied.messages > 0 {
-                    continue;
-                }
-                // A job's declared `max_steps` caps the run itself: if this was the last allowed step, the job is
-                // `paused` even when the model answered on it, so the scheduler's next invocation resumes it.
-                if let Some(cap) = self.run.step_cap
-                    && self.run.turn_steps >= cap
-                {
-                    return Ok(TurnEnd::Paused(PauseReport::steps(cap)));
-                }
-                return Ok(TurnEnd::Done);
+                continue;
             }
 
             // ------------------------------------------------------ tool batch
@@ -269,14 +268,12 @@ impl Session {
             let batch = self.run_tools(rx, step, &calls).await?;
             self.tools.live_calls.clear();
             let applied = self.apply(Boundary::AfterTools).await?;
-            if batch.end || applied.end {
-                return Ok(TurnEnd::End);
-            }
-            if let Some(reason) = batch.stopped {
-                return Ok(TurnEnd::Stopped(reason));
-            }
-            if let Some(reason) = applied.stopped {
-                return Ok(TurnEnd::Stopped(reason));
+            let phase = policy::Phase::AfterTools {
+                end: batch.end,
+                stopped: batch.stopped,
+            };
+            if let Some(end) = boundary_end(phase, applied) {
+                return Ok(end);
             }
         }
     }
@@ -794,5 +791,57 @@ impl Session {
             *end = Some(StreamEnd::Stopped(reason));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod boundary_policy_tests {
+    use super::*;
+
+    #[test]
+    fn turn_boundaries_keep_interruptions_and_job_step_limits_in_order() {
+        let applied = |end, stopped: Option<&str>| Applied {
+            end,
+            stopped: stopped.map(str::to_owned),
+            messages: 0,
+        };
+        let tool_phase = |end, stopped: Option<&str>| policy::Phase::AfterTools {
+            end,
+            stopped: stopped.map(str::to_owned),
+        };
+        assert!(boundary_end(policy::Phase::BeforeStep, applied(false, None)).is_none());
+        assert!(matches!(
+            boundary_end(tool_phase(false, Some("first")), applied(false, Some("second"))),
+            Some(TurnEnd::Stopped(reason)) if reason == "first"
+        ));
+        assert!(matches!(
+            boundary_end(
+                tool_phase(true, Some("first")),
+                applied(false, Some("second"))
+            ),
+            Some(TurnEnd::End)
+        ));
+        assert!(matches!(
+            boundary_end(tool_phase(false, Some("first")), applied(true, None)),
+            Some(TurnEnd::End)
+        ));
+        let answer_phase = |messages, steps| policy::Phase::AfterAnswer {
+            messages,
+            steps,
+            job_cap: Some(2),
+        };
+        assert!(matches!(
+            boundary_end(answer_phase(0, 1), applied(false, None)),
+            Some(TurnEnd::Done)
+        ));
+        assert!(matches!(
+            boundary_end(answer_phase(0, 2), applied(false, None)),
+            Some(TurnEnd::Paused(report)) if report.reason == PauseReason::Steps && report.attempts == 2
+        ));
+        assert!(boundary_end(answer_phase(1, 2), applied(false, None)).is_none());
+        assert!(matches!(
+            boundary_end(answer_phase(1, 2), applied(false, Some("interrupted"))),
+            Some(TurnEnd::Stopped(reason)) if reason == "interrupted"
+        ));
     }
 }
