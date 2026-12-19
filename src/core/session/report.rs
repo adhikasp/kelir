@@ -90,7 +90,11 @@ impl Session {
     /// Append one event. Oversized payloads go to `blobs/` first, named by the
     /// seq the event is about to get.
     pub(crate) fn record(&mut self, body: EventBody) -> Result<LogEvent, String> {
-        let seq = self.log.writer.next_seq();
+        let seq = self
+            .log
+            .writer
+            .next_seq()
+            .map_err(|error| error.to_string())?;
         let title = if !self.log.titled
             && let EventBody::User { text, from, .. } = &body
             && from != "cli"

@@ -43,7 +43,7 @@ impl<'a> Cx<'a> {
     /// the first human prompt) stay in `Session::record`: features must not record
     /// `EventBody::User` events.
     pub(crate) fn record(&mut self, body: EventBody) -> Result<LogEvent, String> {
-        let seq = self.writer.next_seq();
+        let seq = self.writer.next_seq().map_err(|error| error.to_string())?;
         let body = crate::log::event::spill_payloads(body, self.blobs, seq)?;
         let event = self
             .writer

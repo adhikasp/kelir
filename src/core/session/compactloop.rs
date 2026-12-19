@@ -160,11 +160,12 @@ impl Session {
     }
 
     /// The size of the request the fold would build with `preview` appended: tokens and bytes.
-    pub(crate) fn preview_sizes(
-        &self,
-        preview: &EventBody,
-        seq: u64,
-    ) -> Result<(u64, u64), String> {
+    fn preview_sizes(&self, preview: &EventBody) -> Result<(u64, u64), String> {
+        let seq = self
+            .log
+            .writer
+            .next_seq()
+            .map_err(|error| error.to_string())?;
         let mut events = self.log.events.clone();
         events.push(LogEvent::new(seq, preview.clone()));
         let messages = crate::log::fold::fold(&events, &self.log.dir)?.request_messages();
@@ -211,7 +212,7 @@ impl Session {
         // can be, so an automatic compaction declines before paying for one. Which comparison
         // decides is the trigger's own: a body refused for its bytes is not helped by a summary
         // that only lowers a token count the provider never got to charge.
-        let (smallest, smallest_bytes) = self.preview_sizes(&body, self.log.writer.next_seq())?;
+        let (smallest, smallest_bytes) = self.preview_sizes(&body)?;
         let would_shrink = match request.metric {
             SizeMetric::Tokens => smallest < tokens_before,
             SizeMetric::Bytes => smallest_bytes < bytes_before,
@@ -286,7 +287,7 @@ impl Session {
         }
         // The size after: fold the log as it *will* be, so the number in the
         // event is the one the next request is built from.
-        let (tokens_after, bytes_after) = self.preview_sizes(&body, self.log.writer.next_seq())?;
+        let (tokens_after, bytes_after) = self.preview_sizes(&body)?;
         let shrank = match request.metric {
             SizeMetric::Tokens => tokens_after < tokens_before,
             SizeMetric::Bytes => bytes_after < bytes_before,

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use crate::log::event::*;
 
 mod framing;
+mod sequence;
 use framing::{Record, disposition, record_bounds};
 
 /// A log line: envelope plus payload.
@@ -87,20 +88,32 @@ impl LogEvent {
 pub struct EventLog {
     pub path: PathBuf,
     pub file: File,
-    pub seq: u64,
+    next: Option<u64>,
 }
 
 impl EventLog {
-    /// Open (or create) `path`, continuing `seq` after the last valid line.
+    /// Open (or create) `path`, continuing strictly increasing record IDs.
     pub fn open(path: &Path) -> io::Result<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let next = match std::fs::read(path) {
             Ok(bytes) => {
-                let (read, repair) = parse_events(&bytes)?;
+                let (_, repair, audit) = parse_events(&bytes)?;
+                let last = match audit {
+                    sequence::Audit::Increasing(last) => last,
+                    sequence::Audit::Bad { previous, current } => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!(
+                                "journal sequence is not increasing: {current} after {previous}; start a new session"
+                            ),
+                        ));
+                    }
+                };
+                let next = sequence::following(last).ok_or_else(exhausted)?;
                 repair.apply(path, &bytes)?;
-                read.events.last().map(|e| e.seq + 1).unwrap_or(1)
+                next
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => 1,
             Err(error) => return Err(error),
@@ -109,7 +122,7 @@ impl EventLog {
         Ok(Self {
             path: path.to_path_buf(),
             file,
-            seq: next,
+            next: Some(next),
         })
     }
 
@@ -117,15 +130,15 @@ impl EventLog {
         &self.path
     }
 
-    pub fn next_seq(&self) -> u64 {
-        self.seq
+    pub fn next_seq(&self) -> io::Result<u64> {
+        self.next.ok_or_else(exhausted)
     }
 
     /// Append one event, assigning the next `seq` and a fresh timestamp. The line is flushed to
     /// the OS; call [`EventLog::sync`] at a batch boundary to fsync it.
     pub fn append(&mut self, body: EventBody) -> io::Result<LogEvent> {
-        let event = LogEvent::new(self.seq, body);
-        self.seq += 1;
+        let seq = sequence::reserve(&mut self.next).ok_or_else(exhausted)?;
+        let event = LogEvent::new(seq, body);
         let mut line = serde_json::to_vec(&event)?;
         line.push(b'\n');
         self.file.write_all(&line)?;
@@ -138,6 +151,10 @@ impl EventLog {
         self.file.flush()?;
         self.file.sync_all()
     }
+}
+
+fn exhausted() -> io::Error {
+    io::Error::other("journal sequence exhausted; start a new session")
 }
 
 enum TailRepair {
@@ -194,12 +211,13 @@ pub struct LogRead {
 pub const FORMAT_MESSAGE: &str = "written by a different kelir format; start a new session";
 
 pub fn read_events(path: &Path) -> io::Result<LogRead> {
-    parse_events(&std::fs::read(path)?).map(|(read, _)| read)
+    parse_events(&std::fs::read(path)?).map(|(read, _, _)| read)
 }
 
-fn parse_events(bytes: &[u8]) -> io::Result<(LogRead, TailRepair)> {
+fn parse_events(bytes: &[u8]) -> io::Result<(LogRead, TailRepair, sequence::Audit)> {
     let mut out = LogRead::default();
     let mut repair = TailRepair::None;
+    let mut audit = sequence::Audit::Increasing(0);
     let mut cursor = 0;
     while cursor < bytes.len() {
         let start = cursor;
@@ -223,10 +241,12 @@ fn parse_events(bytes: &[u8]) -> io::Result<(LogRead, TailRepair)> {
             return Err(io::Error::new(io::ErrorKind::InvalidData, FORMAT_MESSAGE));
         }
         match (disposition(sealed, event.is_ok()), event) {
-            (Record::Event, Ok(event)) => out.events.push(event),
-            (Record::SealEvent, Ok(event)) => {
+            (kind @ (Record::Event | Record::SealEvent), Ok(event)) => {
+                audit = sequence::inspect(audit, event.seq);
                 out.events.push(event);
-                repair = TailRepair::Seal;
+                if matches!(kind, Record::SealEvent) {
+                    repair = TailRepair::Seal;
+                }
             }
             (Record::BadLine, _) => out
                 .bad_lines
@@ -241,5 +261,5 @@ fn parse_events(bytes: &[u8]) -> io::Result<(LogRead, TailRepair)> {
     if !bytes.is_empty() && out.events.is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidData, FORMAT_MESSAGE));
     }
-    Ok((out, repair))
+    Ok((out, repair, audit))
 }

@@ -306,7 +306,7 @@ mod tests {
         let dir = temp_dir("seq");
         let path = dir.join("events.jsonl");
         let mut log = EventLog::open(&path).unwrap();
-        assert_eq!(log.next_seq(), 1);
+        assert_eq!(log.next_seq().unwrap(), 1);
         for i in 0..4 {
             assert_eq!(log.append(started()).unwrap().seq, i + 1);
         }
@@ -322,6 +322,31 @@ mod tests {
         // Reopening continues the sequence instead of restarting it.
         let mut log = EventLog::open(&path).unwrap();
         assert_eq!(log.append(started()).unwrap().seq, 5);
+    }
+
+    #[test]
+    fn the_last_journal_sequence_is_reserved_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let header = LogEvent::new(u64::MAX - 1, started());
+        std::fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string(&header).unwrap()),
+        )
+        .unwrap();
+        let mut log = EventLog::open(&path).unwrap();
+        assert_eq!(log.next_seq().unwrap(), u64::MAX);
+        assert_eq!(log.append(samples()[1].clone()).unwrap().seq, u64::MAX);
+        assert!(log.next_seq().is_err());
+        assert!(log.append(samples()[1].clone()).is_err());
+        drop(log);
+        let before = std::fs::read(&path).unwrap();
+        assert!(EventLog::open(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(
+            read_events(&path).unwrap().events.last().unwrap().seq,
+            u64::MAX
+        );
     }
 
     #[test]
@@ -411,7 +436,7 @@ mod tests {
                 (!valid && !suffix.is_empty()).then_some(suffix)
             );
             let reopened = EventLog::open(&path).unwrap();
-            assert_eq!(reopened.next_seq(), if valid { 3 } else { 2 });
+            assert_eq!(reopened.next_seq().unwrap(), if valid { 3 } else { 2 });
             let expected = if valid {
                 format!("{prefix}{suffix}\n")
             } else {

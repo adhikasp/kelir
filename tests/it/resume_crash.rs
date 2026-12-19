@@ -617,3 +617,44 @@ async fn resuming_at_the_largest_step_reports_exhaustion_without_a_request() {
         "error"
     );
 }
+
+#[tokio::test]
+async fn resume_rejects_an_exhausted_journal_without_repairing_it() {
+    check_unwritable_journal(u64::MAX, "journal sequence exhausted").await;
+}
+
+#[tokio::test]
+async fn resume_rejects_a_nonmonotonic_journal_without_repairing_it() {
+    check_unwritable_journal(1, "journal sequence is not increasing").await;
+}
+
+async fn check_unwritable_journal(bad: u64, diagnostic: &str) {
+    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("first answer", 0)))]).await;
+    let sandbox = Sandbox::new("");
+    let first = sandbox
+        .kelir(&mock.base_url(), &["run", "--json", "first task"], &[])
+        .await;
+    assert_eq!(first.code, 0, "{}", first.stderr);
+    let id = sandbox.only_session();
+    let path = sandbox.session_dir(&id).join("events.jsonl");
+    let mut events = sandbox.log(&id);
+    events.last_mut().unwrap()["seq"] = json!(bad);
+    let bytes = events
+        .into_iter()
+        .map(|event| format!("{event}\n"))
+        .collect::<String>()
+        + "{\"seq\":";
+    std::fs::write(&path, &bytes).unwrap();
+    let resumed = sandbox
+        .kelir(
+            &mock.base_url(),
+            &["run", "--json", "--resume", &id, "should never send"],
+            &[],
+        )
+        .await;
+    assert_eq!(resumed.code, 1, "{}", resumed.stderr);
+    assert!(resumed.stderr.contains(diagnostic), "{}", resumed.stderr);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
+    assert!(!path.with_extension("jsonl.torn").exists());
+    assert_eq!(mock.request_count(), 1);
+}

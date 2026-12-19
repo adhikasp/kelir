@@ -44,7 +44,12 @@ impl Session {
         let calls = &calls[..];
         let mut plan: Vec<(String, ToolCall)> = Vec::with_capacity(calls.len());
         for (index, call) in calls.iter().enumerate() {
-            let dir_name = format!("{}-{}-{}", self.log.writer.next_seq(), step, index + 1);
+            let seq = self
+                .log
+                .writer
+                .next_seq()
+                .map_err(|error| error.to_string())?;
+            let dir_name = format!("{seq}-{step}-{}", index + 1);
             self.record(crate::log::event::call_start(
                 &call.id,
                 "tool",

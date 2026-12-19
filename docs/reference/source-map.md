@@ -62,6 +62,7 @@ check requires exactly one row for every Rust file under src.
 | `src/log/event/mod.rs` | the event log and its append contract |
 | `src/log/event/log.rs` | the append-only JSONL writer and reader |
 | `src/log/event/log/framing.rs` | proven JSONL record boundaries and last-record repair policy |
+| `src/log/event/log/sequence.rs` | proven journal sequence validation and cursor reservation |
 | `src/log/event/types.rs` | event bodies: usage, calls, notes and the event enum |
 | `src/log/event/payload.rs` | payload representation, blobs and call helpers |
 | `src/log/event/spill.rs` | large-payload spilling to the blob directory |
