@@ -392,6 +392,49 @@ mod tests {
     }
 
     #[test]
+    fn reopening_only_repairs_the_unsealed_suffix() {
+        let dir = temp_dir("framed-tail");
+        let header = serde_json::to_string(&LogEvent::new(1, started())).unwrap();
+        let complete = serde_json::to_string(&LogEvent::new(2, samples()[1].clone())).unwrap();
+        let prefix = format!("\n{header}\n\ninvalid sealed record\n");
+        for (name, suffix, valid) in [
+            ("empty", "", false),
+            ("torn", r#"{"seq":"#, false),
+            ("valid", complete.as_str(), true),
+        ] {
+            let path = dir.join(format!("{name}.jsonl"));
+            std::fs::write(&path, format!("{prefix}{suffix}")).unwrap();
+            let before = read_events(&path).unwrap();
+            assert_eq!(before.bad_lines, ["invalid sealed record"]);
+            assert_eq!(
+                before.torn_last.as_deref(),
+                (!valid && !suffix.is_empty()).then_some(suffix)
+            );
+            let reopened = EventLog::open(&path).unwrap();
+            assert_eq!(reopened.next_seq(), if valid { 3 } else { 2 });
+            let expected = if valid {
+                format!("{prefix}{suffix}\n")
+            } else {
+                prefix.clone()
+            };
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+            let after = read_events(&path).unwrap();
+            assert_eq!(after.events, before.events);
+            assert_eq!(after.bad_lines, before.bad_lines);
+            assert!(after.torn_last.is_none());
+            EventLog::open(&path).unwrap();
+            let sidecar = path.with_extension("jsonl.torn");
+            if !valid && !suffix.is_empty() {
+                let stashed = std::fs::read_to_string(sidecar).unwrap();
+                assert_eq!(stashed.lines().count(), 2);
+                assert_eq!(stashed.lines().last(), Some(suffix));
+            } else {
+                assert!(!sidecar.exists());
+            }
+        }
+    }
+
+    #[test]
     fn a_batch_is_whole_on_disk_before_sync_returns() {
         let dir = temp_dir("batch");
         let path = dir.join("events.jsonl");

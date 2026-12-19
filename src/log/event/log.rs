@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 
 use crate::log::event::*;
 
+mod framing;
+use framing::{Record, disposition, record_bounds};
+
 /// A log line: envelope plus payload.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LogEvent {
@@ -93,15 +96,15 @@ impl EventLog {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let next = if path.exists() {
-            let read = read_events(path)?;
-            read.events.last().map(|e| e.seq + 1).unwrap_or(1)
-        } else {
-            1
+        let next = match std::fs::read(path) {
+            Ok(bytes) => {
+                let (read, repair) = parse_events(&bytes)?;
+                repair.apply(path, &bytes)?;
+                read.events.last().map(|e| e.seq + 1).unwrap_or(1)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => 1,
+            Err(error) => return Err(error),
         };
-        // A torn last line (a crash mid-write) is cut off here, so the log holds whole events only: no
-        // unparseable line, and never two lines with the same seq.
-        remove_torn_tail(path)?;
         let file = OpenOptions::new().create(true).append(true).open(path)?;
         Ok(Self {
             path: path.to_path_buf(),
@@ -137,31 +140,29 @@ impl EventLog {
     }
 }
 
-pub(super) fn remove_torn_tail(path: &Path) -> io::Result<()> {
-    if !path.exists() {
-        return Ok(());
+enum TailRepair {
+    None,
+    Seal,
+    StashFrom(usize),
+}
+
+impl TailRepair {
+    fn apply(self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        match self {
+            Self::None => Ok(()),
+            Self::Seal => {
+                let mut file = OpenOptions::new().append(true).open(path)?;
+                file.write_all(b"\n")?;
+                file.flush()
+            }
+            Self::StashFrom(start) => {
+                stash_tail(path, &bytes[start..])?;
+                let file = OpenOptions::new().write(true).open(path)?;
+                file.set_len(start as u64)?;
+                file.sync_all()
+            }
+        }
     }
-    let bytes = std::fs::read(path)?;
-    if bytes.is_empty() || bytes.last() == Some(&b'\n') {
-        return Ok(());
-    }
-    let complete = bytes
-        .iter()
-        .rposition(|byte| *byte == b'\n')
-        .map(|index| index + 1)
-        .unwrap_or(0);
-    let tail = &bytes[complete..];
-    if serde_json::from_slice::<LogEvent>(tail).is_ok() {
-        let mut file = OpenOptions::new().append(true).open(path)?;
-        file.write_all(b"\n")?;
-        file.flush()?;
-        return Ok(());
-    }
-    stash_tail(path, tail)?;
-    let file = OpenOptions::new().write(true).open(path)?;
-    file.set_len(complete as u64)?;
-    file.sync_all()?;
-    Ok(())
 }
 
 /// Copy a torn fragment to `<log>.torn`, one record per tear.
@@ -180,8 +181,8 @@ pub(super) fn stash_tail(path: &Path, tail: &[u8]) -> io::Result<()> {
 #[derive(Debug, Default)]
 pub struct LogRead {
     pub events: Vec<LogEvent>,
-    /// A final line with no trailing newline, or that failed to parse: a torn
-    /// write from a crash. Skipped, and reported by the caller.
+    /// An unterminated final record that could not be decoded. Skipped and
+    /// reported; a complete event lacking only its newline is retained.
     pub torn_last: Option<String>,
     /// Lines before the last that failed to parse. Kept for reporting; never
     /// silently dropped.
@@ -193,48 +194,52 @@ pub struct LogRead {
 pub const FORMAT_MESSAGE: &str = "written by a different kelir format; start a new session";
 
 pub fn read_events(path: &Path) -> io::Result<LogRead> {
-    let bytes = std::fs::read(path)?;
+    parse_events(&std::fs::read(path)?).map(|(read, _)| read)
+}
+
+fn parse_events(bytes: &[u8]) -> io::Result<(LogRead, TailRepair)> {
     let mut out = LogRead::default();
-    if bytes.is_empty() {
-        return Ok(out);
-    }
-    let first: LogEvent = serde_json::from_slice(
-        bytes
-            .split(|byte| *byte == b'\n')
-            .find(|line| !line.is_empty())
-            .unwrap_or_default(),
-    )
-    .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, FORMAT_MESSAGE))?;
-    if !matches!(first.body, EventBody::SessionStarted { format: 1, .. }) {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, FORMAT_MESSAGE));
-    }
-    let mut start = 0usize;
-    let mut last_complete = 0usize;
-    for (i, byte) in bytes.iter().enumerate() {
-        if *byte != b'\n' {
-            continue;
-        }
-        let line = &bytes[start..i];
-        last_complete = i + 1;
-        start = i + 1;
+    let mut repair = TailRepair::None;
+    let mut cursor = 0;
+    while cursor < bytes.len() {
+        let start = cursor;
+        let (end, next) = record_bounds(bytes, start);
+        let sealed = end < next;
+        cursor = next;
+        let line = &bytes[start..end];
         if line.is_empty() {
             continue;
         }
-        match serde_json::from_slice::<LogEvent>(line) {
-            Ok(event) => out.events.push(event),
-            Err(_) => out
+        let event = serde_json::from_slice::<LogEvent>(line);
+        if out.events.is_empty()
+            && !matches!(
+                &event,
+                Ok(LogEvent {
+                    body: EventBody::SessionStarted { format: 1, .. },
+                    ..
+                })
+            )
+        {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, FORMAT_MESSAGE));
+        }
+        match (disposition(sealed, event.is_ok()), event) {
+            (Record::Event, Ok(event)) => out.events.push(event),
+            (Record::SealEvent, Ok(event)) => {
+                out.events.push(event);
+                repair = TailRepair::Seal;
+            }
+            (Record::BadLine, _) => out
                 .bad_lines
                 .push(String::from_utf8_lossy(line).into_owned()),
+            (Record::StashTail, _) => {
+                out.torn_last = Some(String::from_utf8_lossy(line).into_owned());
+                repair = TailRepair::StashFrom(start);
+            }
+            _ => unreachable!("repair policy disagrees with decoder"),
         }
     }
-    if last_complete < bytes.len() {
-        let tail = &bytes[last_complete..];
-        // A crash can land between the payload and its newline. If what is there is a whole event,
-        // keep it: losing a complete event would be worse than a missing terminator.
-        match serde_json::from_slice::<LogEvent>(tail) {
-            Ok(event) => out.events.push(event),
-            Err(_) => out.torn_last = Some(String::from_utf8_lossy(tail).into_owned()),
-        }
+    if !bytes.is_empty() && out.events.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, FORMAT_MESSAGE));
     }
-    Ok(out)
+    Ok((out, repair))
 }

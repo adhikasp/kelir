@@ -15,6 +15,7 @@ trap 'rm -rf -- "$scratch"' EXIT
         sse_framing:src/provider/sse/framing.rs \
         sse_fields:src/provider/sse/fields.rs \
         compaction:src/core/compact/policy.rs \
+        jsonl_framing:src/log/event/log/framing.rs \
         fold:src/log/fold/policy.rs \
         turn_exit:src/core/session/mainloop/policy.rs \
         turn_boundaries:src/core/session/turnloop/policy.rs \
