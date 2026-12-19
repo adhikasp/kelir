@@ -4,6 +4,8 @@
 //! The final usage-only chunk (sent because `stream_options.include_usage` is on) is captured
 //! here, including the cache fields.
 
+mod policy;
+
 use serde_json::Value;
 
 use crate::provider::chat::{ToolCall, parse_arguments};
@@ -25,9 +27,8 @@ pub enum Delta {
     Reasoning(String),
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default)]
 struct ToolAcc {
-    index: usize,
     id: String,
     name: String,
     arguments: String,
@@ -41,7 +42,7 @@ pub struct Assembler {
     pub usage: Option<Usage>,
     pub done: bool,
     reasoning_field: Option<String>,
-    calls: Vec<ToolAcc>,
+    calls: Vec<policy::Slot<ToolAcc>>,
     /// How much of `text`/`reasoning` a live renderer has already been given.
     emitted_text: usize,
     emitted_reasoning: usize,
@@ -120,47 +121,98 @@ impl Assembler {
     }
 
     fn apply_tool_delta(&mut self, index: usize, call: &Value) {
-        let slot = match self.calls.iter().position(|c| c.index == index) {
-            Some(pos) => pos,
-            None => {
-                self.calls.push(ToolAcc {
-                    index,
-                    ..Default::default()
-                });
-                self.calls.len() - 1
-            }
-        };
+        let index = policy::find_or_insert(&mut self.calls, index, ToolAcc::default());
+        let slot = &mut self.calls[index].payload;
         if let Some(id) = call.get("id").and_then(|v| v.as_str())
             && !id.is_empty()
         {
-            self.calls[slot].id.push_str(id);
+            slot.id.push_str(id);
         }
         if let Some(function) = call.get("function") {
             if let Some(name) = function.get("name").and_then(|v| v.as_str()) {
-                self.calls[slot].name.push_str(name);
+                slot.name.push_str(name);
             }
             if let Some(arguments) = function.get("arguments").and_then(|v| v.as_str()) {
-                self.calls[slot].arguments.push_str(arguments);
+                slot.arguments.push_str(arguments);
             }
         }
     }
 
     pub fn tool_calls(&self) -> Vec<ToolCall> {
-        let mut calls = self.calls.clone();
-        calls.sort_by_key(|c| c.index);
-        calls
-            .into_iter()
+        self.calls
+            .iter()
+            .map(|slot| &slot.payload)
             .enumerate()
             .map(|(position, call)| ToolCall {
                 id: if call.id.is_empty() {
                     format!("call_{position}")
                 } else {
-                    call.id
+                    call.id.clone()
                 },
-                name: call.name,
+                name: call.name.clone(),
                 args: parse_arguments(&call.arguments),
             })
             .collect()
+    }
+
+    pub(super) fn mark_response_call(&mut self, index: usize, id: &str, name: &str) -> bool {
+        match self.calls.binary_search_by_key(&index, |slot| slot.index) {
+            // A Responses item carries the whole identity, not Chat Completions
+            // fragments. Replaying it must not append the same ID or name.
+            Ok(at) => {
+                let old = &self.calls[at].payload;
+                super::responses::policy::same_identity(
+                    old.id.as_bytes(),
+                    old.name.as_bytes(),
+                    id.as_bytes(),
+                    name.as_bytes(),
+                )
+            }
+            Err(at) => {
+                self.calls.insert(
+                    at,
+                    policy::Slot {
+                        index,
+                        payload: ToolAcc {
+                            id: id.to_owned(),
+                            name: name.to_owned(),
+                            arguments: String::new(),
+                        },
+                    },
+                );
+                true
+            }
+        }
+    }
+
+    pub(super) fn has_tool_calls(&self) -> bool {
+        !self.calls.is_empty()
+    }
+
+    pub(super) fn response_tool_markers(&self) -> impl Iterator<Item = (usize, &str, &str)> {
+        self.calls.iter().map(|slot| {
+            (
+                slot.index,
+                slot.payload.id.as_str(),
+                slot.payload.name.as_str(),
+            )
+        })
+    }
+
+    pub(super) fn set_response_calls<'a>(
+        &mut self,
+        calls: impl Iterator<Item = (usize, &'a str, &'a str, &'a str)>,
+    ) {
+        self.calls = calls
+            .map(|(index, id, name, arguments)| policy::Slot {
+                index,
+                payload: ToolAcc {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                    arguments: arguments.to_owned(),
+                },
+            })
+            .collect();
     }
 
     pub fn has_content(&self) -> bool {
@@ -262,6 +314,56 @@ mod tests {
         assert_eq!(calls[0].id, "call_1");
         assert_eq!(calls[0].name, "bash");
         assert_eq!(calls[0].args, json!({"command": "ls"}));
+    }
+
+    #[test]
+    fn interleaved_sparse_call_indices_keep_their_own_fragments() {
+        let mut asm = Assembler::new(None);
+        for delta in [
+            serde_json::json!({"index": 40000, "id": "c1", "function": {"name": "la", "arguments": "{\"v\":"}}),
+            serde_json::json!({"index": 2, "id": "c0", "function": {"name": "read", "arguments": "{\"v\":0}"}}),
+            serde_json::json!({"index": 40000, "function": {"name": "ter", "arguments": "1}"}}),
+        ] {
+            feed(
+                &mut asm,
+                serde_json::json!({"choices":[{"delta":{"tool_calls":[delta]}}]}),
+            );
+        }
+        let calls = asm.tool_calls();
+        assert_eq!(calls.len(), 2);
+        assert_eq!((&*calls[0].id, &*calls[0].name), ("c0", "read"));
+        assert_eq!((&*calls[1].id, &*calls[1].name), ("c1", "later"));
+        assert_eq!(calls[0].args, serde_json::json!({"v": 0}));
+        assert_eq!(calls[1].args, serde_json::json!({"v": 1}));
+    }
+
+    #[test]
+    fn canonical_result_order_survives_repeated_reads_and_reverse_fragments() {
+        let mut asm = Assembler::new(None);
+        let order = [64, 0, 32, 8, 4, 3, 256];
+        for index in order {
+            asm.apply_tool_delta(
+                index,
+                &json!({"function":{"name":"read","arguments":"{\"id\":"}}),
+            );
+        }
+        assert_eq!(asm.tool_calls().len(), order.len());
+        for index in order.into_iter().rev() {
+            asm.apply_tool_delta(
+                index,
+                &json!({"function":{"arguments":format!("{index}}}")}}),
+            );
+        }
+        for (position, (call, index)) in asm
+            .tool_calls()
+            .into_iter()
+            .zip([0, 3, 4, 8, 32, 64, 256])
+            .enumerate()
+        {
+            assert_eq!(call.id, format!("call_{position}"));
+            assert_eq!(call.name, "read");
+            assert_eq!(call.args, json!({"id":index}));
+        }
     }
 
     #[test]

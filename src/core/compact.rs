@@ -4,7 +4,9 @@
 //! the model's window.
 //! Whatever the trigger, it applies at the next `before_step` boundary — never between a tool call
 
-use std::collections::BTreeMap;
+mod policy;
+
+use std::collections::HashMap;
 use std::path::Path;
 
 use crate::log::event::{EventBody, LogEvent};
@@ -131,63 +133,40 @@ pub fn human_typed(from: &str) -> bool {
 
 /// Work out the next compaction, or `None` when there is nothing to summarise.
 pub fn plan(events: &[LogEvent], keep: usize) -> Option<Plan> {
-    let bearing: Vec<&LogEvent> = events
+    let bearing: Vec<policy::Message> = events
         .iter()
         .filter(|event| bears_a_message(event))
+        .map(|event| policy::Message {
+            seq: event.seq,
+            tool_result: matches!(&event.body, EventBody::CallSettled(settle) if settle.kind == "tool"),
+        })
         .collect();
-    if bearing.is_empty() {
-        return None;
-    }
-    let mut cut = bearing.len().saturating_sub(keep);
-    while cut > 0
-        && cut < bearing.len()
-        && matches!(&bearing[cut].body, EventBody::CallSettled(settle) if settle.kind == "tool")
-    {
-        cut -= 1;
-    }
-    if cut == 0 {
-        return None;
-    }
-    let mut through_seq = bearing[cut - 1].seq;
-
-    // A compaction never reaches back before one that already stands: the new one has to cover it (its
-    // range and therefore its summary), or the fold would keep both summaries and pin the same messages
     let floor = events
         .iter()
         .filter_map(|event| match &event.body {
             EventBody::Compacted { through_seq, .. } => Some(*through_seq),
             _ => None,
         })
-        .max();
-    if let Some(floor) = floor
-        && through_seq < floor
-    {
-        through_seq = floor;
+        .max()
+        .unwrap_or(0);
+    let cut = policy::tail_start(&bearing, keep);
+    if cut == 0 {
+        return None;
     }
-    // With the floor in force the tail can no longer be pulled back, so drop the orphan risk the
-    // other way: a tool result right after the cut moves into the range with it.
-    while let Some(next) = bearing.iter().find(|event| event.seq > through_seq) {
-        if !matches!(&next.body, EventBody::CallSettled(settle) if settle.kind == "tool") {
-            break;
-        }
-        through_seq = next.seq;
-    }
+    let through_seq = policy::extend_past_results(&bearing, bearing[cut - 1].seq.max(floor));
 
-    let first_user = events
+    let pin_candidates: Vec<policy::PinCandidate> = events
         .iter()
-        .find(|event| matches!(event.body, EventBody::User { .. }))
-        .map(|event| event.seq);
-    let mut pinned_seqs = Vec::new();
-    for event in events {
-        if event.seq > through_seq {
-            break;
-        }
-        if let EventBody::User { from, .. } = &event.body
-            && (Some(event.seq) == first_user || human_typed(from))
-        {
-            pinned_seqs.push(event.seq);
-        }
-    }
+        .take_while(|event| event.seq <= through_seq)
+        .filter_map(|event| match &event.body {
+            EventBody::User { from, .. } => Some(policy::PinCandidate {
+                seq: event.seq,
+                human: human_typed(from),
+            }),
+            _ => None,
+        })
+        .collect();
+    let pinned_seqs = policy::pins(&pin_candidates);
     Some(Plan {
         through_seq,
         pinned_seqs,
@@ -206,53 +185,61 @@ pub struct QueuedCompaction {
 
 /// The last settled-but-unapplied `compact` tool call's focus and handoff target, if any.
 pub fn queued_compaction(events: &[LogEvent], session_dir: &Path) -> Option<QueuedCompaction> {
-    let mut queued_by_call: BTreeMap<String, QueuedCompaction> = BTreeMap::new();
-    let mut pending: Option<QueuedCompaction> = None;
+    use policy::{QueueEvent, Request};
+    const CHUNK: usize = 64;
+    let mut ids = HashMap::<&str, (usize, bool)>::new();
+    let mut state = (Vec::new(), None);
+    let mut commands = Vec::new();
+    let mut push = |command| {
+        commands.push(command);
+        if commands.len() == CHUNK {
+            policy::replay_queue(&mut state, &commands);
+            commands.clear();
+        }
+    };
     for event in events {
         match &event.body {
             EventBody::Assistant { tool_calls, .. } => {
-                for call in tool_calls.iter().filter(|call| call.name == "compact") {
-                    let queued = call.args.resolve(session_dir).ok().map(|args| {
-                        let focus = args
-                            .get("focus")
-                            .and_then(|value| value.as_str())
-                            .map(str::to_string)
-                            .filter(|focus| !focus.trim().is_empty());
-                        let provider = args.get("provider").and_then(|value| value.as_str());
-                        let model = args.get("model").and_then(|value| value.as_str());
-                        let handoff = crate::core::session::types::handoff_target(provider, model)
-                            .ok()
-                            .flatten();
-                        QueuedCompaction { focus, handoff }
-                    });
-                    let queued = queued.unwrap_or(QueuedCompaction {
-                        focus: None,
-                        handoff: None,
-                    });
-                    queued_by_call.insert(call.id.clone(), queued);
+                for call in tool_calls {
+                    let is_compact = call.name == "compact";
+                    let next_id = ids.len();
+                    let (id, seen_compact) = ids.entry(&call.id).or_insert((next_id, false));
+                    *seen_compact |= is_compact;
+                    push(QueueEvent::Requested(Request {
+                        id: *id,
+                        compact: is_compact.then_some(call),
+                    }));
                 }
             }
-            EventBody::CallSettled(settle) if settle.kind == "tool" && settle.outcome == "ok" => {
-                let Some(result) = &settle.result else {
+            EventBody::CallSettled(settle) if settle.kind == "tool" => {
+                let Some(&(id, seen_compact)) = ids.get(settle.id.as_str()) else {
                     continue;
                 };
-                let Some(queued) = queued_by_call.get(&settle.id) else {
-                    continue;
-                };
-                let queued_result = result
-                    .resolve_text(session_dir)
-                    .map(|text| text.contains("compaction queued"))
-                    .unwrap_or(false);
-                if queued_result {
-                    pending = Some(queued.clone());
-                }
+                let queued = seen_compact
+                    && settle.outcome == "ok"
+                    && settle.result.as_ref().is_some_and(|result| {
+                        result
+                            .resolve_text(session_dir)
+                            .is_ok_and(|text| text.contains("compaction queued"))
+                    });
+                push(QueueEvent::Settled { id, queued });
             }
-            // Any compaction after the queue's own event settles it.
-            EventBody::Compacted { .. } => pending = None,
+            EventBody::Compacted { .. } => push(QueueEvent::Applied),
             _ => {}
         }
     }
-    pending
+    policy::replay_queue(&mut state, &commands);
+
+    let call = state.1?;
+    let args = call.args.resolve(session_dir).ok();
+    let string = |key: &str| args.as_ref().and_then(|args| args.get(key)?.as_str());
+    let focus = string("focus")
+        .filter(|focus| !focus.trim().is_empty())
+        .map(str::to_owned);
+    let handoff = crate::core::session::types::handoff_target(string("provider"), string("model"))
+        .ok()
+        .flatten();
+    Some(QueuedCompaction { focus, handoff })
 }
 
 /// The summarising request. It is the live request up to the cut — same system message, same
@@ -289,6 +276,9 @@ pub fn summarise_request(
     }
     request
 }
+
+#[cfg(test)]
+mod policy_tests;
 
 #[cfg(test)]
 mod tests {
@@ -591,6 +581,14 @@ mod tests {
             },
         ));
         assert_eq!(queued_compaction(&events, dir), None, "already applied");
+        let mut duplicate = events[3].clone();
+        duplicate.seq = 6;
+        events.push(duplicate);
+        assert_eq!(
+            queued_compaction(&events, dir),
+            None,
+            "an old settlement must not revive a completed compaction"
+        );
     }
 
     #[test]

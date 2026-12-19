@@ -1,0 +1,48 @@
+use super::policy::{Rule, spend_image_budget, standing_by_cutoff};
+
+#[test]
+fn one_pass_supersession_matches_the_pairwise_rule() {
+    for len in 0..=5 {
+        for mut encoded in 0..9_usize.pow(len) {
+            let rules: Vec<_> = (0..len)
+                .map(|_| {
+                    let rule = Rule {
+                        seq: (encoded % 3) as u64,
+                        through: (encoded / 3 % 3) as u64,
+                        body: (),
+                    };
+                    encoded /= 9;
+                    rule
+                })
+                .collect();
+            let old: Vec<_> = rules
+                .iter()
+                .enumerate()
+                .map(|(i, rule)| {
+                    !rules[i + 1..]
+                        .iter()
+                        .any(|later| later.through >= rule.through || later.through >= rule.seq)
+                })
+                .collect();
+            let (actual, cutoff) = standing_by_cutoff(&rules);
+            let mut expected: Vec<_> = (0..rules.len()).filter(|&i| old[i]).collect();
+            expected.sort_by_key(|&i| rules[i].through);
+            assert_eq!(cutoff, expected.last().map(|&i| rules[i].through));
+            assert_eq!(actual, expected);
+        }
+    }
+}
+
+#[test]
+fn image_budget_matches_wide_arithmetic_even_for_large_file_sizes() {
+    let values = [0, 1, 2, 3, 4, 7, 8, 9, u64::MAX / 2, u64::MAX - 1, u64::MAX];
+    for spent in values {
+        for bytes in values {
+            for budget in values {
+                let total = u128::from(spent) + u128::from(bytes).div_ceil(3) * 4;
+                let expected = (total <= u128::from(budget)).then(|| u64::try_from(total).unwrap());
+                assert_eq!(spend_image_budget(spent, bytes, budget), expected);
+            }
+        }
+    }
+}

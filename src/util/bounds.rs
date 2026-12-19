@@ -124,20 +124,48 @@ verus */
     match byte { b'A'..=b'Z' => byte + 32, _ => byte }
 }
 
-/// Go accepts UTF-8 spellings with micro sign (µ) or lowercase Greek mu (μ).
-#[rustfmt::skip]
-pub fn micro_unit(bytes: &[u8], start: usize) -> /* verus (r: verus */ bool /* verus ) verus */
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TokenCounts {
+    pub prompt: u64,
+    pub completion: u64,
+    pub cached: u64,
+    pub written: u64,
+}
+
 /* verus
-    ensures r == (
-        start as int + 3 <= bytes@.len()
-        && ((bytes@[start as int] == 194 && bytes@[start as int + 1] == 181)
-            || (bytes@[start as int] == 206 && bytes@[start as int + 1] == 188))
-        && bytes@[start as int + 2] == 115
-    ),
+pub open spec fn capped_sum(a: u64, b: u64) -> int {
+    if a as int + b as int > u64::MAX { u64::MAX as int } else { a as int + b as int }
+}
+verus */
+
+#[rustfmt::skip]
+pub fn add_token_counts(before: TokenCounts, sample: TokenCounts) -> /* verus (total: verus */ TokenCounts /* verus ) verus */
+/* verus
+    ensures total.prompt as int == capped_sum(before.prompt, sample.prompt),
+        total.completion as int == capped_sum(before.completion, sample.completion),
+        total.cached as int == capped_sum(before.cached, sample.cached),
+        total.written as int == capped_sum(before.written, sample.written),
 verus */
 {
-    if !field_fits(bytes.len(), start, 3) { return false; }
-    ((bytes[start] == 0xc2 && bytes[start + 1] == 0xb5)
-        || (bytes[start] == 0xce && bytes[start + 1] == 0xbc))
-        && bytes[start + 2] == b's'
+    TokenCounts {
+        prompt: token_sum(before.prompt, sample.prompt),
+        completion: token_sum(before.completion, sample.completion),
+        cached: token_sum(before.cached, sample.cached),
+        written: token_sum(before.written, sample.written),
+    }
+}
+
+// Auxiliary requests add to the total but do not become the main prompt.
+#[rustfmt::skip]
+pub fn account_usage(before: TokenCounts, sample: TokenCounts, primary: bool) -> /* verus (usage: verus */ (TokenCounts, Option<TokenCounts>) /* verus ) verus */
+/* verus
+    ensures usage.0.prompt as int == capped_sum(before.prompt, sample.prompt),
+        usage.0.completion as int == capped_sum(before.completion, sample.completion),
+        usage.0.cached as int == capped_sum(before.cached, sample.cached),
+        usage.0.written as int == capped_sum(before.written, sample.written),
+        usage.1 == if primary { Some(sample) } else { None },
+verus */
+{
+    let totals = add_token_counts(before, sample);
+    (totals, if primary { Some(sample) } else { None })
 }

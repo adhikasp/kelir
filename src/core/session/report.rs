@@ -90,7 +90,11 @@ impl Session {
     /// Append one event. Oversized payloads go to `blobs/` first, named by the
     /// seq the event is about to get.
     pub(crate) fn record(&mut self, body: EventBody) -> Result<LogEvent, String> {
-        let seq = self.log.writer.next_seq();
+        let seq = self
+            .log
+            .writer
+            .next_seq()
+            .map_err(|error| error.to_string())?;
         let title = if !self.log.titled
             && let EventBody::User { text, from, .. } = &body
             && from != "cli"
@@ -107,6 +111,14 @@ impl Session {
             .writer
             .append(body)
             .map_err(|error| format!("cannot append to the event log: {error}"))?;
+        // Completion is a durability boundary: do not publish the event or
+        // notify anyone until the journal has been synced.
+        if matches!(event.body, EventBody::TurnEnded { .. }) {
+            self.log
+                .writer
+                .sync()
+                .map_err(|error| format!("cannot sync the event log: {error}"))?;
+        }
         // One place to append and to publish: the live TUI and `attach` now
         // consume the very same event, with no translation layer between.
         self.emit(crate::tui::View::Log(event.clone()));
@@ -299,7 +311,7 @@ impl Session {
         }
     }
 
-    pub(crate) fn print_result(&self, exit_code: u8) {
+    pub(crate) fn print_result(&self, exit_code: u8, error: Option<&str>) {
         if !self.out.json {
             return;
         }
@@ -309,30 +321,31 @@ impl Session {
             .iter()
             .filter(|event| matches!(event.body, EventBody::StepStarted { .. }))
             .count();
-        // The last turn's outcome, so a stopped turn is reported as such.
-        let outcome = self
-            .log
-            .events
-            .iter()
-            .rev()
-            .find_map(|event| match &event.body {
-                EventBody::TurnEnded { outcome, .. } => Some(outcome.clone()),
-                _ => None,
-            })
-            .unwrap_or_else(|| {
-                if exit_code == 0 {
-                    "done".to_string()
-                } else {
-                    "error".to_string()
-                }
-            });
+        // Never report a stale successful turn as the result of a failed run.
+        let outcome = if exit_code != 0 {
+            "error"
+        } else {
+            self.log
+                .events
+                .iter()
+                .rev()
+                .find_map(|event| match &event.body {
+                    EventBody::TurnEnded { outcome, .. } => Some(outcome.as_str()),
+                    _ => None,
+                })
+                .unwrap_or("done")
+        };
         print_result_event(
-            &outcome,
+            outcome,
             exit_code,
-            &self.run.final_text,
+            if error.is_some() {
+                ""
+            } else {
+                &self.run.final_text
+            },
             steps,
             Some((&self.log.id, &self.log.dir)),
-            None,
+            error,
         );
     }
 

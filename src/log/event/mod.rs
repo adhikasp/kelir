@@ -306,7 +306,7 @@ mod tests {
         let dir = temp_dir("seq");
         let path = dir.join("events.jsonl");
         let mut log = EventLog::open(&path).unwrap();
-        assert_eq!(log.next_seq(), 1);
+        assert_eq!(log.next_seq().unwrap(), 1);
         for i in 0..4 {
             assert_eq!(log.append(started()).unwrap().seq, i + 1);
         }
@@ -322,6 +322,31 @@ mod tests {
         // Reopening continues the sequence instead of restarting it.
         let mut log = EventLog::open(&path).unwrap();
         assert_eq!(log.append(started()).unwrap().seq, 5);
+    }
+
+    #[test]
+    fn the_last_journal_sequence_is_reserved_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let header = LogEvent::new(u64::MAX - 1, started());
+        std::fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string(&header).unwrap()),
+        )
+        .unwrap();
+        let mut log = EventLog::open(&path).unwrap();
+        assert_eq!(log.next_seq().unwrap(), u64::MAX);
+        assert_eq!(log.append(samples()[1].clone()).unwrap().seq, u64::MAX);
+        assert!(log.next_seq().is_err());
+        assert!(log.append(samples()[1].clone()).is_err());
+        drop(log);
+        let before = std::fs::read(&path).unwrap();
+        assert!(EventLog::open(&path).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert_eq!(
+            read_events(&path).unwrap().events.last().unwrap().seq,
+            u64::MAX
+        );
     }
 
     #[test]
@@ -387,6 +412,49 @@ mod tests {
                     read.torn_last.is_some() || read.bad_lines.len() == 1,
                     "cut {cut}: {read:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn reopening_only_repairs_the_unsealed_suffix() {
+        let dir = temp_dir("framed-tail");
+        let header = serde_json::to_string(&LogEvent::new(1, started())).unwrap();
+        let complete = serde_json::to_string(&LogEvent::new(2, samples()[1].clone())).unwrap();
+        let prefix = format!("\n{header}\n\ninvalid sealed record\n");
+        for (name, suffix, valid) in [
+            ("empty", "", false),
+            ("torn", r#"{"seq":"#, false),
+            ("valid", complete.as_str(), true),
+        ] {
+            let path = dir.join(format!("{name}.jsonl"));
+            std::fs::write(&path, format!("{prefix}{suffix}")).unwrap();
+            let before = read_events(&path).unwrap();
+            assert_eq!(before.bad_lines, ["invalid sealed record"]);
+            assert_eq!(
+                before.torn_last.as_deref(),
+                (!valid && !suffix.is_empty()).then_some(suffix)
+            );
+            let reopened = EventLog::open(&path).unwrap();
+            assert_eq!(reopened.next_seq().unwrap(), if valid { 3 } else { 2 });
+            let expected = if valid {
+                format!("{prefix}{suffix}\n")
+            } else {
+                prefix.clone()
+            };
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
+            let after = read_events(&path).unwrap();
+            assert_eq!(after.events, before.events);
+            assert_eq!(after.bad_lines, before.bad_lines);
+            assert!(after.torn_last.is_none());
+            EventLog::open(&path).unwrap();
+            let sidecar = path.with_extension("jsonl.torn");
+            if !valid && !suffix.is_empty() {
+                let stashed = std::fs::read_to_string(sidecar).unwrap();
+                assert_eq!(stashed.lines().count(), 2);
+                assert_eq!(stashed.lines().last(), Some(suffix));
+            } else {
+                assert!(!sidecar.exists());
             }
         }
     }

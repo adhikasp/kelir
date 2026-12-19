@@ -8,6 +8,8 @@ a gate or a metric, or adding an event (`src/event.rs`: `EventBody`, `Payload`).
 One JSON object per line, `{"seq": n, "ts": "<RFC 3339>", "type": …, …}`. `seq`
 is monotonic from 1 and each batch is fsync'd. A torn last line is skipped on
 read and reported on resume; the fragment is kept in `events.jsonl.torn`.
+If decoded record IDs repeat, go backwards, or are exhausted, Kelir refuses
+to reopen the journal for writing and leaves the original available for inspection.
 
 This is **format 1**. The first event carries `format: 1` and `session_started`;
 a reader refuses a log written in any other format with "written by a different

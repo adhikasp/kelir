@@ -3,6 +3,8 @@
 //! Spilled payloads are read back here, so a request built from blobs is byte-identical to
 //! one built from inline values (the cache prefix cannot change because the log got large).
 
+mod policy;
+
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
@@ -56,9 +58,11 @@ pub fn fold_with_budget(
     image_budget: u64,
 ) -> Result<Folded, String> {
     let mut folded = Folded::default();
-    // Which images stay as pixels is decided over the whole range before anything renders: the
-    // budget is spent newest-first, so an earlier image's fate depends on the later ones.
-    let kept = kept_images(events, session_dir, image_budget);
+    // Replay callers can supply events out of order. Render and budget against
+    // the same stable sequence order, even for a transcript built from ranges.
+    let mut ordered: Vec<&LogEvent> = events.iter().collect();
+    ordered.sort_by_key(|event| event.seq);
+    let kept = kept_images(&ordered, session_dir, image_budget);
     // The system message is frozen in `session_started` and never compacted
     // away, so it is read before the range logic.
     for event in events {
@@ -69,15 +73,10 @@ pub fn fold_with_budget(
     }
 
     // The compactions in this log, and which of them a later one supersedes.
-    struct Rule<'a> {
-        seq: u64,
-        through: u64,
-        body: &'a EventBody,
-    }
-    let mut rules: Vec<Rule> = events
+    let mut rules: Vec<_> = events
         .iter()
         .filter_map(|event| match &event.body {
-            EventBody::Compacted { through_seq, .. } => Some(Rule {
+            EventBody::Compacted { through_seq, .. } => Some(policy::Rule {
                 seq: event.seq,
                 through: *through_seq,
                 body: &event.body,
@@ -86,100 +85,72 @@ pub fn fold_with_budget(
         })
         .collect();
     rules.sort_by_key(|rule| rule.seq);
-    let mut superseded = vec![false; rules.len()];
-    for (index, rule) in rules.iter().enumerate() {
-        for later in &rules[index + 1..] {
-            if later.through >= rule.through || later.through >= rule.seq {
-                superseded[index] = true;
+    let (standing, cutoff) = policy::standing_by_cutoff(&rules);
+
+    let Some(cutoff) = cutoff else {
+        for event in ordered {
+            render(&mut folded, event, &kept, session_dir)?;
+        }
+        return Ok(folded);
+    };
+
+    // Assemble the ordered candidates before doing any payload I/O. An event’s
+    // dense slot represents its sequence number for pin deduplication.
+    let by_seq: BTreeMap<u64, usize> = ordered
+        .iter()
+        .enumerate()
+        .map(|(slot, event)| (event.seq, slot))
+        .collect();
+    let mut candidates = Vec::new();
+    for index in standing {
+        candidates.push(policy::Render::Summary(index));
+        if let EventBody::Compacted { pinned_seqs, .. } = rules[index].body {
+            let mut pins = pinned_seqs.clone();
+            pins.sort_unstable();
+            for seq in pins {
+                if let Some(&slot) = by_seq.get(&seq) {
+                    candidates.push(policy::Render::Pin {
+                        slot,
+                        seq,
+                        through: rules[index].through,
+                    });
+                }
             }
         }
     }
-    let mut standing: Vec<&Rule> = rules
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| !superseded[*index])
-        .map(|(_, rule)| rule)
-        .collect();
-    standing.sort_by_key(|rule| rule.through);
+    let tail_start = ordered.partition_point(|event| event.seq <= cutoff);
+    candidates.extend(
+        ordered
+            .iter()
+            .enumerate()
+            .skip(tail_start)
+            .map(|(slot, event)| policy::Render::Tail {
+                slot,
+                seq: event.seq,
+                compacted: matches!(event.body, EventBody::Compacted { .. }),
+            }),
+    );
 
-    let by_seq: BTreeMap<u64, &LogEvent> = events.iter().map(|event| (event.seq, event)).collect();
-    // The log is normally in seq order; a transcript builder may hand in a
-    // later `compacted` event beside an earlier range, so order it here.
-    let mut ordered: Vec<&LogEvent> = events.iter().collect();
-    ordered.sort_by_key(|event| event.seq);
-    let mut rendered_pins: HashSet<u64> = HashSet::new();
-
-    // A compaction renders at `through_seq` — where its range ends — not where its event was written.
-    let mut next = 0usize;
-    for event in ordered {
-        while next < standing.len() && standing[next].through < event.seq {
-            render_compaction(
-                &mut folded,
-                standing[next].body,
-                &by_seq,
-                &mut rendered_pins,
-                &kept,
-                session_dir,
-            )?;
-            next += 1;
-        }
-        // A compaction event never renders where it sits: it either rendered
-        // at its range above, or a later compaction superseded it.
-        if matches!(event.body, EventBody::Compacted { .. }) {
+    let keep = policy::plan_render(&candidates, ordered.len(), cutoff);
+    for (candidate, keep) in candidates.into_iter().zip(keep) {
+        if !keep {
             continue;
         }
-        if standing.iter().any(|rule| event.seq <= rule.through) {
-            continue;
+        match candidate {
+            policy::Render::Summary(index) => {
+                if let EventBody::Compacted { summary, .. } = rules[index].body {
+                    let text = summary.resolve_text(session_dir)?;
+                    folded
+                        .messages
+                        .push(ChatMessage::user(&compaction_message(&text)));
+                }
+            }
+            policy::Render::Pin { slot, .. } | policy::Render::Tail { slot, .. } => {
+                render(&mut folded, ordered[slot], &kept, session_dir)?;
+            }
         }
-        render(&mut folded, event, &kept, session_dir)?;
-    }
-    while next < standing.len() {
-        render_compaction(
-            &mut folded,
-            standing[next].body,
-            &by_seq,
-            &mut rendered_pins,
-            &kept,
-            session_dir,
-        )?;
-        next += 1;
     }
     Ok(folded)
-}
-
-/// Render one standing compaction: its summary, then its pins verbatim in log
-/// order. A pin is rendered at most once, even when two compactions name it.
-fn render_compaction(
-    folded: &mut Folded,
-    body: &EventBody,
-    by_seq: &BTreeMap<u64, &LogEvent>,
-    rendered_pins: &mut HashSet<u64>,
-    kept: &HashSet<u64>,
-    session_dir: &Path,
-) -> Result<(), String> {
-    let EventBody::Compacted {
-        summary,
-        pinned_seqs,
-        ..
-    } = body
-    else {
-        return Ok(());
-    };
-    let text = summary.resolve_text(session_dir)?;
-    folded
-        .messages
-        .push(ChatMessage::user(&compaction_message(&text)));
-    let mut pins = pinned_seqs.clone();
-    pins.sort_unstable();
-    for pin in pins {
-        if !rendered_pins.insert(pin) {
-            continue;
-        }
-        if let Some(pinned) = by_seq.get(&pin) {
-            render(folded, pinned, kept, session_dir)?;
-        }
-    }
-    Ok(())
 }
 
 /// The events a compaction of `through_seq` is summarised from: everything in the range, plus every
@@ -206,9 +177,9 @@ pub fn compaction_message(summary: &str) -> String {
 /// Which attachment events still go as pixels: the newest ones whose bytes fit the budget. An image
 /// that does not fit is rendered as a line naming the file, which is the same pointer `kelir view`
 /// resolves, so the model can open it again when it is the one it needs.
-fn kept_images(events: &[LogEvent], session_dir: &Path, budget: u64) -> HashSet<u64> {
-    let mut kept = HashSet::new();
-    let mut spent = 0u64;
+fn kept_images(events: &[&LogEvent], session_dir: &Path, budget: u64) -> HashSet<u64> {
+    let mut sizes = Vec::new();
+    let mut seqs = Vec::new();
     for event in events.iter().rev() {
         let EventBody::Source {
             kind, name, path, ..
@@ -219,21 +190,19 @@ fn kept_images(events: &[LogEvent], session_dir: &Path, budget: u64) -> HashSet<
         if kind != "attachment" {
             continue;
         }
-        let rel = path.clone().unwrap_or_else(|| name.clone());
-        let Ok(meta) = std::fs::metadata(session_dir.join(&rel)) else {
-            // A missing file must still fail the fold the way it always did, not turn into a note:
-            // a silently truncated context is worse than an error an operator can see.
-            kept.insert(event.seq);
-            continue;
-        };
-        // Base64 is four bytes per three, and the wire carries the `data:` prefix beside it.
-        let encoded = meta.len().div_ceil(3) * 4;
-        if spent + encoded <= budget {
-            spent += encoded;
-            kept.insert(event.seq);
-        }
+        let rel = path.as_ref().unwrap_or(name);
+        // Missing files still fail in render rather than turning into a note.
+        sizes.push(
+            std::fs::metadata(session_dir.join(rel))
+                .ok()
+                .map(|meta| meta.len()),
+        );
+        seqs.push(event.seq);
     }
-    kept
+    seqs.into_iter()
+        .zip(policy::select_images(&sizes, budget))
+        .filter_map(|(seq, keep)| keep.then_some(seq))
+        .collect()
 }
 
 fn render(
@@ -333,6 +302,9 @@ fn render(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod policy_tests;
 
 #[cfg(test)]
 mod tests {
@@ -585,6 +557,16 @@ mod tests {
         // Room for two of the three: the newest two stay, the first becomes a line.
         let folded = fold_with_budget(&events, &dir, 8_000).unwrap();
         assert_eq!(folded.image_notes, 1);
+        let mut shuffled = events.clone();
+        shuffled.swap(1, 3);
+        let replayed = fold_with_budget(&shuffled, &dir, 8_000).unwrap();
+        assert_eq!(replayed.image_notes, folded.image_notes);
+        assert_eq!(
+            serde_json::to_value(replayed.request_messages()).unwrap(),
+            serde_json::to_value(folded.request_messages()).unwrap(),
+            "image selection must depend on journal sequence, not input slice order",
+        );
+
         let images: Vec<_> = folded
             .messages
             .iter()
@@ -842,6 +824,52 @@ mod tests {
                 "a pin renders once: {name}"
             );
         }
+    }
+
+    #[test]
+    fn standing_summaries_precede_the_unsummarized_tail_in_cutoff_order() {
+        let events = [
+            started(),
+            assistant_at(12, "tail two"),
+            compacted_at(20, 9, "large", vec![2, 3]),
+            user_at(3, "human note", "tui"),
+            compacted_at(21, 4, "small", vec![2]),
+            assistant_at(11, "tail one"),
+            user_at(2, "original task", "tui"),
+            assistant_at(9, "covered at the boundary"),
+        ];
+        assert_eq!(
+            texts(&fold(&events, Path::new("")).unwrap()),
+            [
+                compaction_message("small"),
+                "original task".to_string(),
+                compaction_message("large"),
+                "human note".to_string(),
+                "tail one".to_string(),
+                "tail two".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_out_of_range_legacy_pin_stays_once_in_the_raw_tail() {
+        let events = [
+            started(),
+            user_at(2, "keep this old pin", "cli"),
+            assistant_at(3, "summarized"),
+            user_at(4, "first raw message", "cli"),
+            user_at(5, "late raw message", "cli"),
+            compacted_at(6, 3, "earlier", vec![5, 2, 5, 100]),
+        ];
+        assert_eq!(
+            texts(&fold(&events, Path::new("")).unwrap()),
+            [
+                compaction_message("earlier"),
+                "keep this old pin".into(),
+                "first raw message".into(),
+                "late raw message".into(),
+            ]
+        );
     }
 
     /// The transcript of a second compaction includes the first summary: the range is folded, and

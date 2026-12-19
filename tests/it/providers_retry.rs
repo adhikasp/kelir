@@ -664,3 +664,84 @@ async fn an_interrupt_before_the_wait_begins_is_not_lost() {
         late.len()
     );
 }
+
+#[tokio::test]
+async fn a_decimal_retry_after_larger_than_u64_pauses_without_retrying() {
+    let mock = Mock::start(vec![
+        Reply::HttpWith(
+            429,
+            vec![("Retry-After".into(), "18446744073709551616".into())],
+            "wait".into(),
+        ),
+        Reply::Sse(sse(&text_turn("must not retry", 0))),
+    ])
+    .await;
+    let run = run_task(
+        &mock,
+        &["run", "--json", "go"],
+        &[],
+        None,
+        "[retry]\nbase_ms = 1\ncap_ms = 1\nmax_wait = 1\nmax_attempts = 2\n",
+    )
+    .await;
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert_eq!(run.one_event("turn_ended")["outcome"], "paused");
+    assert_eq!(run.events_of("assistant").len(), 0);
+    assert_eq!(mock.request_count(), 1);
+    let errors = provider_errors(&run.events);
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0]["retry_in_ms"].is_null());
+}
+
+#[tokio::test]
+async fn a_retry_with_a_missing_prompt_blob_never_sends_empty_context() {
+    let gate = std::sync::Arc::new(tokio::sync::Notify::new());
+    let mock = Mock::start(vec![
+        Reply::GatedHttpWith(
+            429,
+            vec![("Retry-After".into(), "1".into())],
+            "slow down".into(),
+            gate.clone(),
+        ),
+        Reply::Sse(sse(&text_turn("must not reach the provider", 0))),
+    ])
+    .await;
+    let prompt = "preserve the original context ".repeat(450);
+    let mut session = LiveSession::start(&mock, &["run", "--json", &prompt], "").await;
+    let user = session.wait_for("user").await;
+    let path = user["text"]["path"].as_str().expect("spilled prompt");
+    let _ = session.wait_for("step_started").await;
+    tokio::time::timeout(CEILING, async {
+        while mock.request_count() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the mock received the first request");
+    std::fs::remove_file(session.session_dir.join(path)).unwrap();
+    gate.notify_one();
+
+    let ended = session.wait_for("turn_ended").await;
+    let (code, stderr) = session.finish().await;
+    assert_eq!(mock.request_count(), 1, "retry sent without its context");
+    assert_eq!(ended["outcome"], "error");
+    assert_eq!(code, 1);
+    assert!(stderr.contains("cannot read spilled payload"), "{stderr}");
+}
+
+#[tokio::test]
+async fn an_initial_sse_bom_does_not_drop_the_first_provider_delta() {
+    let mock = Mock::start(vec![Reply::Sse(format!(
+        "\u{feff}{}",
+        sse(&text_turn("café is the first delta", 0)),
+    ))])
+    .await;
+    let run = run_task(&mock, &["run", "--json", "go"], &[], None, "").await;
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(run.one_event("turn_ended")["outcome"], "done");
+    assert_eq!(
+        run.one_event("assistant")["text"],
+        "café is the first delta"
+    );
+    assert_eq!(mock.request_count(), 1);
+}

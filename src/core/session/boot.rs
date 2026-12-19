@@ -238,7 +238,8 @@ pub(crate) async fn drive(opts: Options) -> u8 {
         }
     }
 
-    let code = session.run(&mut rx).await;
+    let exit = session.run(&mut rx).await;
+    let code = exit.as_ref().copied().unwrap_or(1);
     if let Some(mcp) = session.features.mcp.as_ref() {
         mcp.shutdown().await;
     }
@@ -249,10 +250,12 @@ pub(crate) async fn drive(opts: Options) -> u8 {
         let _ = watchdog.await;
         restart = flag.load(Ordering::SeqCst);
     }
-    if opts.ask && !session.run.final_text.is_empty() {
+    if let Err(message) = &exit {
+        eprintln!("kelir: {message}");
+    } else if opts.ask && !session.run.final_text.is_empty() {
         println!("{}", session.run.final_text);
     }
-    session.print_result(code);
+    session.print_result(code, exit.as_ref().err().map(String::as_str));
     // The session has ended: stop listening and stop advertising an owner
     // before anything else so a resume of this id (a channel conversation's
     // next message, a named job's next run) cannot see a live socket or a live
@@ -262,7 +265,7 @@ pub(crate) async fn drive(opts: Options) -> u8 {
     let mut served = served;
     served.close().await;
     crate::features::names::release_owner(&session.log.dir);
-    if restart {
+    if restart && exit.is_ok() {
         return crate::core::session::EXIT_RESTART;
     }
     code
@@ -737,6 +740,7 @@ pub(crate) async fn reopen(
         })
         .unwrap_or_default();
 
+    let journal = resume::inspect(&events);
     Ok(ReopenedSession {
         id: id.clone(),
         dir: dir.clone(),
@@ -749,11 +753,11 @@ pub(crate) async fn reopen(
         }),
         cfg_provider: provider_cfg,
         reopened: Reopened {
-            in_flight: resume::interrupted(&events),
-            unsettled: resume::unsettled(&events),
+            in_flight: journal.interrupted,
+            unsettled: journal.unsettled,
             damage: resume::log_damage(&read),
-            step: resume::last_step(&events),
-            turns: resume::turns_done(&events),
+            step: journal.step,
+            turns: journal.turns,
             tools: if tools.is_empty() {
                 tools::names()
             } else {

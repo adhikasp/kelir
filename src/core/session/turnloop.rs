@@ -5,6 +5,18 @@
 use super::types::*;
 use super::*;
 
+mod policy;
+
+fn boundary_end(phase: policy::Phase<String>, applied: Applied) -> Option<TurnEnd> {
+    match policy::decide(phase, applied.end, applied.stopped) {
+        policy::Decision::Continue => None,
+        policy::Decision::End => Some(TurnEnd::End),
+        policy::Decision::Stop(reason) => Some(TurnEnd::Stopped(reason)),
+        policy::Decision::Pause(cap) => Some(TurnEnd::Paused(PauseReport::steps(cap))),
+        policy::Decision::Done => Some(TurnEnd::Done),
+    }
+}
+
 impl Session {
     pub(crate) async fn drive_turn(&mut self, rx: &mut Inbox) -> Result<TurnEnd, String> {
         self.run.final_text.clear();
@@ -13,17 +25,28 @@ impl Session {
         self.run.turn_steps = 0;
         self.gates_do(|gates, _| gates.reset_turn());
         loop {
-            // An explicit cap counts the steps of *this* turn: reaching it pauses the turn (the work so far is
-            // kept, and the next message opens a new turn with a fresh count).
-            if let Some(cap) = self.cfg.max_steps
-                && self.run.turn_steps >= cap
-            {
-                return Ok(TurnEnd::Paused(PauseReport::steps(cap)));
-            }
-            self.run.turn_steps += 1;
+            // A per-turn cap pauses without discarding progress.
+            let journal_step =
+                match policy::admit_step(self.run.turn_steps, self.run.step, self.cfg.max_steps) {
+                    policy::Admission::Paused(cap) => {
+                        return Ok(TurnEnd::Paused(PauseReport::steps(cap)));
+                    }
+                    policy::Admission::TurnExhausted => {
+                        return Err("Turn step limit exhausted.".into());
+                    }
+                    policy::Admission::SessionExhausted => {
+                        return Err("Session step limit exhausted. Start a new session.".into());
+                    }
+                    policy::Admission::Ready {
+                        turn_steps,
+                        journal_step,
+                    } => {
+                        self.run.turn_steps = turn_steps;
+                        journal_step
+                    }
+                };
 
-            // ---------------------------------------------------- before_step A metadata fetch that ran beside
-            // the session is applied here: this is the first boundary that reads the window, so the list has had
+            // Apply metadata before this boundary reads the provider window.
             let Self {
                 log:
                     Log {
@@ -69,20 +92,15 @@ impl Session {
             };
             features.before_step(&mut cx).await;
             let applied = self.apply(Boundary::BeforeStep).await?;
-            if applied.end {
-                return Ok(TurnEnd::End);
-            }
-            if let Some(reason) = applied.stopped {
-                return Ok(TurnEnd::Stopped(reason));
+            if let Some(end) = boundary_end(policy::Phase::BeforeStep, applied) {
+                return Ok(end);
             }
 
-            // Compaction applies here and nowhere else: after the previous batch settled, before the next request,
-            // never between a tool call and its result.
+            // Compact only between a settled batch and the next request.
             if let Some(end) = self.maybe_compact(rx).await? {
                 return Ok(end);
             }
-            // Sources edited on disk while the turn ran: one `source` message
-            // each, at the tail. Never a system rewrite.
+            // Append changed sources without rewriting the system prompt.
             {
                 let Self {
                     log:
@@ -133,24 +151,20 @@ impl Session {
             // token whenever it runs, so a copied-out one goes stale before its own `expires` does
             self.refresh_expiring_key();
 
-            let folded = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
-            // Ask for several calls in one message when the provider says the model takes them, or (cold or slow
-            // list) when the model's family is known to; the loop already runs a batch concurrently and appends
-            let request = self.step_request(&folded.request_messages());
+            let request = self.logged_step_request()?;
             let request_text = serde_json::to_string(&request.body).unwrap_or_default();
-            // What this request weighs on the wire: the byte trigger compares this, because an image
-            // costs almost no tokens and a lot of bytes.
+            // Compaction needs actual wire bytes, especially for images.
             self.compact.last_request_bytes = Some(request_text.len() as u64);
-            self.run.step += 1;
-            let step = self.run.step;
+            let step = journal_step;
             self.record(EventBody::StepStarted {
                 step,
                 provider: self.provider.provider_name.clone(),
                 model: self.provider.model.clone(),
                 request_hash: crate::util::fnv1a64_hex(request_text.as_bytes()),
             })?;
+            self.run.step = step;
 
-            let assembler = match self.stream(rx, RequestFor::Step, false).await? {
+            let assembler = match self.stream(rx, request, false).await? {
                 StreamEnd::Assembled(assembler) => assembler,
                 StreamEnd::Stopped(reason) => return Ok(TurnEnd::Stopped(reason)),
                 StreamEnd::End => return Ok(TurnEnd::End),
@@ -190,17 +204,14 @@ impl Session {
                     }),
             })?;
             if let Some(usage) = &assembler.usage {
-                // The size of the context the provider just saw: what the auto
-                // trigger compares to the window.
+                // The auto-compaction trigger compares usage to the window.
                 self.compact.last_prompt_tokens = Some(usage.prompt_tokens);
                 self.note_warnings();
             }
-            // Even a turn that ends up stopped keeps the last thing the model
-            // said in `turn_ended.final_text`.
+            // Keep the last reply even when the turn eventually stops.
             self.run.final_text = text.clone();
             self.sync();
-            // Documented test hook: die where a crash would leave the log
-            // between an assistant message and its tool calls.
+            // Test durability between the assistant event and tool execution.
             crash_at("usage");
 
             if !self.out.json && self.out.echo_assistant && !text.is_empty() {
@@ -210,8 +221,7 @@ impl Session {
 
             if calls.is_empty() {
                 self.run.final_text = text;
-                // ------------------------------------------------------ turn_end A gate can send the model back once
-                // per turn with a reason, or replace the final text.
+                // The turn-end gate may request one retry or replace the reply.
                 if self
                     .features
                     .gates
@@ -243,25 +253,15 @@ impl Session {
                 }
                 // ---------------------------------------------------- after_step
                 let applied = self.apply(Boundary::AfterStep).await?;
-                if applied.end {
-                    return Ok(TurnEnd::End);
+                let phase = policy::Phase::AfterAnswer {
+                    messages: applied.messages,
+                    steps: self.run.turn_steps,
+                    job_cap: self.run.step_cap,
+                };
+                if let Some(end) = boundary_end(phase, applied) {
+                    return Ok(end);
                 }
-                if let Some(reason) = applied.stopped {
-                    return Ok(TurnEnd::Stopped(reason));
-                }
-                // A `say` that arrived while the model was answering gets
-                // another step in the same turn.
-                if applied.messages > 0 {
-                    continue;
-                }
-                // A job's declared `max_steps` caps the run itself: if this was the last allowed step, the job is
-                // `paused` even when the model answered on it, so the scheduler's next invocation resumes it.
-                if let Some(cap) = self.run.step_cap
-                    && self.run.turn_steps >= cap
-                {
-                    return Ok(TurnEnd::Paused(PauseReport::steps(cap)));
-                }
-                return Ok(TurnEnd::Done);
+                continue;
             }
 
             // ------------------------------------------------------ tool batch
@@ -269,20 +269,17 @@ impl Session {
             let batch = self.run_tools(rx, step, &calls).await?;
             self.tools.live_calls.clear();
             let applied = self.apply(Boundary::AfterTools).await?;
-            if batch.end || applied.end {
-                return Ok(TurnEnd::End);
-            }
-            if let Some(reason) = batch.stopped {
-                return Ok(TurnEnd::Stopped(reason));
-            }
-            if let Some(reason) = applied.stopped {
-                return Ok(TurnEnd::Stopped(reason));
+            let phase = policy::Phase::AfterTools {
+                end: batch.end,
+                stopped: batch.stopped,
+            };
+            if let Some(end) = boundary_end(phase, applied) {
+                return Ok(end);
             }
         }
     }
 
-    /// A 400 that names one of the capability fields kelir added: remove it from the request being retried
-    /// and remember it, so no later request in this session pays the same 400.
+    /// Drop a rejected optional field for this retry and subsequent requests.
     pub(crate) fn drop_refused_field(
         &mut self,
         request: &mut provider::BuiltRequest,
@@ -420,7 +417,7 @@ impl Session {
     pub(crate) async fn stream(
         &mut self,
         rx: &mut Inbox,
-        request: RequestFor<'_>,
+        mut built: provider::BuiltRequest,
         summary: bool,
     ) -> Result<StreamEnd, String> {
         let policy = self.cfg.retry;
@@ -435,7 +432,6 @@ impl Session {
         let mut inbox_open = true;
         // The first request is the one `drive_turn` built (and hashed into
         // `step_started`); a retry is a new request and is built again.
-        let mut built = request.build(self);
         // A `model`/`say --now` that cut a wait short already applied its verb, so the next request
         // is built (new model, new fold) but the `before_step` boundary is not run again.
         let mut rebuild = false;
@@ -471,7 +467,9 @@ impl Session {
                 rebuild = true;
             }
             if rebuild {
-                built = request.build(self);
+                if !summary {
+                    built = self.logged_step_request()?;
+                }
                 rebuild = false;
             }
             budget.record_attempt();
@@ -557,30 +555,30 @@ impl Session {
                 rebuild = true;
                 continue;
             }
-            // A summary is tried once; a step within its budget.
-            let will_retry = error.retryable && !summary && budget.fits(Duration::ZERO);
-            // The wait, decided before it is recorded so the event can say how
-            // long it is (and the screen can count it down).
-            let wait = will_retry
-                .then(|| {
+            // Decide once, so the logged delay is exactly the wait taken.
+            use crate::provider::retry::Disposition;
+            let proposed =
+                (error.retryable && !summary && budget.fits(Duration::ZERO)).then(|| {
                     crate::provider::retry::delay(&policy, attempt - 1, error.retry_after, &mut rng)
-                })
-                .filter(|wait| budget.fits(*wait));
+                });
+            let action = budget.disposition(error.retryable, summary, proposed);
             self.record(EventBody::Error {
                 location: "provider".into(),
                 message: error.message.clone(),
                 retryable: error.retryable,
                 status: error.status,
                 attempt: Some(attempt),
-                retry_in_ms: wait.map(|wait| wait.as_millis() as u64),
+                retry_in_ms: match action {
+                    Disposition::Wait(wait) => Some(wait.as_millis() as u64),
+                    _ => None,
+                },
             })?;
-            if !will_retry {
-                if !summary {
-                    self.run.retryable_failure = error.retryable;
-                }
-                // A retryable failure whose budget is spent is an outage, not a bug: the turn pauses and a
-                // later `say` starts the next attempt from the same fold.
-                if error.retryable && !summary {
+            let wait = match action {
+                Disposition::Fail => return Err(error.message),
+                Disposition::Pause { exhausted } => {
+                    if exhausted {
+                        self.run.retryable_failure = true;
+                    }
                     self.sync();
                     return Ok(StreamEnd::Paused(PauseReport {
                         reason: PauseReason::Provider,
@@ -589,20 +587,9 @@ impl Session {
                         detail: error.reason(),
                     }));
                 }
-                return Err(error.message);
-            }
-            self.sync();
-            // A wait the budget cannot afford (or the count cap reached) means the provider asked for
-            // longer than what is left: pausing now is honest, waiting a little and failing is not.
-            let Some(wait) = wait else {
-                self.sync();
-                return Ok(StreamEnd::Paused(PauseReport {
-                    reason: PauseReason::Provider,
-                    attempts: budget.attempts(),
-                    waited: budget.spent(),
-                    detail: error.reason(),
-                }));
+                Disposition::Wait(wait) => wait,
             };
+            self.sync();
             budget.charge(wait);
             self.show_wait(error.status, wait, attempt);
             match self.wait_for(rx, wait, &mut inbox_open).await? {
@@ -794,5 +781,57 @@ impl Session {
             *end = Some(StreamEnd::Stopped(reason));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod boundary_policy_tests {
+    use super::*;
+
+    #[test]
+    fn turn_boundaries_keep_interruptions_and_job_step_limits_in_order() {
+        let applied = |end, stopped: Option<&str>| Applied {
+            end,
+            stopped: stopped.map(str::to_owned),
+            messages: 0,
+        };
+        let tool_phase = |end, stopped: Option<&str>| policy::Phase::AfterTools {
+            end,
+            stopped: stopped.map(str::to_owned),
+        };
+        assert!(boundary_end(policy::Phase::BeforeStep, applied(false, None)).is_none());
+        assert!(matches!(
+            boundary_end(tool_phase(false, Some("first")), applied(false, Some("second"))),
+            Some(TurnEnd::Stopped(reason)) if reason == "first"
+        ));
+        assert!(matches!(
+            boundary_end(
+                tool_phase(true, Some("first")),
+                applied(false, Some("second"))
+            ),
+            Some(TurnEnd::End)
+        ));
+        assert!(matches!(
+            boundary_end(tool_phase(false, Some("first")), applied(true, None)),
+            Some(TurnEnd::End)
+        ));
+        let answer_phase = |messages, steps| policy::Phase::AfterAnswer {
+            messages,
+            steps,
+            job_cap: Some(2),
+        };
+        assert!(matches!(
+            boundary_end(answer_phase(0, 1), applied(false, None)),
+            Some(TurnEnd::Done)
+        ));
+        assert!(matches!(
+            boundary_end(answer_phase(0, 2), applied(false, None)),
+            Some(TurnEnd::Paused(report)) if report.reason == PauseReason::Steps && report.attempts == 2
+        ));
+        assert!(boundary_end(answer_phase(1, 2), applied(false, None)).is_none());
+        assert!(matches!(
+            boundary_end(answer_phase(1, 2), applied(false, Some("interrupted"))),
+            Some(TurnEnd::Stopped(reason)) if reason == "interrupted"
+        ));
     }
 }

@@ -7,6 +7,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod timing;
+pub use timing::Disposition;
 
 /// Exponential base: the first wait is drawn from `[0, 2 s)`.
 pub const DEFAULT_BASE_MS: u64 = 2_000;
@@ -149,13 +150,31 @@ impl Budget {
     /// Is there room for one more wait of `wait`? A wait that does not fit is not taken (the turn
     /// pauses instead): waiting 4 s of a 1 s budget is not what the budget says.
     pub fn fits(&self, wait: Duration) -> bool {
-        if self.attempts >= self.cap {
-            return false;
-        }
-        match self.total {
-            None => true,
-            Some(total) => self.spent.saturating_add(wait) <= total,
-        }
+        timing::within_budget(
+            self.attempts,
+            self.cap,
+            self.total.map(|duration| duration.as_nanos()),
+            self.spent.as_nanos(),
+            wait.as_nanos(),
+        )
+    }
+
+    /// Evaluate the caller's proposed wait against the current request budget.
+    pub fn disposition(
+        &self,
+        retryable: bool,
+        summary: bool,
+        proposed: Option<Duration>,
+    ) -> Disposition<Duration> {
+        timing::disposition(
+            retryable,
+            summary,
+            self.attempts,
+            self.cap,
+            self.total.map(|duration| duration.as_nanos()),
+            self.spent.as_nanos(),
+            proposed.map(|wait| (wait.as_nanos(), wait)),
+        )
     }
 
     /// Charge a wait (called only when [`Budget::fits`] said yes).
@@ -225,8 +244,8 @@ pub fn parse_retry_after(value: &str, now: SystemTime) -> Option<Duration> {
     if value.is_empty() {
         return None;
     }
-    if let Ok(seconds) = value.parse::<u64>() {
-        return Some(Duration::from_secs(seconds).min(MAX_PARSED));
+    if let Some(seconds) = timing::bounded_decimal(value.as_bytes(), MAX_PARSED.as_secs()) {
+        return Some(Duration::from_secs(seconds));
     }
     absolute(value, now)
 }
@@ -288,28 +307,14 @@ pub fn parse_duration_spec(text: &str) -> Option<Duration> {
     let bytes = text.as_bytes();
     let mut index = 0usize;
     let mut total = 0f64;
-    let mut any = false;
     while index < bytes.len() {
-        let start = index;
-        while index < bytes.len() && (bytes[index].is_ascii_digit() || bytes[index] == b'.') {
-            index += 1;
-        }
-        if start == index {
-            return None;
-        }
-        let number: f64 = text[start..index].parse().ok()?;
+        let (unit_start, end) = timing::duration_span(bytes, index)?;
+        let number: f64 = text[index..unit_start].parse().ok()?;
         if !number.is_finite() || number < 0.0 {
             return None;
         }
-        let unit_start = index;
-        if crate::util::bounds::micro_unit(bytes, index) {
-            index += 3;
-        } else {
-            while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
-                index += 1;
-            }
-        }
-        let unit = &text[unit_start..index];
+        let unit = &text[unit_start..end];
+        index = end;
         let seconds = match unit {
             "ns" => number / 1e9,
             "us" | "µs" | "μs" => number / 1e6,
@@ -320,9 +325,8 @@ pub fn parse_duration_spec(text: &str) -> Option<Duration> {
             _ => return None,
         };
         total += seconds;
-        any = true;
     }
-    any.then(|| Duration::from_secs_f64(total.min(MAX_PARSED.as_secs_f64())))
+    Some(Duration::from_secs_f64(total.min(MAX_PARSED.as_secs_f64())))
 }
 
 /// The wait one response's headers ask for: `Retry-After` when it is there and not zero,
@@ -488,6 +492,28 @@ mod tests {
     }
 
     #[test]
+    fn a_finite_max_duration_still_rejects_wait_past_the_budget() {
+        let mut budget = Budget::new(Some(Duration::MAX), None);
+        budget.charge(Duration::MAX);
+        assert!(budget.fits(Duration::ZERO));
+        assert!(!budget.fits(Duration::from_nanos(1)));
+        let mut unlimited = Budget::new(None, None);
+        unlimited.charge(Duration::MAX);
+        assert!(unlimited.fits(Duration::from_nanos(1)));
+    }
+
+    #[test]
+    fn malformed_unicode_duration_suffix_is_rejected_without_slicing_mid_character() {
+        for text in ["1µ", "1μ", "1µ☀", "1ms☀", "µs", "2xμs"] {
+            assert_eq!(parse_duration_spec(text), None, "{text}");
+        }
+        assert_eq!(
+            parse_duration_spec("2s900µs3ns"),
+            Some(Duration::new(2, 900_003))
+        );
+    }
+
+    #[test]
     fn the_classification_table_matches_the_brief() {
         for code in [408, 429, 500, 502, 503, 504, 529, 599] {
             assert!(status_is_retryable(code), "{code} must be retried");
@@ -611,6 +637,15 @@ mod tests {
         assert_eq!(parse_retry_after("-5", now()), None);
         // Huge values are clamped instead of overflowing.
         assert_eq!(parse_retry_after("999999999999", now()), Some(MAX_PARSED));
+        assert_eq!(
+            parse_retry_after("18446744073709551616", now()),
+            Some(MAX_PARSED)
+        );
+        assert_eq!(parse_retry_after("18446744073709551616!", now()), None);
+        assert_eq!(
+            parse_retry_after("0000000000000000000000120", now()),
+            Some(Duration::from_secs(120))
+        );
         // The obsolete asctime form parses too.
         assert_eq!(
             parse_retry_after("Tue Nov 14 22:14:50 2023", now()),

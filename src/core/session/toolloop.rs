@@ -3,6 +3,8 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use super::types::*;
+mod policy;
+
 use super::*;
 
 impl Session {
@@ -42,7 +44,12 @@ impl Session {
         let calls = &calls[..];
         let mut plan: Vec<(String, ToolCall)> = Vec::with_capacity(calls.len());
         for (index, call) in calls.iter().enumerate() {
-            let dir_name = format!("{}-{}-{}", self.log.writer.next_seq(), step, index + 1);
+            let seq = self
+                .log
+                .writer
+                .next_seq()
+                .map_err(|error| error.to_string())?;
+            let dir_name = format!("{seq}-{step}-{}", index + 1);
             self.record(crate::log::event::call_start(
                 &call.id,
                 "tool",
@@ -149,41 +156,38 @@ impl Session {
             crash_now("mid_tool");
         }
 
-        let mut slots: Vec<Option<(ToolOutcome, Duration)>> = (0..count).map(|_| None).collect();
-        // Killed calls: their result becomes `stopped by user: <reason>`.
-        let mut forced: Vec<Option<String>> = (0..count).map(|_| None).collect();
-        // A grace window per killed call, never one for the batch: a sibling
-        // that legitimately runs longer must not be cut off.
-        let mut deadlines: Vec<Option<Instant>> = (0..count).map(|_| None).collect();
+        let mut slots: Vec<policy::Slot<(ToolOutcome, Duration), String, Instant>> =
+            (0..count).map(|_| policy::Slot::empty()).collect();
         let mut batch = Batch::default();
 
-        while slots.iter().any(Option::is_none) {
+        while policy::has_pending(&slots) {
             // A call whose own window ran out is settled here; the rest of the
             // batch is untouched.
             let now = Instant::now();
             for index in 0..count {
-                let Some(end) = deadlines[index] else {
+                let Some(end) = slots[index].deadline else {
                     continue;
                 };
-                if now < end || slots[index].is_some() {
+                if now < end || slots[index].result.is_some() {
                     continue;
                 }
-                deadlines[index] = None;
-                let reason = forced[index].clone().unwrap_or_default();
-                slots[index] = Some((ToolOutcome::stopped(&reason), Duration::ZERO));
-                handles[index].abort();
-                self.settle_call(&plan[index].1.id);
+                let reason = slots[index].forced.as_deref().unwrap_or_default();
+                let outcome = ToolOutcome::stopped(reason);
+                if policy::settle(&mut slots[index], (outcome, Duration::ZERO)) {
+                    handles[index].abort();
+                    self.settle_call(&plan[index].1.id);
+                }
+            }
+            if !policy::has_pending(&slots) {
+                break;
             }
             tokio::select! {
                 item = done_rx.recv() => match item {
                     Some((index, outcome, elapsed)) => {
-                        if let Some(deadline) = deadlines.get_mut(index) {
-                            *deadline = None;
-                        }
-                        if let Some(slot) = slots.get_mut(index) {
-                            *slot = Some((outcome, elapsed));
-                        }
-                        if let Some((_, call)) = plan.get(index) {
+                        if let Some(slot) = slots.get_mut(index)
+                            && policy::settle(slot, (outcome, elapsed))
+                            && let Some((_, call)) = plan.get(index)
+                        {
                             self.settle_call(&call.id);
                         }
                     }
@@ -198,64 +202,44 @@ impl Session {
                             if let Some(index) = plan.iter().position(|(_, call)| call.id == id) {
                                 gates[index].store(true, Ordering::SeqCst);
                                 self.ctx.running.kill(&plan[index].0);
-                                if slots[index].is_none() {
-                                    forced[index].get_or_insert(reason);
-                                    deadlines[index] = Some(Instant::now() + STOP_GRACE);
-                                }
+                                policy::request_stop(
+                                    &mut slots[index],
+                                    Some(reason),
+                                    Instant::now() + STOP_GRACE,
+                                );
                             }
                         }
                         Verb::Stop { call: None, reason } => {
                             let reason = reason.unwrap_or_default();
-                            self.kill_batch(
-                                &plan,
-                                &slots,
-                                &gates,
-                                &mut forced,
-                                &mut deadlines,
-                                &reason,
-                            );
+                            self.kill_batch(&plan, &mut slots, &gates, &reason);
                             batch.stopped = Some(reason);
                         }
                         Verb::Say { now: true, .. } => {
                             // Stop the running calls, settle, and let the
                             // message in at the after_tools boundary.
-                            self.kill_batch(&plan, &slots, &gates, &mut forced, &mut deadlines, "");
+                            self.kill_batch(&plan, &mut slots, &gates, "");
                             self.scheduler.push(pending);
                         }
                         Verb::End => {
-                            self.kill_batch(&plan, &slots, &gates, &mut forced, &mut deadlines, "");
+                            self.kill_batch(&plan, &mut slots, &gates, "");
                             batch.end = true;
                         }
                         _ => self.scheduler.push(pending),
                     }
                 }
-                _ = tokio::time::sleep(STOP_POLL), if deadlines.iter().any(Option::is_some) => {
+                _ = tokio::time::sleep(STOP_POLL), if slots.iter().any(|slot| slot.deadline.is_some()) => {
                     // A call that started just after the kill is taken down too,
                     // so no orphan keeps working after the turn moved on.
                     let reason = batch.stopped.as_deref().unwrap_or("");
-                    self.retake(&plan, &slots, &deadlines, &mut forced, reason);
+                    self.retake(&plan, &mut slots, reason);
                 }
             }
         }
 
-        // Anything still unsettled is settled by the session: aborted, and
-        // reported as stopped (it ran) or skipped (it never did).
+        // Stop leftover workers before publishing. An unsettled slot gets a
+        // fallback in the same ordered pass as the ordinary results.
         for handle in &handles {
             handle.abort();
-        }
-        for (index, slot) in slots.iter_mut().enumerate() {
-            if slot.is_some() {
-                continue;
-            }
-            let outcome = match (&forced[index], &batch.stopped) {
-                (Some(reason), _) => ToolOutcome::stopped(reason),
-                (None, Some(reason)) => ToolOutcome::skipped(reason),
-                (None, None) => ToolOutcome::error(format!(
-                    "tool task for call {} did not settle (panicked or cancelled)",
-                    index + 1
-                )),
-            };
-            *slot = Some((outcome, Duration::ZERO));
         }
         // Every call of the batch has settled: none is a `stop --call` target
         // any more, and the next batch repopulates the list.
@@ -264,20 +248,29 @@ impl Session {
         // Calls that became background jobs, recorded after the whole batch.
         let mut promoted: Vec<String> = Vec::new();
         for (index, ((dir, call), slot)) in plan.iter().zip(slots).enumerate() {
-            let (mut outcome, elapsed) = slot.unwrap_or_else(|| {
-                (
-                    ToolOutcome::error("the call never reported a result"),
-                    Duration::ZERO,
-                )
-            });
-            if let Some(reason) = &forced[index] {
-                // The call was stopped: keep the partial output the model can
-                // still use, and say where the whole of it is.
-                outcome = self.stopped_outcome(dir, reason);
-            }
+            let (mut outcome, elapsed, may_rewrite) =
+                match policy::into_report(slot, batch.stopped.as_ref()) {
+                    policy::Report::Finished((outcome, elapsed)) => (outcome, elapsed, true),
+                    policy::Report::Forced(reason, result) => (
+                        self.stopped_outcome(dir, &reason),
+                        result.map_or(Duration::ZERO, |(_, duration)| duration),
+                        false,
+                    ),
+                    policy::Report::Skipped(reason) => {
+                        (ToolOutcome::skipped(reason), Duration::ZERO, false)
+                    }
+                    policy::Report::Missing => (
+                        ToolOutcome::error(format!(
+                            "tool task for call {} did not settle (panicked or cancelled)",
+                            index + 1
+                        )),
+                        Duration::ZERO,
+                        true,
+                    ),
+                };
             // `after_tool` gates may replace the result the model reads,
-            // or append a note to it. Only a call that ran and finished.
-            if forced[index].is_none()
+            // or append a note to it, but never rewrite a forced stop or skip.
+            if may_rewrite
                 && matches!(outcome.outcome.as_str(), "ok" | "error")
                 && self
                     .features
@@ -396,25 +389,24 @@ impl Session {
     pub(crate) fn kill_batch(
         &self,
         plan: &[(String, ToolCall)],
-        slots: &[Option<(ToolOutcome, Duration)>],
+        slots: &mut [policy::Slot<(ToolOutcome, Duration), String, Instant>],
         gates: &[Arc<AtomicBool>],
-        forced: &mut [Option<String>],
-        deadlines: &mut [Option<Instant>],
         reason: &str,
     ) {
         let running = self.ctx.running.keys();
         for (index, (dir, _)) in plan.iter().enumerate() {
             gates[index].store(true, Ordering::SeqCst);
-            if slots[index].is_some() || forced[index].is_some() {
+            if slots[index].result.is_some() || slots[index].forced.is_some() {
                 continue;
             }
-            if running.iter().any(|key| key == dir) {
+            let forced = if running.iter().any(|key| key == dir) {
                 self.ctx.running.kill(dir);
-                forced[index] = Some(reason.to_string());
-            }
-            // Every unsettled call gets its own window, whether or not it had a process yet: one that starts just
-            // after the gate closed is taken down by the poll, and a task that never reports back must not hold
-            deadlines[index] = Some(Instant::now() + STOP_GRACE);
+                Some(reason.to_string())
+            } else {
+                None
+            };
+            // The poll catches a process registered after its gate closed.
+            policy::request_stop(&mut slots[index], forced, Instant::now() + STOP_GRACE);
         }
     }
 
@@ -422,21 +414,17 @@ impl Session {
     pub(crate) fn retake(
         &self,
         plan: &[(String, ToolCall)],
-        slots: &[Option<(ToolOutcome, Duration)>],
-        deadlines: &[Option<Instant>],
-        forced: &mut [Option<String>],
+        slots: &mut [policy::Slot<(ToolOutcome, Duration), String, Instant>],
         reason: &str,
     ) {
         let running = self.ctx.running.keys();
         for (index, (dir, _)) in plan.iter().enumerate() {
-            if slots[index].is_some() || deadlines[index].is_none() {
+            if slots[index].result.is_some() || slots[index].deadline.is_none() {
                 continue;
             }
             if running.iter().any(|key| key == dir) {
                 self.ctx.running.kill(dir);
-                if forced[index].is_none() {
-                    forced[index] = Some(reason.to_string());
-                }
+                policy::force_pending(&mut slots[index], reason.to_string());
             }
         }
     }
@@ -498,3 +486,6 @@ impl Session {
         }));
     }
 }
+
+#[cfg(test)]
+mod policy_tests;
