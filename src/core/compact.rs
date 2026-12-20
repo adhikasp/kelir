@@ -76,7 +76,24 @@ pub fn should_auto_bytes(at_bytes: u64, bytes: u64) -> bool {
 
 /// The size of the request body the provider will receive: the JSON a step sends, `messages` included.
 pub fn request_bytes(messages: &[ChatMessage]) -> u64 {
-    serde_json::to_vec(messages).map_or(0, |wire| wire.len() as u64)
+    json_len(&messages)
+}
+
+/// The length of `value`'s JSON, counted as it is written rather than built in memory: the
+/// triggers ask for a size before every step, and a long context's body is megabytes.
+fn json_len<T: serde::Serialize + ?Sized>(value: &T) -> u64 {
+    struct Count(u64);
+    impl std::io::Write for Count {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0 += buf.len() as u64;
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count(0);
+    serde_json::to_writer(&mut count, value).map_or(0, |()| count.0)
 }
 
 /// What one image costs, in tokens, when its bytes are not to be counted.
@@ -94,18 +111,27 @@ pub const IMAGE_TOKENS: u64 = 1_000;
 /// A token estimate for a request: four bytes per token over the JSON the provider will receive, with
 /// every image charged [`IMAGE_TOKENS`] instead of its base64 length.
 pub fn estimate_tokens(messages: &[ChatMessage]) -> u64 {
-    let mut bytes = 0usize;
+    let mut bytes = 0u64;
     let mut images = 0u64;
     for message in messages {
         images += message.images.len() as u64;
         // The text parts only: an image is priced by the count above, never by its base64 length.
-        let mut text_only = message.clone();
-        text_only.images.clear();
-        bytes += serde_json::to_vec(&text_only)
-            .map(|line| line.len())
-            .unwrap_or(0);
+        // A message without images is its own text-only form; one with images is copied without
+        // them, so the base64 is never copied just to be thrown away.
+        bytes += if message.images.is_empty() {
+            json_len(message)
+        } else {
+            json_len(&ChatMessage {
+                role: message.role.clone(),
+                content: message.content.clone(),
+                tool_calls: message.tool_calls.clone(),
+                tool_call_id: message.tool_call_id.clone(),
+                images: Vec::new(),
+                reasoning: None,
+            })
+        };
     }
-    (bytes.div_ceil(4) as u64).saturating_add(images * IMAGE_TOKENS)
+    (bytes.div_ceil(4)).saturating_add(images * IMAGE_TOKENS)
 }
 
 /// What a compaction would do, worked out from the log alone.

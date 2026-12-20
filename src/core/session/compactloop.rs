@@ -21,20 +21,27 @@ impl Session {
                 .iter()
                 .any(|event| matches!(event.body, EventBody::StepStarted { .. }));
             if has_history && compact::plan(&self.log.events, self.cfg.compact_keep).is_some() {
-                let folded = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
-                let messages = folded.request_messages();
-                let estimate = compact::estimate_tokens(&messages);
                 // The provider's own count is the honest size; the estimate
-                // covers the step after a compaction.
-                let tokens = self.compact.last_prompt_tokens.unwrap_or(estimate);
+                // covers the step after a compaction. What the last request actually weighed: the
+                // bytes a step sent are the bytes the provider refused, and an image is what makes
+                // the two sizes disagree; before the first step the fold itself is the best measure.
+                // Both are known after every step, so the whole log is only folded here when one
+                // is not: before a resumed session's first step, and the step after a compaction.
+                let (tokens, bytes) = match (
+                    self.compact.last_prompt_tokens,
+                    self.compact.last_request_bytes,
+                ) {
+                    (Some(tokens), Some(bytes)) => (tokens, bytes),
+                    (tokens, bytes) => {
+                        let folded = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
+                        let messages = folded.request_messages();
+                        (
+                            tokens.unwrap_or_else(|| compact::estimate_tokens(&messages)),
+                            bytes.unwrap_or_else(|| compact::request_bytes(&messages)),
+                        )
+                    }
+                };
                 let window = self.features.models.window;
-                // What the last request actually weighed. The bytes a step sent are the bytes the
-                // provider refused, and an image is what makes the two sizes disagree; before the
-                // first step the fold itself is the best measure.
-                let bytes = self
-                    .compact
-                    .last_request_bytes
-                    .unwrap_or_else(|| compact::request_bytes(&messages));
                 // After a compaction that did not shrink anything, wait for the context to grow past
                 // it instead of paying for a summary on every step. Each metric keeps its own floor.
                 let above_floor = self.compact.floor.is_none_or(|floor| tokens > floor);
@@ -160,15 +167,19 @@ impl Session {
     }
 
     /// The size of the request the fold would build with `preview` appended: tokens and bytes.
-    fn preview_sizes(&self, preview: &EventBody) -> Result<(u64, u64), String> {
+    ///
+    /// The preview is pushed onto the log's own events for the fold and taken off again, rather
+    /// than folded over a copy of the whole log.
+    fn preview_sizes(&mut self, preview: &EventBody) -> Result<(u64, u64), String> {
         let seq = self
             .log
             .writer
             .next_seq()
             .map_err(|error| error.to_string())?;
-        let mut events = self.log.events.clone();
-        events.push(LogEvent::new(seq, preview.clone()));
-        let messages = crate::log::fold::fold(&events, &self.log.dir)?.request_messages();
+        self.log.events.push(LogEvent::new(seq, preview.clone()));
+        let folded = crate::log::fold::fold(&self.log.events, &self.log.dir);
+        self.log.events.pop();
+        let messages = folded?.request_messages();
         Ok((
             compact::estimate_tokens(&messages),
             compact::request_bytes(&messages),
