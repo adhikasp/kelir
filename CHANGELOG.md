@@ -7,6 +7,8 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
 ### Added
 
 - Background compaction: at `[compaction] background_at` (0.9) of the token trigger the summary
