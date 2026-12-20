@@ -41,7 +41,8 @@ fn openpty() -> (OwnedFd, OwnedFd) {
             &raw mut master,
             &raw mut slave,
             std::ptr::null_mut(),
-            std::ptr::null(),
+            // `*mut` on macOS, `*const` on Linux: a null `*mut` coerces to either.
+            std::ptr::null_mut(),
             &raw mut size,
         )
     };
