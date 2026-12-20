@@ -211,7 +211,8 @@ fn the_embedded_reference_fits_its_size_budget() {
     // the compact handoff params and the `kelir models` CLI (2026-12-14). 166 KB since
     // the `kelir peer ls|send` CLI (2026-12-16). 167 KB since the `--model`/`--provider`
     // rows and the start-flags paragraph (2026-12-18) took them to 170,791.
-    assert!(total <= 167 * 1024, "the reference is {total} bytes");
+    // 168 KB since the `ls-summary.json` rows (2026-12-20).
+    assert!(total <= 168 * 1024, "the reference is {total} bytes");
 }
 
 // ------------------------------------------------------------- the base prompt
