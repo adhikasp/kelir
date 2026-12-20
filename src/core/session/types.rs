@@ -123,6 +123,9 @@ pub(crate) struct Reopened {
     /// recorded them: the watcher re-checks exactly these.
     pub(crate) sources: Vec<crate::log::event::SourceInfo>,
     pub(crate) cwd: PathBuf,
+    /// What opening the log for append still has to do, from the same read: taken by
+    /// [`Session::open`] so the log is decoded once, not twice.
+    pub(crate) append: Option<crate::log::event::AppendPlan>,
 }
 
 /// The log and its identity: the one writer, its blobs, the folded events and

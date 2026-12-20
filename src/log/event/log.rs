@@ -100,24 +100,33 @@ impl EventLog {
         let next = match std::fs::read(path) {
             Ok(bytes) => {
                 let (_, repair, audit) = parse_events(&bytes)?;
-                let last = match audit {
-                    sequence::Audit::Increasing(last) => last,
-                    sequence::Audit::Bad { previous, current } => {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            format!(
-                                "journal sequence is not increasing: {current} after {previous}; start a new session"
-                            ),
-                        ));
-                    }
-                };
-                let next = sequence::following(last).ok_or_else(exhausted)?;
+                let next = next_after(audit)?;
                 repair.apply(path, &bytes)?;
                 next
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => 1,
             Err(error) => return Err(error),
         };
+        Self::append_to(path, next)
+    }
+
+    /// Open a log that [`read_for_append`] already read, without reading and decoding it again.
+    ///
+    /// A resume reads the whole log once to rebuild the session; decoding it a second time only to
+    /// find the next sequence number and the tail to repair doubled the cost of resuming a long
+    /// session. The plan is only trusted while the file is still the length it was read at: if
+    /// anything appended to it in between, the log is read again from scratch.
+    pub fn open_planned(path: &Path, plan: AppendPlan) -> io::Result<Self> {
+        let unchanged = std::fs::metadata(path).is_ok_and(|meta| meta.len() == plan.len);
+        if !unchanged {
+            return Self::open(path);
+        }
+        let next = next_after(plan.audit)?;
+        plan.repair.apply_tail(path, &plan.tail)?;
+        Self::append_to(path, next)
+    }
+
+    fn append_to(path: &Path, next: u64) -> io::Result<Self> {
         let file = OpenOptions::new().create(true).append(true).open(path)?;
         Ok(Self {
             path: path.to_path_buf(),
@@ -153,6 +162,59 @@ impl EventLog {
     }
 }
 
+/// The next sequence number after a log's audited numbering, or why the log cannot be appended to.
+fn next_after(audit: sequence::Audit) -> io::Result<u64> {
+    let last = match audit {
+        sequence::Audit::Increasing(last) => last,
+        sequence::Audit::Bad { previous, current } => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "journal sequence is not increasing: {current} after {previous}; start a new session"
+                ),
+            ));
+        }
+    };
+    sequence::following(last).ok_or_else(exhausted)
+}
+
+/// What opening a log for append still has to do, worked out by the one read a resume makes.
+pub struct AppendPlan {
+    /// The log's length when it was read: the plan stands only while the file still has it.
+    len: u64,
+    repair: TailRepair,
+    /// The bytes from the torn record on, when the repair is to stash and cut them.
+    tail: Vec<u8>,
+    audit: sequence::Audit,
+}
+
+impl std::fmt::Debug for AppendPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppendPlan")
+            .field("len", &self.len)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Read a log once for a resume: its events, and the plan [`EventLog::open_planned`] appends with.
+pub fn read_for_append(path: &Path) -> io::Result<(LogRead, AppendPlan)> {
+    let bytes = std::fs::read(path)?;
+    let (read, repair, audit) = parse_events(&bytes)?;
+    let tail = match repair {
+        TailRepair::StashFrom(start) => bytes[start..].to_vec(),
+        TailRepair::None | TailRepair::Seal => Vec::new(),
+    };
+    Ok((
+        read,
+        AppendPlan {
+            len: bytes.len() as u64,
+            repair,
+            tail,
+            audit,
+        },
+    ))
+}
+
 fn exhausted() -> io::Error {
     io::Error::other("journal sequence exhausted; start a new session")
 }
@@ -165,6 +227,16 @@ enum TailRepair {
 
 impl TailRepair {
     fn apply(self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let tail = match self {
+            Self::StashFrom(start) => &bytes[start..],
+            Self::None | Self::Seal => &[],
+        };
+        self.apply_tail(path, tail)
+    }
+
+    /// The repair, given the bytes from the torn record to the end of the file (empty unless the
+    /// repair stashes them).
+    fn apply_tail(self, path: &Path, tail: &[u8]) -> io::Result<()> {
         match self {
             Self::None => Ok(()),
             Self::Seal => {
@@ -173,7 +245,7 @@ impl TailRepair {
                 file.flush()
             }
             Self::StashFrom(start) => {
-                stash_tail(path, &bytes[start..])?;
+                stash_tail(path, tail)?;
                 let file = OpenOptions::new().write(true).open(path)?;
                 file.set_len(start as u64)?;
                 file.sync_all()

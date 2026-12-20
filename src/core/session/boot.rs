@@ -308,9 +308,16 @@ fn watch_bg(dir: PathBuf, tx: mpsc::UnboundedSender<Incoming>) {
     tokio::spawn(async move {
         let mut seen: std::collections::HashSet<(String, String)> =
             std::collections::HashSet::new();
+        // Calls that have settled: their status never changes again, so they are not read again.
+        let mut settled: std::collections::HashSet<String> = std::collections::HashSet::new();
         loop {
             tokio::time::sleep(crate::features::bg::WATCH).await;
-            for status in crate::features::bg::list(&dir) {
+            for status in crate::features::bg::list_except(&dir, &settled) {
+                // `lost` is the watcher's own reading of a running record whose shim it cannot
+                // vouch for, not something the shim wrote: that one keeps being read.
+                if status.settled() && status.state != crate::features::bg::STATE_LOST {
+                    settled.insert(status.id.clone());
+                }
                 if !status.is_job() {
                     continue;
                 }
@@ -629,7 +636,7 @@ pub(crate) async fn reopen(
     // session started before the directory was made, or one whose scratch a human
     // cleaned out, gets it back rather than a path that is not there.
     ensure_scratch(&dir)?;
-    let read = read_events(&events_path).map_err(|error| {
+    let (read, append) = crate::log::event::read_for_append(&events_path).map_err(|error| {
         Failure::Run(format!(
             "cannot read {}: {error}",
             crate::util::path_string(&events_path)
@@ -652,7 +659,10 @@ pub(crate) async fn reopen(
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 
-    let events = read.events.clone();
+    // The damage report is all that is left to read off `read`; the events move on from here
+    // instead of being cloned (on a long log they are most of the process's memory).
+    let damage = resume::log_damage(&read);
+    let events = read.events;
     let (mut provider_name, mut model, tools, cwd) = events
         .iter()
         .find_map(|event| match &event.body {
@@ -755,7 +765,7 @@ pub(crate) async fn reopen(
         reopened: Reopened {
             in_flight: journal.interrupted,
             unsettled: journal.unsettled,
-            damage: resume::log_damage(&read),
+            damage,
             step: journal.step,
             turns: journal.turns,
             tools: if tools.is_empty() {
@@ -767,6 +777,7 @@ pub(crate) async fn reopen(
             sources,
             cwd,
             events,
+            append: Some(append),
         },
     })
 }
