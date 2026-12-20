@@ -215,13 +215,11 @@ fn drive(
 
 fn last_event_type(state: &std::path::Path) -> Option<String> {
     let sessions = state.join("sessions");
-    for entry in std::fs::read_dir(sessions).ok()?.flatten() {
-        let log = std::fs::read_to_string(entry.path().join("events.jsonl")).ok()?;
-        let last = log.lines().filter(|line| !line.trim().is_empty()).last()?;
-        let value: serde_json::Value = serde_json::from_str(last).ok()?;
-        return value["type"].as_str().map(str::to_owned);
-    }
-    None
+    let entry = std::fs::read_dir(sessions).ok()?.flatten().next()?;
+    let log = std::fs::read_to_string(entry.path().join("events.jsonl")).ok()?;
+    let last = log.lines().rfind(|line| !line.trim().is_empty())?;
+    let value: serde_json::Value = serde_json::from_str(last).ok()?;
+    value["type"].as_str().map(str::to_owned)
 }
 
 #[tokio::test]
