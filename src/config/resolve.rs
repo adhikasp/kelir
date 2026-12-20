@@ -210,6 +210,8 @@ pub(super) fn overlay(base: RawProvider, user: RawProvider) -> RawProvider {
     RawProvider {
         base_url: user.base_url.or(base.base_url),
         key_env: user.key_env.or(base.key_env),
+        key_header: user.key_header.or(base.key_header),
+        key_prefix: user.key_prefix.or(base.key_prefix),
         key_cmd: user.key_cmd.or(base.key_cmd),
         refresh_cmd: user.refresh_cmd.or(base.refresh_cmd),
         extra_headers: {
@@ -220,6 +222,7 @@ pub(super) fn overlay(base: RawProvider, user: RawProvider) -> RawProvider {
         reasoning_field: user.reasoning_field.or(base.reasoning_field),
         reasoning_effort: user.reasoning_effort.or(base.reasoning_effort),
         send_reasoning: user.send_reasoning.or(base.send_reasoning),
+        include_stream_usage: user.include_stream_usage.or(base.include_stream_usage),
         session_header: user.session_header.or(base.session_header),
         max_concurrent_requests: user
             .max_concurrent_requests

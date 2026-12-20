@@ -215,6 +215,7 @@ impl ProviderJudge {
         ProviderJudge {
             http: reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(5))
+                .redirect(crate::provider::provider_redirects(provider))
                 .build()
                 .unwrap_or_else(|_| reqwest::Client::new()),
             headers: crate::provider::request_headers(provider, client.session_id(), None),

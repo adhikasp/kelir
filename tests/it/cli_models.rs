@@ -185,3 +185,106 @@ async fn models_reports_a_failed_fetch_and_exits_1() {
         "{value}"
     );
 }
+
+#[tokio::test]
+async fn custom_compatible_endpoint_uses_configured_headers_for_discovery_and_streaming() {
+    let mock = Mock::start_routed(vec![], |r| {
+        if r.header("api-key") != Some("fixture-compat-key")
+            || r.header("authorization").is_some()
+            || r.header("x-tenant") != Some("workspace-a")
+            || r.headers
+                .iter()
+                .filter(|(key, _)| key == "user-agent")
+                .count()
+                != 1
+            || r.header("user-agent") != Some("compat-integration")
+        {
+            return Some(Reply::Http(401, "incorrect headers".into()));
+        }
+        match (r.method.as_str(), r.path.as_str()) {
+            ("GET", "/v1/models?api-version=example") => Some(Reply::Http(
+                200,
+                serde_json::json!({"data":[{"id":"test/model","context_length":32768}]})
+                    .to_string(),
+            )),
+            ("POST", "/v1/chat/completions?api-version=example") => {
+                assert!(r.body.get("stream_options").is_none());
+                assert!(r.body.get("reasoning_effort").is_none());
+                Some(Reply::Sse(sse(&text_turn("compatible", 0))))
+            }
+            _ => Some(Reply::Http(404, "incorrect route".into())),
+        }
+    })
+    .await;
+    let sandbox = Sandbox::new(&format!(
+        r#"
+[providers.local]
+base_url = "{}/chat/completions?api-version=example"
+key_env = "COMPAT_KEY"
+key_header = "Api-Key"
+reasoning_effort = "none"
+include_stream_usage = false
+extra_headers = {{ "X-Tenant" = "workspace-a", "User-Agent" = "compat-integration" }}
+"#,
+        mock.base_url()
+    ));
+    let env = [("COMPAT_KEY", "fixture-compat-key")];
+    let models = sandbox
+        .kelir(
+            "",
+            &["models", "--provider", "local", "--refresh", "--json"],
+            &env,
+        )
+        .await;
+    assert_eq!(models.code, 0, "{}", models.stderr);
+    let value: Value = serde_json::from_str(models.stdout.trim()).unwrap();
+    assert_eq!(ids(&value), vec!["test/model"]);
+    let run = sandbox
+        .kelir("", &["run", "--provider", "local", "--json", "go"], &env)
+        .await;
+    assert_eq!(run.code, 0, "{} {}", run.stdout, run.stderr);
+    assert!(run.stdout.contains("compatible"));
+    assert!(
+        mock.requests()
+            .iter()
+            .any(|r| r.path == "/v1/chat/completions?api-version=example")
+    );
+}
+
+#[tokio::test]
+async fn custom_headers_do_not_follow_redirects_or_leak_in_provider_errors() {
+    let other = Mock::start(vec![]).await;
+    let target = format!("{}/chat/completions", other.base_url());
+    let mock = Mock::start(vec![
+        Reply::HttpWith(307, vec![("location".into(), target)], String::new()),
+        Reply::Http(400, "echo: fixture-compat-key fixture-extra-value".into()),
+    ])
+    .await;
+    let cfg = r#"
+provider = "local"
+[providers.local]
+key_env = "COMPAT_KEY"
+key_header = "X-Api-Key"
+key_prefix = "Token "
+extra_headers = { "X-Gateway-Key" = "fixture-extra-value" }
+"#;
+    let env = [("COMPAT_KEY", "fixture-compat-key")];
+    let run = run_task(&mock, &["run", "--json", "go"], &env, None, cfg).await;
+    assert_ne!(run.code, 0);
+    assert_eq!(other.request_count(), 0);
+    assert_eq!(
+        mock.requests()[0].header("x-api-key"),
+        Some("Token fixture-compat-key")
+    );
+
+    let run = run_task(&mock, &["run", "--json", "go"], &env, None, cfg).await;
+    assert_ne!(run.code, 0);
+    for output in [&run.stdout, &run.stderr] {
+        assert!(!output.contains("fixture-compat-key"));
+        assert!(!output.contains("fixture-extra-value"));
+    }
+    let encoded = serde_json::to_string(&run.events).unwrap();
+    assert!(encoded.contains("[redacted]"));
+    assert!(!encoded.contains("fixture-compat-key"));
+    assert!(!encoded.contains("fixture-extra-value"));
+}

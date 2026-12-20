@@ -11,7 +11,40 @@ a model's window looks wrong, or you are adding a provider (`src/config.rs`,
 `--provider` and `provider = "…"` accept the same four names. `local` is a self-hosted
 OpenAI-compatible server (`llama-server`, an engine's own `/v1`); set its
 `[providers.local] base_url` (default `http://127.0.0.1:8080/v1`) and switch with
-`--provider local` or `/model local/<id>`.
+`--provider local` or `/model local/<id>`. This also works with hosted gateways: `local` is the
+generic OpenAI-compatible **Chat Completions** transport, not a localhost restriction.
+
+## Use a custom OpenAI-compatible endpoint
+
+Set these options in your machine config (or use a separate file via `KELIR_CONFIG` for each
+gateway):
+
+```toml
+provider = "local"
+model = "my-model"
+
+[providers.local]
+base_url = "https://gateway.example.com/v1"
+key_env = "MY_GATEWAY_KEY"
+key_header = "api-key"     # optional: defaults to Authorization
+# key_prefix = "Token "    # optional; defaults to no prefix for api-key
+extra_headers = { "X-Tenant" = "my-workspace", "X-API-Version" = "2026-01-01" }
+# Enable these overrides if the server rejects optional OpenAI-style fields:
+# reasoning_effort = "none"
+# include_stream_usage = false
+```
+
+An endpoint ending in `/chat/completions` is also accepted, with a query string for gateways
+that need e.g. `?api-version=…`. Model discovery uses the sibling `/models` route with the
+same query and custom headers. If the gateway does not serve that route, name the model
+explicitly. It must support streaming Chat Completions (and tool calls for agent work);
+a Responses-only API is not a Chat Completions endpoint.
+
+Use `key_env` (or `key_cmd`) for credentials, not a literal in headers or the URL. Without a key,
+no generated authentication header is sent. Extra headers replace defaults case-insensitively.
+With custom headers configured, redirects are not followed: configure the final URL directly.
+A project config cannot reroute a provider with custom machine-configured headers. The
+separate ChatGPT-plan provider still uses only its official endpoint and credentials.
 
 ## Use your ChatGPT plan
 
