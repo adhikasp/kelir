@@ -7,6 +7,20 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-20
+
+### Added
+
+- Use `providers.local` with hosted or local OpenAI-compatible Chat Completions endpoints.
+  Configure the API key header and prefix, extra request headers, and whether to request
+  streaming usage. Model discovery shares the same headers, and endpoint query parameters
+  are preserved.
+
+### Fixed
+
+- Keep custom credentials on their configured endpoint, refuse redirects with custom
+  headers, and redact reflected header values from provider errors.
+
 ## [0.6.3] - 2026-12-20
 
 ### Changed
