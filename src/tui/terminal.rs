@@ -19,6 +19,87 @@ use crate::tui::theme::Theme;
 /// How long the input thread waits for a key before checking again.
 const KEY_POLL: Duration = Duration::from_millis(30);
 
+/// What the input thread's own wait saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    /// The terminal has hung up: its pty master closed (a pane or an ssh connection went away)
+    /// without a `SIGHUP` reaching kelir, which is what happens when kelir is not the terminal's
+    /// session leader. The input thread returns, the TUI ends and so does the session, the way
+    /// `/quit` ends it.
+    Gone,
+    /// Input is waiting to be read.
+    Input,
+    /// Nothing arrived within the timeout.
+    Idle,
+}
+
+/// Wait up to `timeout` for input on the terminal, or for it to hang up.
+///
+/// crossterm reads stdin when stdin is a terminal and `/dev/tty` otherwise; the hang-up is checked
+/// on stdout as well, which the TUI only starts on when it is a terminal. A hung-up tty reports
+/// `POLLHUP` (or an error) to `poll`; a live one never does. When stdin is not the terminal, the
+/// wait only watches stdout for the hang-up and crossterm's own zero-timeout poll picks up input
+/// at the next pass, at most `timeout` later.
+#[cfg(unix)]
+fn wait_for_input(timeout: Duration) -> Wait {
+    use std::sync::OnceLock;
+    static STDIN_IS_TTY: OnceLock<bool> = OnceLock::new();
+    // SAFETY: `isatty` only inspects the descriptor.
+    let stdin_tty = *STDIN_IS_TTY.get_or_init(|| unsafe { libc::isatty(libc::STDIN_FILENO) } == 1);
+    let mut fds = [
+        libc::pollfd {
+            fd: libc::STDOUT_FILENO,
+            events: 0,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: if stdin_tty { libc::STDIN_FILENO } else { -1 },
+            events: libc::POLLIN,
+            revents: 0,
+        },
+    ];
+    let millis = timeout.as_millis().min(i32::MAX as u128) as libc::c_int;
+    // SAFETY: two valid `pollfd`s on the stack; a negative fd is ignored by `poll`.
+    let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, millis) };
+    if ready <= 0 {
+        // A timeout, or an interrupted wait (`EINTR` from SIGWINCH): crossterm's own poll looks.
+        return Wait::Idle;
+    }
+    let hung_up = libc::POLLHUP | libc::POLLERR | libc::POLLNVAL;
+    if fds.iter().any(|fd| fd.revents & hung_up != 0) {
+        Wait::Gone
+    } else if fds[1].revents & libc::POLLIN != 0 {
+        Wait::Input
+    } else {
+        Wait::Idle
+    }
+}
+
+/// Whether stdout's terminal has hung up, without waiting.
+#[cfg(unix)]
+pub(super) fn hung_up() -> bool {
+    let mut fd = libc::pollfd {
+        fd: libc::STDOUT_FILENO,
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: one valid `pollfd` on the stack and a zero timeout.
+    let ready = unsafe { libc::poll(&raw mut fd, 1, 0) };
+    ready > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
+}
+
+#[cfg(not(unix))]
+pub(super) fn hung_up() -> bool {
+    false
+}
+
+/// A Windows console that closes ends the process itself (`CTRL_CLOSE_EVENT`), so the wait is
+/// crossterm's alone there.
+#[cfg(not(unix))]
+fn wait_for_input(_timeout: Duration) -> Wait {
+    Wait::Input
+}
+
 /// Ask for wheel reporting only: normal tracking (`?1000`) with SGR coordinates
 /// (`?1006`). Deliberately not `?1002`/`?1003` (drag and any-motion tracking):
 /// those turn every hover into an event and take a pane's own drag-selection
@@ -157,7 +238,16 @@ pub fn start(
     let (key_tx, key_rx) = mpsc::unbounded_channel::<Event>();
     std::thread::spawn(move || {
         loop {
-            match ratatui::crossterm::event::poll(KEY_POLL) {
+            // Wait outside crossterm first: once the terminal has hung up, crossterm's reader never
+            // returns (it reads the tty's end-of-file in a loop), so the hang-up has to be seen
+            // before it is asked for an event. After that wait, its own poll only drains what is
+            // already there.
+            let wait = match wait_for_input(KEY_POLL) {
+                Wait::Gone => return,
+                Wait::Input => KEY_POLL,
+                Wait::Idle => Duration::ZERO,
+            };
+            match ratatui::crossterm::event::poll(wait) {
                 Ok(true) => match ratatui::crossterm::event::read() {
                     Ok(event) => {
                         let keep = match &event {
@@ -183,7 +273,7 @@ pub fn start(
 
     Ok(Tui {
         app,
-        terminal,
+        terminal: Some(terminal),
         events,
         keys: key_rx,
         tick: None,

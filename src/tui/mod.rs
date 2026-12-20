@@ -208,7 +208,8 @@ impl BannerLine {
 /// including an error returned from `run`.
 pub struct Tui {
     pub app: App,
-    terminal: ratatui::DefaultTerminal,
+    /// `None` once a hung-up terminal has been let go of (see [`Tui::finish`]).
+    terminal: Option<ratatui::DefaultTerminal>,
     events: mpsc::UnboundedReceiver<View>,
     keys: mpsc::UnboundedReceiver<Event>,
     tick: Option<Instant>,
@@ -350,7 +351,10 @@ impl Tui {
             ratatui::crossterm::terminal::BeginSynchronizedUpdate
         );
         let app = &mut self.app;
-        let result = self.terminal.draw(|frame| view::render(app, frame));
+        let Some(terminal) = self.terminal.as_mut() else {
+            return Ok(());
+        };
+        let result = terminal.draw(|frame| view::render(app, frame));
         let _ = ratatui::crossterm::execute!(
             stdout,
             ratatui::crossterm::terminal::EndSynchronizedUpdate
@@ -366,9 +370,26 @@ impl Tui {
     /// (the alternate buffer saw it), so it goes away entirely instead of
     /// being dumped over whatever the person had on screen before.
     fn finish(&mut self) {
+        // A terminal that hung up takes no more bytes: there is nothing to restore or hint.
+        if terminal::hung_up() {
+            return;
+        }
         self.flush_status().ok();
         terminal::restore();
         terminal::clear_and_hint(self.app.session_id.as_deref());
+    }
+}
+
+impl Drop for Tui {
+    /// ratatui's own `Drop` reports a failed cursor restore with `eprintln!`, which panics when
+    /// stderr is the same hung-up terminal, and the panic aborts the process before the session
+    /// can end. A terminal that is gone has no cursor to restore, so it is let go of unrun.
+    fn drop(&mut self) {
+        if terminal::hung_up()
+            && let Some(gone) = self.terminal.take()
+        {
+            std::mem::forget(gone);
+        }
     }
 }
 
