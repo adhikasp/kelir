@@ -1,0 +1,13 @@
+# Set MY_GATEWAY_KEY in your environment; no secret belongs in this file.
+# KELIR_CONFIG=/path/to/this.toml kelir run "Hello"
+provider = "local"
+model = "my-model"
+
+[providers.local]
+base_url = "https://gateway.example.com/v1"
+key_env = "MY_GATEWAY_KEY"
+key_header = "api-key"     # defaults to Authorization
+# key_prefix = "Token "    # optional; api-key defaults to no prefix
+extra_headers = { "X-Tenant" = "my-workspace", "X-API-Version" = "2026-01-01" }
+# reasoning_effort = "none" # omit if unsupported by the server
+# include_stream_usage = false # omit optional usage request

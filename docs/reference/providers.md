@@ -14,37 +14,13 @@ OpenAI-compatible server (`llama-server`, an engine's own `/v1`); set its
 `--provider local` or `/model local/<id>`. This also works with hosted gateways: `local` is the
 generic OpenAI-compatible **Chat Completions** transport, not a localhost restriction.
 
-## Use a custom OpenAI-compatible endpoint
+## Compatible endpoints
 
-Set these options in your machine config (or use a separate file via `KELIR_CONFIG` for each
-gateway):
-
-```toml
-provider = "local"
-model = "my-model"
-
-[providers.local]
-base_url = "https://gateway.example.com/v1"
-key_env = "MY_GATEWAY_KEY"
-key_header = "api-key"     # optional: defaults to Authorization
-# key_prefix = "Token "    # optional; defaults to no prefix for api-key
-extra_headers = { "X-Tenant" = "my-workspace", "X-API-Version" = "2026-01-01" }
-# Enable these overrides if the server rejects optional OpenAI-style fields:
-# reasoning_effort = "none"
-# include_stream_usage = false
-```
-
-An endpoint ending in `/chat/completions` is also accepted, with a query string for gateways
-that need e.g. `?api-version=…`. Model discovery uses the sibling `/models` route with the
-same query and custom headers. If the gateway does not serve that route, name the model
-explicitly. It must support streaming Chat Completions (and tool calls for agent work);
-a Responses-only API is not a Chat Completions endpoint.
-
-Use `key_env` (or `key_cmd`) for credentials, not a literal in headers or the URL. Without a key,
-no generated authentication header is sent. Extra headers replace defaults case-insensitively.
-With custom headers configured, redirects are not followed: configure the final URL directly.
-A project config cannot reroute a provider with custom machine-configured headers. The
-separate ChatGPT-plan provider still uses only its official endpoint and credentials.
+See [example config](../../examples/openai-compatible.toml). Use `key_env` or `key_cmd` for
+secrets; set `key_header`/`key_prefix` for non-Bearer auth. `extra_headers` also apply to
+model discovery. The URL can end in `/chat/completions` and include a query. With custom
+headers use the final URL (no redirects); projects cannot reroute it. If `/models` is
+unavailable, select a model explicitly. The server must stream Chat Completions.
 
 ## Use your ChatGPT plan
 
