@@ -138,6 +138,7 @@ check requires exactly one row for every Rust file under src.
 | `src/features/channel/run.rs` | running a channel round trip |
 | `src/features/children/mod.rs` | children: registry, caps and the hand-off to a child process |
 | `src/features/children/feature.rs` | the session side of the `child` verbs |
+| `src/features/children/ls_index.rs` | `ls-summary.json` row cache |
 | `src/features/children/cli.rs` | `kelir run --child`, `kelir brief`, `kelir kill`, `kelir ls` |
 | `src/features/children/ops.rs` | root registry operations and child settling |
 | `src/features/gates/mod.rs` | gates: the only way a veto or nudge enters the core |

@@ -6,6 +6,7 @@
 
 pub mod cli;
 mod feature;
+mod ls_index;
 pub mod ops;
 
 pub(crate) use feature::*;

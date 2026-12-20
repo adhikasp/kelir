@@ -7,7 +7,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::features::children::{self, EXIT_REFUSED, FOREGROUND_WAIT};
+use crate::features::children::{self, EXIT_REFUSED, FOREGROUND_WAIT, ls_index};
 use crate::ipc::{self, Request, Response};
 use crate::log::event::{EventBody, LogEvent};
 use crate::main_cli::{BriefArgs, KillArgs, LsArgs, RunArgs};
@@ -235,7 +235,7 @@ pub fn root_of(id: &str) -> (String, u32) {
 // -------------------------------------------------------------------- ls
 
 /// One row of `kelir ls`.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Node {
     pub id: String,
     pub parent: Option<String>,
@@ -418,52 +418,41 @@ const NEWEST_ROOTS: usize = 10;
 /// `kelir ls [--json] [--all]`.
 pub async fn ls(args: LsArgs) -> u8 {
     let ids = crate::paths::sessions_newest_first();
-    // The parent of every session, from its first line only.
-    let heads: Vec<(String, Option<String>)> = ids
-        .iter()
+    // Each session's summary (from its stored one while the log is unchanged).
+    let summaries: Vec<(String, Option<ls_index::Summary>)> = ids
+        .into_iter()
         .map(|id| {
+            let summary = ls_index::load(&id, &crate::paths::session_dir(&id));
+            (id, summary)
+        })
+        .collect();
+    let heads: Vec<(String, Option<String>)> = summaries
+        .iter()
+        .map(|(id, summary)| {
             (
                 id.clone(),
-                head(&crate::paths::session_dir(id)).and_then(|head| head.parent),
+                summary
+                    .as_ref()
+                    .and_then(|summary| summary.parent().map(str::to_string)),
             )
         })
         .collect();
     let in_tree = crate::envs::var("KELIR_ROOT").filter(|root| !root.is_empty());
-    let wanted = select(&heads, in_tree.as_deref(), args.all);
+    let wanted: std::collections::HashSet<String> = select(&heads, in_tree.as_deref(), args.all)
+        .into_iter()
+        .collect();
     let mut nodes = Vec::new();
     let mut settled: Vec<(String, String)> = Vec::new();
-    for id in &wanted {
-        let dir = crate::paths::session_dir(id);
-        let Ok(read) = crate::log::event::read_events(&dir.join("events.jsonl")) else {
+    for (id, summary) in summaries {
+        let Some(summary) = summary.filter(|_| wanted.contains(&id)) else {
             continue;
         };
-        let started: std::collections::HashMap<String, String> = read
-            .events
-            .iter()
-            .filter_map(|event| match &event.body {
-                EventBody::CallStarted(start) if start.kind == "child" => Some((
-                    start.id.clone(),
-                    start.info.session.clone().unwrap_or_default(),
-                )),
-                _ => None,
-            })
-            .collect();
-        let ended = matches!(
-            read.events.last().map(|event| &event.body),
-            Some(EventBody::SessionEnded { .. })
-        );
-        for event in &read.events {
-            if let EventBody::CallSettled(settle) = &event.body
-                && settle.kind == "child"
-                && let Some(session) = started.get(&settle.id)
-            {
-                settled.push((session.clone(), settle.outcome.clone()));
-            }
-        }
-        let alive = !ended && ipc::connect(&dir, id).await.is_ok();
-        if let Some(node) = node_from(id, &read.events, alive) {
-            nodes.push(node);
-        }
+        settled.extend(summary.settled.iter().cloned());
+        let alive = !summary.ended()
+            && ipc::connect(&crate::paths::session_dir(&id), &id)
+                .await
+                .is_ok();
+        nodes.push(summary.node(alive));
     }
     // A session that is not running ended however its parent's registry says it
     // did (a kill leaves no `session_ended` behind).
@@ -491,12 +480,14 @@ pub async fn ls(args: LsArgs) -> u8 {
 /// or the newest roots and what is below them. `heads` is newest first.
 pub fn select(heads: &[(String, Option<String>)], root: Option<&str>, all: bool) -> Vec<String> {
     let below = |top: &[String]| -> Vec<String> {
-        let mut set: Vec<String> = top.to_vec();
+        let mut set: std::collections::HashSet<&str> = top.iter().map(String::as_str).collect();
         loop {
             let before = set.len();
             for (id, parent) in heads {
-                if !set.contains(id) && parent.as_ref().is_some_and(|parent| set.contains(parent)) {
-                    set.push(id.clone());
+                if !set.contains(id.as_str())
+                    && parent.as_deref().is_some_and(|parent| set.contains(parent))
+                {
+                    set.insert(id.as_str());
                 }
             }
             if set.len() == before {
@@ -505,7 +496,7 @@ pub fn select(heads: &[(String, Option<String>)], root: Option<&str>, all: bool)
         }
         heads
             .iter()
-            .filter(|(id, _)| set.contains(id))
+            .filter(|(id, _)| set.contains(id.as_str()))
             .map(|(id, _)| id.clone())
             .collect()
     };
