@@ -16,11 +16,8 @@ generic OpenAI-compatible **Chat Completions** transport, not a localhost restri
 
 ## Compatible endpoints
 
-See [example config](../../examples/openai-compatible.toml). Use `key_env` or `key_cmd` for
-secrets; set `key_header`/`key_prefix` for non-Bearer auth. `extra_headers` also apply to
-model discovery. The URL can end in `/chat/completions` and include a query. With custom
-headers use the final URL (no redirects); projects cannot reroute it. If `/models` is
-unavailable, select a model explicitly. The server must stream Chat Completions.
+See the [example](../../examples/openai-compatible.toml). Chat and model discovery share
+custom headers. Use the final URL: custom headers disable redirects.
 
 ## Use your ChatGPT plan
 
