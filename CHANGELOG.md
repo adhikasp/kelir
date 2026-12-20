@@ -7,6 +7,14 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-20
+
+### Changed
+
+- `kelir ls` reads a per-session `ls-summary.json` (keyed on the log's size and
+  mtime) instead of every event log: 1.26 s to 11 ms over 541 sessions.
+  Selecting sessions is linear instead of quadratic.
+
 ## [0.6.2] - 2026-12-19
 
 ### Fixed
