@@ -71,6 +71,8 @@ impl Session {
                 last_request_bytes: None,
                 floor: None,
                 byte_floor: None,
+                background: None,
+                background_failed: false,
             },
             tools: ToolState {
                 names: prepared

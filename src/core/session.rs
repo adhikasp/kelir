@@ -62,6 +62,7 @@ const CONTINUE_NOTE: &str = "[kelir] the session was interrupted between turns; 
 mod tests;
 
 mod boot;
+mod compactbg;
 mod compactloop;
 mod lifecycle;
 mod mainloop;

@@ -415,6 +415,17 @@ no text is asked for once more. The `compacted` event then replaces the range wi
 user message (the task) and every message a human typed. Spill files are untouched, so the
 summary can cite their paths.
 
+The automatic trigger does not have to stop the turn. At 90 % of its threshold
+(`[compaction] background_at`; `0` turns it off) the same summarising request starts in the
+background for the cut a compaction would make then, and the turn goes on. The next boundary
+after the answer is in applies it as a `compacted` event with `by: "background"`; the log only
+grows, so that cut is still valid, and the steps taken meanwhile stay in the tail verbatim. A
+boundary that reaches the threshold while the summary is still running waits for it rather than
+asking twice. A summary that fails, comes back empty or is overtaken by another compaction is
+dropped, and the foreground compaction runs at the threshold as before. A session under a
+concurrency governor (`max_concurrent_requests`) compacts in the foreground only, so the second
+request never goes around the cap.
+
 A `compact` tool call may carry `provider` and `model` (both optional; `provider` needs `model`):
 the summary is still written by the current model (so the summarising request keeps its cached
 prefix), the `compacted` event records the resolved `provider`/`model`, and the session swaps to

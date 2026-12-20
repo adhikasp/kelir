@@ -38,6 +38,11 @@ pub const DEFAULT_KEEP: usize = 4;
 /// the window-based trigger is smaller.
 pub const DEFAULT_SOFT_TARGET: u64 = 150_000;
 
+/// The fraction of the automatic threshold at which the summary starts in the background, so the
+/// turn rarely waits for it: by the time the context reaches the threshold the summary is usually
+/// in. `[compaction] background_at` overrides it; `0` turns it off.
+pub const DEFAULT_BACKGROUND_AT: f64 = 0.9;
+
 /// Compaction is also triggered once the request body the fold builds passes this many bytes, whatever
 /// its token count says.
 ///

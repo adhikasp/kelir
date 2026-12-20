@@ -12,6 +12,15 @@ impl Session {
         &mut self,
         rx: &mut Inbox,
     ) -> Result<Option<TurnEnd>, String> {
+        // A background summary that is in applies first: whatever else this boundary would do,
+        // it measures the context the summary leaves.
+        if self.compact.request.is_none() && self.compact.background.is_some() {
+            match self.collect_background(rx, false).await? {
+                super::compactbg::Collected::Interrupted(end) => return Ok(Some(end)),
+                super::compactbg::Collected::Applied => return Ok(None),
+                super::compactbg::Collected::Running | super::compactbg::Collected::Dropped => {}
+            }
+        }
         if self.compact.request.is_none() {
             // Nothing to compact before the first step: the estimate would be little more than the
             // system prompt, and the "conversation" is the task alone.
@@ -64,6 +73,19 @@ impl Session {
                         self.cfg.compact_at_tokens,
                         tokens,
                     );
+                // At the threshold with a summary already running, waiting for it is cheaper than
+                // starting another. If it fails, the foreground compaction below runs as before.
+                if by_tokens && !too_many_bytes && self.compact.background.is_some() {
+                    match self.collect_background(rx, true).await? {
+                        super::compactbg::Collected::Interrupted(end) => return Ok(Some(end)),
+                        super::compactbg::Collected::Applied => return Ok(None),
+                        super::compactbg::Collected::Running
+                        | super::compactbg::Collected::Dropped => {}
+                    }
+                }
+                if !too_many_bytes && !by_tokens && above_floor && self.background_due(tokens) {
+                    self.start_background(tokens)?;
+                }
                 if too_many_bytes || by_tokens {
                     self.compact.request = Some(CompactRequest {
                         by: "auto",
@@ -170,7 +192,7 @@ impl Session {
     ///
     /// The preview is pushed onto the log's own events for the fold and taken off again, rather
     /// than folded over a copy of the whole log.
-    fn preview_sizes(&mut self, preview: &EventBody) -> Result<(u64, u64), String> {
+    pub(crate) fn preview_sizes(&mut self, preview: &EventBody) -> Result<(u64, u64), String> {
         let seq = self
             .log
             .writer
@@ -192,6 +214,8 @@ impl Session {
         rx: &mut Inbox,
         request: &CompactRequest,
     ) -> Result<CompactRun, String> {
+        // A foreground compaction replaces whatever a background one was going to apply.
+        self.cancel_background();
         let Some(plan) = compact::plan(&self.log.events, self.cfg.compact_keep) else {
             return Ok(CompactRun::Nothing);
         };
@@ -375,6 +399,7 @@ impl Session {
         self.compact.last_request_bytes = None;
         self.compact.floor = None;
         self.compact.byte_floor = None;
+        self.compact.background_failed = false;
         Ok(CompactRun::Applied(CompactedInfo {
             through_seq: plan.through_seq,
             tokens_before,

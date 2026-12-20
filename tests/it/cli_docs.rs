@@ -215,14 +215,15 @@ async fn docs_size_is_reported_and_within_budget() {
     }
     eprintln!("the embedded reference is {total} bytes over {count} topics");
     assert!(count >= 12, "{count} topics");
-    // The same ceiling the unit test holds the embed to (168 KB since 2026-12-20, 167 KB since the
+    // The same ceiling the unit test holds the embed to (169 KB since `background_at`, 2026-12-20;
+    // 168 KB since 2026-12-20, 167 KB since the
     // `--model`/`--provider` rows, 2026-12-18; 160 KB since the compact
     // handoff params and the `kelir models` CLI, 2026-12-14; 158 KB since provider
     // cost reporting, 2026-12-14; 157 KB since the `send_reasoning` row,
     // 2026-12-13; 156 KB since the request-body-too-big
     // section took the reference to 155,655 bytes, 2026-12-02). A rounding error next to the binary's
     // 20 MB budget.
-    assert!(total <= 168 * 1024, "the reference is {total} bytes");
+    assert!(total <= 169 * 1024, "the reference is {total} bytes");
 }
 
 /// A reader that closes the pipe before `kelir docs` has written anything must

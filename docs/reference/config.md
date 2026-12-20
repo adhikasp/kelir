@@ -71,6 +71,7 @@ and `mcp`; their keys are nested, never flat aliases.
 | `auto_at` | float in `(0, 1]` | `0.8` | fraction of the window that triggers compaction | `src/config.rs:load` |
 | `at_tokens` | integer | `150000`; `0` disables | absolute soft target | `src/config.rs:load` |
 | `at_bytes` | integer | `25165824` (24 MiB); `0` disables | request-body size that triggers compaction, whatever the token count says | `src/config.rs:load` |
+| `background_at` | float in `[0, 1)` | `0.9`; `0` disables | fraction of the token trigger at which the summary starts in the background while the turn goes on | `src/config.rs:load` |
 | `prompt` | path | embedded default in `src/compact.rs` | summary prompt; `<config>/compact.md` is read when unset | `src/config.rs:load_compact_prompt` |
 | `keep` | integer | `4` | messages kept verbatim | `src/config.rs:load` |
 

@@ -11,3 +11,6 @@ mod loop_shell;
 
 #[path = "loop_boundaries.rs"]
 mod loop_boundaries;
+
+#[path = "loop_background.rs"]
+mod loop_background;
