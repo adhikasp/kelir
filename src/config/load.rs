@@ -174,6 +174,13 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
             "compaction.auto_at must be between 0 and 1 (got {auto_compact_at})"
         )));
     }
+    if let Some(at) = raw.compaction.background_at
+        && !(0.0..1.0).contains(&at)
+    {
+        return Err(ConfigError(format!(
+            "compaction.background_at must be at least 0 and below 1 (got {at}); 0 turns it off"
+        )));
+    }
 
     let gates = match &raw.gates {
         Some(value) => crate::features::gates::from_toml(value).map_err(ConfigError)?,
@@ -200,6 +207,10 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
             .compaction
             .at_bytes
             .unwrap_or(crate::core::compact::DEFAULT_AT_BYTES),
+        compact_background_at: raw
+            .compaction
+            .background_at
+            .unwrap_or(crate::core::compact::DEFAULT_BACKGROUND_AT),
         provider: match raw.provider {
             Some(name) if PROVIDERS.contains(&name.as_str()) => name,
             Some(other) => return Err(unknown_provider(&other)),

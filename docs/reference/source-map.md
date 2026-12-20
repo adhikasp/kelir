@@ -42,6 +42,7 @@ check requires exactly one row for every Rust file under src.
 | `src/core/session/turnloop/policy.rs` | stop, end, follow-up, and pause ordering at turn boundaries |
 | `src/core/session/verbloop.rs` | the verb half: accept, parse, log and apply verbs |
 | `src/core/session/compactloop.rs` | compaction in the session loop |
+| `src/core/session/compactbg.rs` | background compaction: the summary asked for ahead of the threshold |
 | `src/core/session/model.rs` | model capabilities and request shaping |
 | `src/core/session/report.rs` | turn reporting and final state answers |
 | `src/core/session/view.rs` | message folding, attachment import and view checks |

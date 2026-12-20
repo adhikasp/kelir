@@ -332,10 +332,25 @@ pub fn job_name(session: &str, dir_name: &str) -> String {
 
 /// Every status file in `dir`, newest first, skipping temp files and anything that does not parse.
 pub fn list(dir: &Path) -> Vec<Status> {
+    list_except(dir, &std::collections::HashSet::new())
+}
+
+/// [`list`], leaving out the ids in `skip` without opening their status files.
+///
+/// A settled call never changes again, and a long session has thousands of them: the session's
+/// watcher passes the ones it has already seen settle, so its pass costs a directory listing
+/// rather than a read and a decode of every call the session ever made.
+pub fn list_except(dir: &Path, skip: &std::collections::HashSet<String>) -> Vec<Status> {
     let mut out: Vec<Status> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_none_or(|id| !skip.contains(id))
+        })
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
         .filter_map(|path| {

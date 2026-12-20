@@ -123,6 +123,9 @@ pub(crate) struct Reopened {
     /// recorded them: the watcher re-checks exactly these.
     pub(crate) sources: Vec<crate::log::event::SourceInfo>,
     pub(crate) cwd: PathBuf,
+    /// What opening the log for append still has to do, from the same read: taken by
+    /// [`Session::open`] so the log is decoded once, not twice.
+    pub(crate) append: Option<crate::log::event::AppendPlan>,
 }
 
 /// The log and its identity: the one writer, its blobs, the folded events and
@@ -174,6 +177,10 @@ pub(crate) struct CompactState {
     /// is not retried. Separate from `floor` because the two sizes move apart — dropping old images
     /// can shrink the body enormously without moving the token count at all.
     pub(crate) byte_floor: Option<u64>,
+    /// A summary asked for ahead of the threshold, still running or not yet applied.
+    pub(crate) background: Option<super::compactbg::Background>,
+    /// A background summary failed: none starts again until a compaction is applied.
+    pub(crate) background_failed: bool,
 }
 
 /// The run as a whole: the task, its delivery and the resume/in-flight flags.

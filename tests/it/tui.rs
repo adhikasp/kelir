@@ -47,3 +47,6 @@ mod tui_pty_completion;
 
 #[path = "tui_panels.rs"]
 mod tui_panels;
+
+#[path = "tui_hangup.rs"]
+mod tui_hangup;

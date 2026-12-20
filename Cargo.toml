@@ -50,6 +50,11 @@ pulldown-cmark = { version = "0.13", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# Not a new crate: ratatui's own crossterm, with its `use-dev-tty` event source. The default
+# source is edge-triggered and loops for ever on a hung-up tty's end-of-file inside `poll` (a TUI
+# whose pane closed spun a core at 100%); this one polls level-triggered and returns. Its one
+# extra dependency, `filedescriptor`, is already in the lock (portable-pty).
+crossterm = { version = "0.29", default-features = false, features = ["use-dev-tty"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

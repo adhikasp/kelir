@@ -11,6 +11,7 @@ pub(super) struct RawCompaction {
     pub(super) auto_at: Option<f64>,
     pub(super) at_tokens: Option<u64>,
     pub(super) at_bytes: Option<u64>,
+    pub(super) background_at: Option<f64>,
     pub(super) prompt: Option<String>,
     pub(super) keep: Option<usize>,
 }

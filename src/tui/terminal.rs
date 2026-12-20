@@ -16,8 +16,77 @@ use super::{BannerLine, Tui, View};
 use crate::ipc::Incoming;
 use crate::tui::theme::Theme;
 
-/// How long the input thread waits for a key before checking again.
-const KEY_POLL: Duration = Duration::from_millis(30);
+/// How long the input thread waits for a key before checking again. A key or a resize ends the
+/// wait at once; the timeout only bounds how long a hung-up terminal goes unnoticed. crossterm's
+/// level-triggered reader spins through the last fraction of a millisecond of every wait (it
+/// rounds what is left down to a zero-timeout `poll`), so the wait is long enough for that to
+/// cost nothing an idle TUI would notice.
+const KEY_POLL: Duration = Duration::from_millis(250);
+
+/// Whether the terminal has hung up, without waiting: its pty master closed (a pane or an ssh
+/// connection went away) without a `SIGHUP` reaching kelir, which is what happens when kelir is
+/// not the terminal's session leader.
+///
+/// Two signs, because platforms differ. Linux reports `POLLHUP` on the hung-up tty, checked on
+/// stdout: the TUI only starts when stdout is a terminal, while stdin may be a pipe whose writer
+/// closed long ago (crossterm then reads `/dev/tty`). macOS's `poll` does not report a tty's
+/// hang-up, so the other sign is the one crossterm itself just met: stdin is the terminal,
+/// `select` calls it readable, and there is nothing to read, which in raw mode is end-of-file.
+#[cfg(unix)]
+pub(super) fn hung_up() -> bool {
+    let mut fd = libc::pollfd {
+        fd: libc::STDOUT_FILENO,
+        events: 0,
+        revents: 0,
+    };
+    // SAFETY: one valid `pollfd` on the stack and a zero timeout.
+    let ready = unsafe { libc::poll(&raw mut fd, 1, 0) };
+    if ready > 0 && fd.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0 {
+        return true;
+    }
+    stdin_at_end()
+}
+
+/// stdin is the terminal crossterm reads, it is readable, and it holds no bytes.
+#[cfg(unix)]
+fn stdin_at_end() -> bool {
+    use std::sync::OnceLock;
+    static STDIN_TTY: OnceLock<bool> = OnceLock::new();
+    // Decided once, while the terminal is alive: a hung-up tty can fail `isatty` itself.
+    // SAFETY: `isatty` only inspects the descriptor.
+    if !*STDIN_TTY.get_or_init(|| unsafe { libc::isatty(libc::STDIN_FILENO) } == 1) {
+        return false;
+    }
+    // SAFETY: one `fd_set` on the stack holding only stdin, and a zero timeout.
+    let readable = unsafe {
+        let mut set: libc::fd_set = std::mem::zeroed();
+        libc::FD_ZERO(&raw mut set);
+        libc::FD_SET(libc::STDIN_FILENO, &raw mut set);
+        let mut zero = libc::timeval {
+            tv_sec: 0,
+            tv_usec: 0,
+        };
+        libc::select(
+            libc::STDIN_FILENO + 1,
+            &raw mut set,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &raw mut zero,
+        ) > 0
+    };
+    if !readable {
+        return false;
+    }
+    let mut pending: libc::c_int = 0;
+    // SAFETY: `FIONREAD` writes one int. A hung-up tty may refuse the ioctl outright.
+    let asked = unsafe { libc::ioctl(libc::STDIN_FILENO, libc::FIONREAD, &raw mut pending) };
+    asked != 0 || pending == 0
+}
+
+#[cfg(not(unix))]
+pub(super) fn hung_up() -> bool {
+    false
+}
 
 /// Ask for wheel reporting only: normal tracking (`?1000`) with SGR coordinates
 /// (`?1006`). Deliberately not `?1002`/`?1003` (drag and any-motion tracking):
@@ -175,6 +244,12 @@ pub fn start(
                     }
                     Err(_) => return,
                 },
+                // A timeout, and also all a hung-up terminal ever gives: its tty reads
+                // end-of-file for ever, which crossterm's level-triggered reader (the
+                // `use-dev-tty` source, see Cargo.toml) reports as no event once the wait is up.
+                // Returning drops the sender, the TUI ends and the session ends the way `/quit`
+                // ends it, instead of polling a dead terminal for ever.
+                Ok(false) if hung_up() => return,
                 Ok(false) => {}
                 Err(_) => return,
             }
@@ -183,7 +258,7 @@ pub fn start(
 
     Ok(Tui {
         app,
-        terminal,
+        terminal: Some(terminal),
         events,
         keys: key_rx,
         tick: None,

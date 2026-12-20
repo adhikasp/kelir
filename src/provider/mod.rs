@@ -532,7 +532,7 @@ impl Client {
     pub async fn stream_with(
         &self,
         request: &BuiltRequest,
-        on_delta: &mut dyn FnMut(Delta),
+        on_delta: &mut (dyn FnMut(Delta) + Send),
     ) -> Result<Assembler, ProviderError> {
         let is_chatgpt = self.cfg.kind == ProviderKind::ChatGpt;
         let url = if is_chatgpt {

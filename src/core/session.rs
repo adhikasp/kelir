@@ -26,8 +26,7 @@ use crate::features::herdr::{Herdr, State as HerdrState};
 use crate::features::models::{self, Fetch, begin_models};
 use crate::ipc::{self, Incoming, Request, Response};
 use crate::log::event::{
-    Blobs, EventBody, EventLog, LogEvent, LoggedToolCall, Payload, SystemInfo, read_events,
-    spill_payloads,
+    Blobs, EventBody, EventLog, LogEvent, LoggedToolCall, Payload, SystemInfo, spill_payloads,
 };
 use crate::log::resume::{self, UnsettledCall};
 use crate::main_cli::{CommonArgs, RunArgs};
@@ -63,6 +62,7 @@ const CONTINUE_NOTE: &str = "[kelir] the session was interrupted between turns; 
 mod tests;
 
 mod boot;
+mod compactbg;
 mod compactloop;
 mod lifecycle;
 mod mainloop;

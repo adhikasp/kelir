@@ -11,8 +11,12 @@ impl Session {
     ) -> Result<Self, String> {
         let mut prepared = prepared;
         let events_path = prepared.dir.join("events.jsonl");
-        let writer = EventLog::open(&events_path)
-            .map_err(|error| format!("cannot open {}: {error}", events_path.display()))?;
+        let plan = prepared.resume.as_mut().and_then(|read| read.append.take());
+        let writer = match plan {
+            Some(plan) => EventLog::open_planned(&events_path, plan),
+            None => EventLog::open(&events_path),
+        }
+        .map_err(|error| format!("cannot open {}: {error}", events_path.display()))?;
         let ctx = {
             let mut ctx = Ctx::new(
                 prepared.dir.clone(),
@@ -34,19 +38,16 @@ impl Session {
             log: Log {
                 writer,
                 blobs: Blobs::new(&prepared.dir),
+                // Moved, not cloned: on a long log the events are most of the process's memory.
                 events: prepared
                     .resume
-                    .as_ref()
-                    .map(|read| read.events.clone())
+                    .as_mut()
+                    .map(|read| std::mem::take(&mut read.events))
                     .unwrap_or_default(),
                 id: prepared.id.clone(),
                 dir: prepared.dir.clone(),
                 config_dir: crate::paths::config_dir(),
-                titled: prepared.resume.as_ref().is_some_and(|read| {
-                    read.events
-                        .iter()
-                        .any(|event| matches!(event.body, EventBody::SessionTitle { .. }))
-                }),
+                titled: false,
             },
             provider: Provider {
                 client: prepared.client.clone(),
@@ -70,6 +71,8 @@ impl Session {
                 last_request_bytes: None,
                 floor: None,
                 byte_floor: None,
+                background: None,
+                background_failed: false,
             },
             tools: ToolState {
                 names: prepared
@@ -133,6 +136,11 @@ impl Session {
             ),
             retry_wait: std::cell::Cell::new(None),
         };
+        session.log.titled = session
+            .log
+            .events
+            .iter()
+            .any(|event| matches!(event.body, EventBody::SessionTitle { .. }));
         if session.kids.root.is_some() {
             crate::features::gates::limit_for_child();
         }
@@ -144,7 +152,10 @@ impl Session {
         // from the log's `sources[]` *and* the `source` events it already carries, so a source the verb added
         if let Some(read) = prepared.resume {
             session.features.sources = crate::features::sources::Sources::new(
-                crate::features::sources::source::Watch::rebuild(&read.events, &session.log.dir),
+                crate::features::sources::source::Watch::rebuild(
+                    &session.log.events,
+                    &session.log.dir,
+                ),
             );
             // A turn that was in flight continues without a new task.
             session.run.has_task |= read.in_flight;

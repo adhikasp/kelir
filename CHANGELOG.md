@@ -7,6 +7,33 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Background compaction: at `[compaction] background_at` (0.9) of the token trigger the summary
+  starts while the turn goes on, and the next boundary after it lands applies it
+  (`compacted.by = "background"`). A boundary at the threshold waits for that summary instead of
+  asking twice; a failed one leaves the threshold to the foreground compaction. With 0.4 s steps
+  and a 3 s summary, the 3.4 s pause at each compaction is gone.
+
+### Fixed
+
+- A TUI whose terminal hung up without a `SIGHUP` (kelir not the pty's session leader) spun a
+  core at 100% for ever: crossterm's default reader loops on the tty's end-of-file. kelir now uses
+  crossterm's level-triggered `use-dev-tty` reader and ends the session on a hang-up within
+  0.25 s, and ratatui's teardown no longer aborts the process by `eprintln!`-ing into the dead
+  terminal.
+
+### Changed
+
+- Resume reads and decodes the event log once instead of twice and moves the events instead of
+  cloning them: a 27 MB, 3,000-step log resumes in 127 ms instead of 312 ms, at 68 MB instead of
+  103 MB.
+- The background-job watcher skips calls it has seen settle instead of rereading every call's
+  status 4 times a second: an idle 3,000-call session uses 0.07 s of CPU per 10 s instead of
+  0.83 s, and 51 MB instead of 110 MB.
+- The compaction triggers no longer fold and serialise the whole log before every step when the
+  last step already measured it, and the compaction preview no longer copies the log.
+
 ## [0.6.4] - 2026-12-20
 
 ### Added

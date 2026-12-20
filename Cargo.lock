@@ -320,6 +320,7 @@ dependencies = [
  "crossterm_winapi",
  "derive_more",
  "document-features",
+ "filedescriptor",
  "mio",
  "parking_lot",
  "rustix",
@@ -1006,6 +1007,7 @@ version = "0.6.4"
 dependencies = [
  "base64 0.22.1",
  "clap",
+ "crossterm",
  "interprocess",
  "libc",
  "portable-pty",
