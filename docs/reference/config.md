@@ -54,7 +54,10 @@ and `mcp`; their keys are nested, never flat aliases.
 | `key_env` | string | `OPENROUTER_API_KEY` / `KELIR_GO_API_KEY` | — | variable read first for the key | `src/config.rs:load` |
 | `key_cmd` | array of strings | unset | — | command whose trimmed stdout is the key; only its file name is recorded | `src/config.rs:load` |
 | `refresh_cmd` | array of strings | unset | — | only opencode's store: run once when the credential is expired or near expiry, then re-read it | `src/config/load.rs:load` |
-| `extra_headers` | table of strings | empty | — | headers added to every request | `src/config.rs:load` |
+| `key_header` | string | `Authorization` | — | machine-only header for the resolved key | `src/config/load.rs:load` |
+| `key_prefix` | string | `"Bearer "` for Authorization, empty otherwise | — | machine-only prefix; include any separator yourself | `src/config/load.rs:load` |
+| `include_stream_usage` | bool | `true` | — | send the optional Chat Completions `stream_options.include_usage` | `src/config/load.rs:load` |
+| `extra_headers` | table of strings | empty | — | add or replace headers on Chat Completions and model discovery (case-insensitive) | `src/config.rs:load` |
 | `reasoning_field` | string | provider default | — | request field for reasoning effort | `src/config.rs:load` |
 | `reasoning_effort` | `low`, `medium`, `high`, `none` | `medium` | — | `none` sends no field; an explicit value overrides provider model metadata | `src/config.rs:load` |
 | `send_reasoning` | bool | `true` | — | resend past reasoning as `reasoning_content` | `src/config/load.rs:load` |

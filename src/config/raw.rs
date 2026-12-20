@@ -119,12 +119,15 @@ pub(super) enum ShellSpec {
 pub(super) struct RawProvider {
     pub(super) base_url: Option<String>,
     pub(super) key_env: Option<String>,
+    pub(super) key_header: Option<String>,
+    pub(super) key_prefix: Option<String>,
     pub(super) key_cmd: Option<Vec<String>>,
     pub(super) refresh_cmd: Option<Vec<String>>,
     pub(super) extra_headers: BTreeMap<String, String>,
     pub(super) reasoning_field: Option<String>,
     pub(super) reasoning_effort: Option<String>,
     pub(super) send_reasoning: Option<bool>,
+    pub(super) include_stream_usage: Option<bool>,
     pub(super) session_header: Option<String>,
     pub(super) max_concurrent_requests: Option<u32>,
 }

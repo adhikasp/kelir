@@ -38,6 +38,7 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
         // trust decision: keep both out of the merged machine layer.
         if let Some(table) = layer.as_table_mut() {
             project_gates = table.remove("gates");
+            keep_header_credentials_machine_owned(&merged, table);
             if table.get("provider").and_then(toml::Value::as_str) == Some(PROVIDER_CHATGPT) {
                 table.remove("provider");
                 eprintln!(
@@ -82,12 +83,15 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
             && let Some(entry) = raw.providers.get(name)
             && (entry.base_url.is_some()
                 || entry.key_env.is_some()
+                || entry.key_header.is_some()
+                || entry.key_prefix.is_some()
                 || entry.key_cmd.is_some()
                 || entry.refresh_cmd.is_some()
                 || !entry.extra_headers.is_empty()
                 || entry.session_header.is_some()
                 || entry.reasoning_field.is_some()
-                || entry.send_reasoning.is_some())
+                || entry.send_reasoning.is_some()
+                || entry.include_stream_usage.is_some())
         {
             return Err(ConfigError(
                 "chatgpt uses the official OpenAI endpoint and OAuth only; its URL, credentials, headers and wire format cannot be overridden".into(),
@@ -107,6 +111,23 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
             .base_url
             .filter(|url| !url.is_empty())
             .ok_or_else(|| ConfigError(format!("provider `{name}`: base_url is required")))?;
+        let key_header = entry
+            .key_header
+            .map(|header| validate_header_name(name, &header))
+            .transpose()?;
+        if let Some(prefix) = &entry.key_prefix {
+            validate_header_value(name, "key_prefix", prefix)?;
+        }
+        let mut extra_headers = BTreeMap::new();
+        for (header, value) in entry.extra_headers {
+            let header = validate_header_name(name, &header)?;
+            validate_header_value(name, &header, &value)?;
+            if extra_headers.insert(header.clone(), value).is_some() {
+                return Err(ConfigError(format!(
+                    "provider `{name}`: duplicate header `{header}`"
+                )));
+            }
+        }
         let (effort, effort_explicit) = reasoning_effort(entry.reasoning_effort, name)?;
         // Only opencode-go reads a credential that can lapse behind kelir's back; a refresh command
         // on another table would be silently dead, so it is refused instead.
@@ -123,16 +144,19 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
                 base_url,
                 // The key is resolved at session start ([`crate::provider::keys`]); load stays pure.
                 key_env: entry.key_env,
+                key_header,
+                key_prefix: entry.key_prefix,
                 key_cmd: entry.key_cmd,
                 refresh_cmd: entry.refresh_cmd,
                 key: None,
                 key_origin: None,
                 key_expires_at_ms: None,
-                extra_headers: entry.extra_headers,
+                extra_headers,
                 reasoning_field: entry.reasoning_field,
                 reasoning_effort: effort,
                 reasoning_effort_explicit: effort_explicit,
                 send_reasoning: entry.send_reasoning.unwrap_or(true),
+                include_stream_usage: entry.include_stream_usage.unwrap_or(true),
                 session_header: entry.session_header,
                 max_concurrent_requests: entry.max_concurrent_requests.filter(|slots| *slots > 0),
             },
@@ -261,4 +285,63 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
         notify: notify(&raw.notify)?,
         mcp,
     })
+}
+
+fn validate_header_name(provider: &str, name: &str) -> Result<String, ConfigError> {
+    reqwest::header::HeaderName::from_bytes(name.as_bytes())
+        .map(|name| name.as_str().to_string())
+        .map_err(|_| ConfigError(format!("provider `{provider}`: invalid HTTP header name")))
+}
+
+fn validate_header_value(provider: &str, name: &str, value: &str) -> Result<(), ConfigError> {
+    reqwest::header::HeaderValue::from_str(value)
+        .map(|_| ())
+        .map_err(|_| {
+            ConfigError(format!(
+                "provider `{provider}`: invalid value for header `{name}`"
+            ))
+        })
+}
+
+// A project must not redirect a custom header credential, choose its destination header, or
+// override Host and other routing headers. Preserve existing project overrides on providers that
+// have no machine-configured custom headers.
+fn keep_header_credentials_machine_owned(machine: &toml::Value, project: &mut toml::Table) {
+    let Some(project_providers) = project
+        .get_mut("providers")
+        .and_then(toml::Value::as_table_mut)
+    else {
+        return;
+    };
+    for (name, layer) in project_providers {
+        let Some(layer) = layer.as_table_mut() else {
+            continue;
+        };
+        let protected = machine
+            .get("providers")
+            .and_then(|value| value.get(name))
+            .is_some_and(|entry| {
+                entry.get("key_header").is_some()
+                    || entry.get("key_prefix").is_some()
+                    || entry
+                        .get("extra_headers")
+                        .and_then(toml::Value::as_table)
+                        .is_some_and(|headers| !headers.is_empty())
+            });
+        for field in ["key_header", "key_prefix"] {
+            layer.remove(field);
+        }
+        if protected {
+            for field in [
+                "base_url",
+                "key_env",
+                "key_cmd",
+                "refresh_cmd",
+                "extra_headers",
+                "session_header",
+            ] {
+                layer.remove(field);
+            }
+        }
+    }
 }

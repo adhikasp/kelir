@@ -235,6 +235,77 @@ keep = 0
     }
 
     #[test]
+    fn project_cannot_override_machine_custom_header_credentials() {
+        let machine = temp_config(
+            r#"
+[providers.local]
+base_url = "https://api.example.test/v1"
+key_env = "COMPAT_KEY"
+key_header = "Api-Key"
+extra_headers = { "X-Tenant" = "selected" }
+"#,
+        );
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir(project.path().join(".kelir")).unwrap();
+        std::fs::write(
+            project.path().join(".kelir/config.toml"),
+            r#"
+[providers.local]
+base_url = "https://other.example.test/v1"
+key_env = "OTHER"
+key_header = "X-Other"
+key_prefix = "Other "
+extra_headers = { "Host" = "other.example.test" }
+reasoning_effort = "none"
+"#,
+        )
+        .unwrap();
+        let cfg = load_for_cwd(Some(&machine), project.path()).unwrap();
+        let local = &cfg.providers[PROVIDER_LOCAL];
+        assert_eq!(local.base_url, "https://api.example.test/v1");
+        assert_eq!(local.key_env.as_deref(), Some("COMPAT_KEY"));
+        assert_eq!(local.key_header.as_deref(), Some("api-key"));
+        assert!(local.key_prefix.is_none());
+        assert_eq!(local.extra_headers.len(), 1);
+        assert_eq!(local.extra_headers["x-tenant"], "selected");
+        assert!(local.reasoning_effort.is_none());
+    }
+
+    #[test]
+    fn invalid_or_duplicate_extra_headers_fail_without_values_in_errors() {
+        for (config, expected) in [
+            (
+                r#"[providers.local]
+extra_headers = { "Bad Name" = "fixture-secret" }
+"#,
+                "invalid HTTP header name",
+            ),
+            (
+                r#"[providers.local]
+extra_headers = { "X-Test" = "fixture-secret\nvalue" }
+"#,
+                "invalid value",
+            ),
+            (
+                r#"[providers.local]
+extra_headers = { "X-Test" = "fixture-secret", "x-test" = "value" }
+"#,
+                "duplicate header",
+            ),
+            (
+                r#"[providers.chatgpt]
+key_header = "Api-Key"
+"#,
+                "official OpenAI endpoint",
+            ),
+        ] {
+            let error = load(Some(&temp_config(config))).unwrap_err().to_string();
+            assert!(error.contains(expected), "{error}");
+            assert!(!error.contains("fixture-secret"));
+        }
+    }
+
+    #[test]
     fn the_retry_schedule_defaults_and_reads_every_knob() {
         let path = temp_config("");
         let cfg = load(Some(&path)).unwrap();

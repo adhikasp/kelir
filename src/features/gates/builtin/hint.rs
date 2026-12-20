@@ -444,6 +444,7 @@ impl ProviderScorer {
         ProviderScorer {
             http: reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(5))
+                .redirect(crate::provider::provider_redirects(provider))
                 .build()
                 .unwrap_or_else(|_| reqwest::Client::new()),
             url: crate::provider::chat_completions_url(&provider.base_url),

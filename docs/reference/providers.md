@@ -11,7 +11,13 @@ a model's window looks wrong, or you are adding a provider (`src/config.rs`,
 `--provider` and `provider = "…"` accept the same four names. `local` is a self-hosted
 OpenAI-compatible server (`llama-server`, an engine's own `/v1`); set its
 `[providers.local] base_url` (default `http://127.0.0.1:8080/v1`) and switch with
-`--provider local` or `/model local/<id>`.
+`--provider local` or `/model local/<id>`. This also works with hosted gateways: `local` is the
+generic OpenAI-compatible **Chat Completions** transport, not a localhost restriction.
+
+## Compatible endpoints
+
+See the [example](../../examples/openai-compatible.toml). Chat and model discovery share
+custom headers. Use the final URL: custom headers disable redirects.
 
 ## Use your ChatGPT plan
 

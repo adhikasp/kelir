@@ -34,6 +34,9 @@ pub struct ProviderConfig {
     /// The variable this provider's key is read from, when one is named
     /// ([`crate::provider::keys`] has the precedence per provider).
     pub key_env: Option<String>,
+    /// Header and optional prefix for the resolved provider key.
+    pub key_header: Option<String>,
+    pub key_prefix: Option<String>,
     /// A command whose trimmed stdout is the key, when the environment says
     /// nothing. Never a literal in the config file (see [`load`]).
     pub key_cmd: Option<Vec<String>>,
@@ -64,6 +67,8 @@ pub struct ProviderConfig {
     /// model thinks less with each step, and DeepSeek's API refuses a tool-calling request without it. On by
     /// default for every provider; `send_reasoning = false` turns it off for one.
     pub send_reasoning: bool,
+    /// Ask a Chat Completions server for the optional final usage chunk.
+    pub include_stream_usage: bool,
     pub session_header: Option<String>,
     /// Client-side concurrency governor: at most this many requests in flight
     /// per provider across every local kelir process (`0`/unset = off).
@@ -199,12 +204,15 @@ pub const KEYS: &[&str] = &[
     // provider table
     "base_url",
     "key_env",
+    "key_header",
+    "key_prefix",
     "key_cmd",
     "refresh_cmd",
     "extra_headers",
     "reasoning_field",
     "reasoning_effort",
     "send_reasoning",
+    "include_stream_usage",
     "session_header",
     "max_concurrent_requests",
 ];

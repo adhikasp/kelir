@@ -2,7 +2,7 @@
 //! OpenRouter wants the session id in the body (`session_id`) for sticky routing; OpenCode Go
 //! wants `x-opencode-session` and a `kelir/<version>` User-Agent header.
 //! Neither ever gets `provider.order` (it would undo stickiness).
-//! `stream_options.include_usage` is always on so cache hits are measured rather than assumed.
+//! `stream_options.include_usage` is on by default so cache hits can be measured.
 
 pub mod chat;
 pub mod governor;
@@ -172,21 +172,42 @@ pub fn needs_explicit_cache_control(model: &str) -> bool {
 }
 
 pub fn chat_completions_url(base_url: &str) -> String {
-    let base = base_url.trim_end_matches('/');
-    if base.ends_with("/chat/completions") {
-        base.to_string()
+    let (path, query) = split_endpoint(base_url);
+    if path.ends_with("/chat/completions") {
+        format!("{path}{query}")
     } else {
-        format!("{base}/chat/completions")
+        format!("{path}/chat/completions{query}")
     }
 }
 
 /// The provider's model-list URL, derived from the same base as the completion URL: a `base_url` that
 /// already names a full path — `…/v1/chat/completions`, which [`chat_completions_url`] accepts, or a
 pub fn models_url(base_url: &str) -> String {
+    let (base, query) = split_endpoint(base_url);
     format!(
-        "{}/models",
-        crate::provider::models::normalise_base(base_url)
+        "{}/models{query}",
+        crate::provider::models::normalise_base(base)
     )
+}
+
+/// Keep provider query parameters (e.g. Azure's API version) after the route.
+fn split_endpoint(endpoint: &str) -> (&str, &str) {
+    let endpoint = endpoint.trim();
+    let offset = endpoint.find('?').unwrap_or(endpoint.len());
+    let (path, query) = endpoint.split_at(offset);
+    (path.trim_end_matches('/'), query)
+}
+
+/// Arbitrary headers may contain credentials that HTTP libraries do not recognize as sensitive.
+pub(crate) fn provider_redirects(cfg: &ProviderConfig) -> reqwest::redirect::Policy {
+    if cfg.kind == ProviderKind::ChatGpt
+        || cfg.key_header.is_some()
+        || !cfg.extra_headers.is_empty()
+    {
+        reqwest::redirect::Policy::none()
+    } else {
+        reqwest::redirect::Policy::default()
+    }
 }
 
 /// The headers every provider request shares: content type, client identity, the provider's key,
@@ -206,7 +227,14 @@ pub fn request_headers(
         return headers;
     }
     if let Some(key) = cfg.key.as_deref().filter(|key| !key.is_empty()) {
-        headers.push(("authorization".to_string(), format!("Bearer {key}")));
+        let name = cfg.key_header.as_deref().unwrap_or("authorization");
+        let default_prefix = if name.eq_ignore_ascii_case("authorization") {
+            "Bearer "
+        } else {
+            ""
+        };
+        let prefix = cfg.key_prefix.as_deref().unwrap_or(default_prefix);
+        headers.push((name.to_ascii_lowercase(), format!("{prefix}{key}")));
     }
     if cfg.kind == ProviderKind::OpencodeGo {
         headers.push(("x-opencode-session".to_string(), session_id.to_string()));
@@ -214,6 +242,7 @@ pub fn request_headers(
         headers.push((header.to_ascii_lowercase(), session_id.to_string()));
     }
     for (name, value) in &cfg.extra_headers {
+        headers.retain(|(header, _)| !header.eq_ignore_ascii_case(name));
         headers.push((name.to_ascii_lowercase(), value.clone()));
     }
     headers
@@ -264,13 +293,15 @@ pub fn build_request(
         "model": model,
         "messages": wire,
         "stream": true,
-        "stream_options": {"include_usage": true},
     });
     if !tools.is_empty() {
         body["tools"] = Value::Array(tools.to_vec());
     }
     if parallel_calls && cfg.kind == ProviderKind::OpenRouter {
         body["parallel_tool_calls"] = Value::Bool(true);
+    }
+    if cfg.include_stream_usage {
+        body["stream_options"] = json!({"include_usage": true});
     }
     // Hidden reasoning is asked for explicitly.
     if let Some(effort) = cfg.reasoning_effort.as_deref().filter(|e| !e.is_empty()) {
@@ -332,16 +363,14 @@ impl Client {
         };
         let mut http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(20))
+            .redirect(provider_redirects(&cfg))
             // Streaming chunks are small writes; Nagle would hold them for the
             // peer's delayed ACK.
             .tcp_nodelay(true);
         if chatgpt_account.is_some() {
             // Only the documented host receives the bearer token, including on
             // redirects. Environment proxies are never used for this credential.
-            http = http
-                .https_only(true)
-                .no_proxy()
-                .redirect(reqwest::redirect::Policy::none());
+            http = http.https_only(true).no_proxy();
         }
         let http = http
             .build()
@@ -402,7 +431,18 @@ impl Client {
         if crate::provider::retry::status_is_retryable(code) {
             return format!("http {code}: {reason}");
         }
-        let body = crate::util::redact(body.trim(), self.cfg.key.as_deref());
+        let mut body = body.trim().to_string();
+        if let Some(key) = self.cfg.key.as_deref().filter(|key| !key.is_empty()) {
+            body = body.replace(key, "[redacted]");
+        }
+        for value in self
+            .cfg
+            .extra_headers
+            .values()
+            .filter(|value| !value.is_empty())
+        {
+            body = body.replace(value, "[redacted]");
+        }
         let body = crate::util::truncate_chars(&body, 500);
         if body.is_empty() {
             format!("http {code}: {reason}")
@@ -423,8 +463,13 @@ impl Client {
         let mut request = self.http.get(&url).header("accept", "application/json");
         if self.cfg.kind == ProviderKind::ChatGpt {
             request = request.bearer_auth(self.chatgpt_access_token().await?);
-        } else if let Some(key) = self.cfg.key.as_deref() {
-            request = request.bearer_auth(key);
+        } else {
+            request = self.http.get(&url);
+            for (name, value) in
+                request_headers(&self.cfg, &self.session_id, Some("application/json"))
+            {
+                request = request.header(name, value);
+            }
         }
         let response = request
             .send()
@@ -675,11 +720,14 @@ mod tests {
             refresh_cmd: None,
             key_origin: None,
             key_expires_at_ms: None,
+            key_header: None,
+            key_prefix: None,
             extra_headers: BTreeMap::new(),
             reasoning_field: None,
             reasoning_effort: None,
             reasoning_effort_explicit: false,
             send_reasoning: false,
+            include_stream_usage: true,
             session_header: None,
             max_concurrent_requests: None,
         }
@@ -695,11 +743,14 @@ mod tests {
             refresh_cmd: None,
             key_origin: None,
             key_expires_at_ms: None,
+            key_header: None,
+            key_prefix: None,
             extra_headers: BTreeMap::new(),
             reasoning_field: None,
             reasoning_effort: None,
             reasoning_effort_explicit: false,
             send_reasoning: false,
+            include_stream_usage: true,
             session_header: Some("x-opencode-session".into()),
             max_concurrent_requests: None,
         }
