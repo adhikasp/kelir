@@ -11,6 +11,13 @@ read and reported on resume; the fragment is kept in `events.jsonl.torn`.
 If decoded record IDs repeat, go backwards, or are exhausted, Kelir refuses
 to reopen the journal for writing and leaves the original available for inspection.
 
+Two optional fields sit beside `ts`. `tok` is on every event that adds to the
+context (the system text, `user`, `source`, `assistant`, a tool's `call_settled`,
+`compacted`): its size at four bytes per token, reasoning included. `ctx` is on
+every event with usage (`assistant`, `step_usage`): the conversation's size in
+prompt tokens, as the provider counted it, or `tokens_after` right after a
+compaction. Logs written before these fields existed lack them.
+
 This is **format 1**. The first event carries `format: 1` and `session_started`;
 a reader refuses a log written in any other format with "written by a different
 kelir format; start a new session" rather than guessing at renamed fields. There

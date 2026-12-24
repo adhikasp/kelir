@@ -396,6 +396,8 @@ mod tests {
             Ok(crate::log::event::LogEvent {
                 seq: self.events.len() as u64,
                 ts: "2026-01-01T00:00:00Z".into(),
+                tok: None,
+                ctx: None,
                 body: self.events.last().unwrap().clone(),
             })
         }

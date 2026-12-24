@@ -1004,6 +1004,8 @@ mod tests {
             .map(|(index, (ts, body))| LogEvent {
                 seq: index as u64 + 1,
                 ts,
+                tok: None,
+                ctx: None,
                 body,
             })
             .collect()

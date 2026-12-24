@@ -201,6 +201,11 @@ One JSON object per line: `{"seq": n, "ts": "<RFC 3339>", "type": "<type>", …}
 monotonic from 1. A torn last line is detected, skipped and reported on resume. Payloads over 10 KB
 are never inline: the event holds the path.
 
+Every event that adds to the context also carries `tok`, its estimated tokens (four bytes each), and
+every event with usage carries `ctx`, the context's size in prompt tokens at that point. Both are
+optional: a log without them is still format 1. `kelir replay` reads them to price other context
+policies.
+
 There are 16 event types; calls of every kind share `call_started`/`call_settled` (`kind`: `tool`, `mcp`,
 `bg`, `child`), usage from a request with no assistant event is `step_usage`, and
 diagnostic notes are `note`.

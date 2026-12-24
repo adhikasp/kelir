@@ -213,8 +213,9 @@ fn the_embedded_reference_fits_its_size_budget() {
     // rows and the start-flags paragraph (2026-12-18) took them to 170,791.
     // 168 KB since the `ls-summary.json` rows (2026-12-20). 169 KB since the
     // `[compaction] background_at` row and the `background` compaction kind (2026-12-20)
-    // took them to 172,197.
-    assert!(total <= 169 * 1024, "the reference is {total} bytes");
+    // took them to 172,197. 172 KB since `kelir replay` and the `tok`/`ctx` fields (2026-12-24)
+    // took them to 175,228.
+    assert!(total <= 172 * 1024, "the reference is {total} bytes");
 }
 
 // ------------------------------------------------------------- the base prompt

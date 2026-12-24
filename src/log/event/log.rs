@@ -15,6 +15,12 @@ use framing::{Record, disposition, record_bounds};
 pub struct LogEvent {
     pub seq: u64,
     pub ts: String,
+    /// Estimated tokens the event adds to the context ([`context_tokens`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tok: Option<u64>,
+    /// On an event that carries usage: the context's size in prompt tokens at that point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx: Option<u64>,
     #[serde(flatten)]
     pub body: EventBody,
 }
@@ -57,6 +63,8 @@ impl LogEvent {
         Self {
             seq,
             ts: now_ts(),
+            tok: context_tokens(&body),
+            ctx: None,
             body,
         }
     }
@@ -89,6 +97,8 @@ pub struct EventLog {
     pub path: PathBuf,
     pub file: File,
     next: Option<u64>,
+    /// The context's size after the last event, for the `ctx` of the next usage.
+    ctx: Option<u64>,
 }
 
 impl EventLog {
@@ -97,17 +107,17 @@ impl EventLog {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let next = match std::fs::read(path) {
+        let (next, ctx) = match std::fs::read(path) {
             Ok(bytes) => {
-                let (_, repair, audit) = parse_events(&bytes)?;
+                let (read, repair, audit) = parse_events(&bytes)?;
                 let next = next_after(audit)?;
                 repair.apply(path, &bytes)?;
-                next
+                (next, context_of(&read.events))
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => 1,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (1, None),
             Err(error) => return Err(error),
         };
-        Self::append_to(path, next)
+        Self::append_to(path, next, ctx)
     }
 
     /// Open a log that [`read_for_append`] already read, without reading and decoding it again.
@@ -123,15 +133,16 @@ impl EventLog {
         }
         let next = next_after(plan.audit)?;
         plan.repair.apply_tail(path, &plan.tail)?;
-        Self::append_to(path, next)
+        Self::append_to(path, next, plan.ctx)
     }
 
-    fn append_to(path: &Path, next: u64) -> io::Result<Self> {
+    fn append_to(path: &Path, next: u64, ctx: Option<u64>) -> io::Result<Self> {
         let file = OpenOptions::new().create(true).append(true).open(path)?;
         Ok(Self {
             path: path.to_path_buf(),
             file,
             next: Some(next),
+            ctx,
         })
     }
 
@@ -147,7 +158,11 @@ impl EventLog {
     /// the OS; call [`EventLog::sync`] at a batch boundary to fsync it.
     pub fn append(&mut self, body: EventBody) -> io::Result<LogEvent> {
         let seq = sequence::reserve(&mut self.next).ok_or_else(exhausted)?;
-        let event = LogEvent::new(seq, body);
+        let mut event = LogEvent::new(seq, body);
+        self.ctx = context_after(self.ctx, &event.body);
+        if event.body.usage().is_some() {
+            event.ctx = self.ctx;
+        }
         let mut line = serde_json::to_vec(&event)?;
         line.push(b'\n');
         self.file.write_all(&line)?;
@@ -186,6 +201,7 @@ pub struct AppendPlan {
     /// The bytes from the torn record on, when the repair is to stash and cut them.
     tail: Vec<u8>,
     audit: sequence::Audit,
+    ctx: Option<u64>,
 }
 
 impl std::fmt::Debug for AppendPlan {
@@ -204,6 +220,7 @@ pub fn read_for_append(path: &Path) -> io::Result<(LogRead, AppendPlan)> {
         TailRepair::StashFrom(start) => bytes[start..].to_vec(),
         TailRepair::None | TailRepair::Seal => Vec::new(),
     };
+    let ctx = context_of(&read.events);
     Ok((
         read,
         AppendPlan {
@@ -211,6 +228,7 @@ pub fn read_for_append(path: &Path) -> io::Result<(LogRead, AppendPlan)> {
             repair,
             tail,
             audit,
+            ctx,
         },
     ))
 }

@@ -66,6 +66,7 @@ check requires exactly one row for every Rust file under src.
 | `src/log/event/log/sequence.rs` | proven journal sequence validation and cursor reservation |
 | `src/log/event/types.rs` | event bodies: usage, calls, notes and the event enum |
 | `src/log/event/payload.rs` | payload representation, blobs and call helpers |
+| `src/log/event/size.rs` | how much context an event is: `tok` and `ctx` |
 | `src/log/event/spill.rs` | large-payload spilling to the blob directory |
 | `src/log/fold.rs` | build context from the event log |
 | `src/log/fold/policy.rs` | summary supersession and image budgets |
