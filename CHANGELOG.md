@@ -7,6 +7,8 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
 ### Added
 
 - `kelir replay [SESSION]... [--policy POLICY]...`: what recorded sessions would have cost had
