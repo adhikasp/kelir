@@ -71,6 +71,9 @@ check requires exactly one row for every Rust file under src.
 | `src/log/fold.rs` | build context from the event log |
 | `src/log/fold/policy.rs` | summary supersession and image budgets |
 | `src/log/fold/policy_tests.rs` | summary and image budget tests |
+| `src/log/replay.rs` | recorded steps priced under another context policy |
+| `src/log/replay/policy.rs` | the replay policies and their command-line syntax |
+| `src/log/replay/tests.rs` | replay model and policy tests |
 | `src/log/resume.rs` | continuing a session from its log |
 | `src/log/resume/policy.rs` | verified recovery decisions |
 | `src/log/spill.rs` | excerpts of oversized output |
@@ -186,6 +189,7 @@ check requires exactly one row for every Rust file under src.
 | `src/ipc/observe.rs` | `kelir observe`: the next request, human- or `--raw`-readable |
 | `src/ipc/doctor.rs` | `kelir doctor`: provider, key and path diagnosis |
 | `src/ipc/models.rs` | `kelir models`: the providers' model lists with filters |
+| `src/ipc/replay.rs` | `kelir replay`: recorded sessions under other context policies |
 
 ## `src/tools/` — the native tool calls
 

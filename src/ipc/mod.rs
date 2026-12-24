@@ -9,6 +9,7 @@ pub mod doctor;
 pub mod models;
 pub mod observe;
 pub mod peer;
+pub mod replay;
 pub mod tail;
 
 use std::path::Path;

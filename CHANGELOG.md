@@ -7,6 +7,14 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+### Added
+
+- `kelir replay [SESSION]... [--policy POLICY]...`: what recorded sessions would have cost had
+  the context been compacted or collapsed at other moments (by size, by new tokens, or after a
+  write), next to what they really used.
+- Events carry their size: `tok` (estimated tokens) on every event that adds to the context, and
+  `ctx` (the context in prompt tokens) on every event with usage. Older logs still read and replay.
+
 ## [0.7.0] - 2026-12-20
 
 ### Added
