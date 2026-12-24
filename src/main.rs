@@ -40,6 +40,7 @@ fn die_quietly_on_closed_stdout(command: Option<&Command>) {
             Command::Docs(_)
                 | Command::Doctor(_)
                 | Command::Models(_)
+                | Command::Replay(_)
                 | Command::Observe(_)
                 | Command::Ls(_)
                 | Command::Peer(_)
@@ -197,6 +198,7 @@ async fn run(cli: Cli) -> u8 {
         Some(Command::Doctor(args)) => kelir::ipc::doctor::doctor(args),
         Some(Command::Models(args)) => kelir::ipc::models::models(args).await,
         Some(Command::Docs(args)) => kelir::docs::cli(&args),
+        Some(Command::Replay(args)) => kelir::ipc::replay::replay(&args),
         Some(Command::BgShim(args)) => kelir::features::bg::shim_main(args).await,
         #[cfg(unix)]
         Some(Command::GateGuard(args)) => {

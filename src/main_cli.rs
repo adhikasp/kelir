@@ -56,6 +56,8 @@ pub enum Command {
     Models(ModelsArgs),
     /// Read kelir's own reference (config, CLI, verbs, files, …).
     Docs(DocsArgs),
+    /// What recorded sessions would have cost under other context policies.
+    Replay(crate::ipc::replay::ReplayArgs),
     /// Internal: the background-job shim. Not for humans.
     #[command(hide = true, name = "bg-shim")]
     BgShim(BgShimArgs),

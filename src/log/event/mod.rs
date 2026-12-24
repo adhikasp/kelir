@@ -5,11 +5,13 @@
 
 pub mod log;
 pub mod payload;
+pub mod size;
 pub mod spill;
 pub mod types;
 
 pub use log::*;
 pub use payload::*;
+pub use size::*;
 pub use spill::*;
 pub use types::*;
 
@@ -322,6 +324,58 @@ mod tests {
         // Reopening continues the sequence instead of restarting it.
         let mut log = EventLog::open(&path).unwrap();
         assert_eq!(log.append(started()).unwrap().seq, 5);
+    }
+
+    #[test]
+    fn usage_events_carry_the_context_size_across_a_compaction_and_a_reopen() {
+        let dir = temp_dir("ctx");
+        let path = dir.join("events.jsonl");
+        let assistant = |usage| EventBody::Assistant {
+            step: 1,
+            text: "12345678".into(),
+            reasoning: None,
+            tool_calls: vec![],
+            finish_reason: None,
+            usage,
+        };
+        let mut log = EventLog::open(&path).unwrap();
+        let first = log.append(started()).unwrap();
+        // "you are kelir" is 13 bytes.
+        assert_eq!((first.tok, first.ctx), (Some(4), None));
+        let answer = log
+            .append(assistant(Some(test_usage(900, 5, 0, None))))
+            .unwrap();
+        assert_eq!((answer.tok, answer.ctx), (Some(2), Some(900)));
+        assert_eq!(log.append(assistant(None)).unwrap().ctx, None);
+        let summary = log
+            .append(EventBody::StepUsage(test_usage(
+                950,
+                60,
+                0,
+                Some("compact"),
+            )))
+            .unwrap();
+        assert_eq!(
+            (summary.tok, summary.ctx),
+            (None, Some(900)),
+            "a side request is not the conversation"
+        );
+        let compacted = json!({
+            "type": "compacted", "through_seq": 2, "summary": "short", "by": "auto",
+            "tokens_before": 900, "tokens_after": 120,
+        });
+        log.append(serde_json::from_value(compacted).unwrap())
+            .unwrap();
+        drop(log);
+
+        let mut log = EventLog::open(&path).unwrap();
+        let after = log
+            .append(EventBody::StepUsage(test_usage(10, 1, 0, Some("gate"))))
+            .unwrap();
+        assert_eq!(after.ctx, Some(120));
+        let read = read_events(&path).unwrap().events;
+        assert_eq!(read.last().unwrap().ctx, Some(120));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
