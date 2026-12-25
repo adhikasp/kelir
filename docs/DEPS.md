@@ -23,6 +23,10 @@ The spec names `tokio`, `serde`, one HTTP client (`reqwest` + rustls), `clap`, `
   the layout cache and 256-colour support; the widget calendar, serde and macros are off.
 - **`unicode-width`** — `wrap` needs a column count, and CJK/emoji are two columns wide. ratatui
   already depends on it (0.2), so this adds no build.
+- **`bytes`**, **`http-body`** — a request is streamed from the log as an `http_body::Body` of `Bytes`
+  pieces instead of being one string. `reqwest` already depends on both, so this adds no build.
+- **`memchr`** — line ends and quotes in the log and in answers are found with SIMD. `serde_json`
+  already depends on it, so this adds no build.
 
 **MSRV:** `rust-version` is now 1.88, because ratatui 0.30 requires it (and the let-chains clippy
 suggests for edition 2024 are stable from 1.88). Both build hosts run 1.99/1.100.

@@ -307,7 +307,7 @@ pub use linux::Ready;
 
 /// Elsewhere there is no such process.
 #[cfg(not(target_os = "linux"))]
-pub enum Ready {}
+pub struct Ready(std::convert::Infallible);
 
 #[cfg(not(target_os = "linux"))]
 impl Ready {
@@ -316,6 +316,6 @@ impl Ready {
         _command: &std::process::Command,
         _out: &std::path::Path,
     ) -> Option<Child> {
-        match self {}
+        match self.0 {}
     }
 }

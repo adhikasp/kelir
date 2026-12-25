@@ -6,7 +6,9 @@ reader (a gate, the TUI, `jq`, the next resume) can count on, and what writes it
 a gate or a metric, or adding an event (`src/event.rs`: `EventBody`, `Payload`).
 
 One JSON object per line, `{"seq": n, "ts": "<RFC 3339>", "type": …, …}`. `seq`
-is monotonic from 1 and each batch is fsync'd. A torn last line is skipped on
+is monotonic from 1. A batch is written before anything acts on it, and fsync'd
+before a tool starts, a turn ends or a verb is acknowledged; other batches are
+fsync'd in the background. A torn last line is skipped on
 read and reported on resume; the fragment is kept in `events.jsonl.torn`.
 If decoded record IDs repeat, go backwards, or are exhausted, Kelir refuses
 to reopen the journal for writing and leaves the original available for inspection.
@@ -42,7 +44,7 @@ resume: `src/fold.rs` renders the frozen system message, then `user`,
 | `session_started` | `format: 1`, `id`, `parent?`, `depth`, `cwd`, `os`, `kelir_version`, `provider`, `model`, `system{text,hash}`, `sources[]`, `tools[]`, `reasoning_effort?`, `key_origin?` | the first event of a session: the frozen request prefix |
 | `user` | `text`, `from`, `delivery`, `attachments[]` | a human message: the TUI, `kelir ctl say`, a job's wake-up, a channel |
 | `source` | `kind`, `name`, `text?`, `path?` | context that arrived after the start: a `hint`, a skill, an instruction or memory edit, an `attachment` or `attachment-note`, a channel message, and for named sessions and jobs a `clock` (the new date on a later day), a `job` (the one status line) or a `carry` (what a replaced session left) |
-| `step_started` | `step`, `provider`, `model`, `request_hash` | just before one provider request |
+| `step_started` | `step`, `provider`, `model`, `request_hash` | just before one provider request; `request_hash` is a fingerprint of its content |
 | `assistant` | `step`, `text`, `reasoning?`, `tool_calls[]`, `finish_reason?`, `usage?` | the model's answer to one step; `usage` is the final stream chunk's token counts (`prompt_tokens`, `completion_tokens`, `cached_tokens`, `cache_write_tokens`, `cost_usd?`, `allowance?`, `kind?`) |
 | `step_usage` | `step`, `prompt_tokens`, `completion_tokens`, `cached_tokens`, `cache_write_tokens`, `cost_usd?`, `allowance?`, `kind?` | a provider request with no assistant event: `kind: "compact"` for summarising, `kind: "hint"` for the gate scorer's own call |
 | `verb` | `name`, `args`, `from`, `boundary`, `error?` | every verb received, applied or not (`boundary: "rejected"` for a refusal) |

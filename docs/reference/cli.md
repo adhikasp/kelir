@@ -401,3 +401,10 @@ Internal (hidden): the detachable job shim. Not for humans, so it is not in the
 table above. `--dir` is the job root (`calls/` or the global `bg/`); the job owns
 `<root>/<id>/`. `--session-dir` names the owning session for a session-less
 `bg run` job, so its command can still reach `kelir bg`.
+
+## `kelir bg-warm`, `kelir bg-exec`
+
+Internal (hidden), Linux only: a shim and a systemd scope started before a bash
+call is complete. `bg-warm` reads the shim's arguments from stdin and becomes
+the shim; `bg-exec` reads the program and becomes the shell. Both exit when
+stdin closes. Elsewhere they exit 1.
