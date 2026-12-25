@@ -7,12 +7,14 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-25
+
 ### Changed
 
 - kelir's own work around the model takes less time and memory. Measured against 0.8.0 on one
   machine with a provider that answers at once (`scripts/live/perf10x_bench.py OLD NEW`):
 
-  | | 0.8.0 | now |
+  | | 0.8.0 | 0.9.0 |
   |---|---|---|
   | resume a 27 MB log, to the first request | 579 ms | 90 ms |
   | the next step on that context | 230 ms | 14 ms |
