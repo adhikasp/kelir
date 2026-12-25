@@ -4,7 +4,7 @@
 #![allow(clippy::pedantic, clippy::nursery)]
 
 use crate::support::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn ids(value: &Value) -> Vec<String> {
     let mut ids: Vec<String> = value["providers"][0]["models"]
@@ -287,4 +287,34 @@ extra_headers = { "X-Gateway-Key" = "fixture-extra-value" }
     assert!(encoded.contains("[redacted]"));
     assert!(!encoded.contains("fixture-compat-key"));
     assert!(!encoded.contains("fixture-extra-value"));
+}
+
+/// A body this large is sent from the session log, once; a redirect that wants it again gets all of
+/// it again.
+#[tokio::test]
+async fn a_large_request_follows_a_redirect_with_its_whole_body() {
+    let other = Mock::start(vec![Reply::Sse(sse(&text_turn("arrived", 0)))]).await;
+    let target = format!("{}/chat/completions", other.base_url());
+    let mut talk = vec![delta(&"a long \"answer\" \u{e9}\n".repeat(80_000))];
+    talk.extend(tool_turn("c1", "bash", &json!({"command": "true"})));
+    let away = || {
+        Reply::HttpWith(
+            307,
+            vec![("location".into(), target.clone())],
+            String::new(),
+        )
+    };
+    let mock = Mock::start(vec![Reply::Sse(sse(&talk)), away(), away()]).await;
+    let run = run_task(&mock, &["run", "--json", "go"], &[], None, "").await;
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(run.stdout.contains("arrived"));
+    let sent = &mock.requests()[1].raw_body;
+    assert!(sent.len() > 1 << 20, "{} bytes", sent.len());
+    let received = &other.requests()[0].raw_body;
+    assert!(
+        received == sent,
+        "{} of {} bytes",
+        received.len(),
+        sent.len()
+    );
 }

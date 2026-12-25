@@ -426,3 +426,6 @@ impl Parsed {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;
