@@ -6,6 +6,7 @@ pub(super) mod policy;
 use serde_json::{Value, json};
 
 use super::ProviderError;
+use super::body::{Body, Rope};
 use super::chat::ChatMessage;
 use super::sse::SseEvent;
 use super::stream::{Assembler, Usage};
@@ -16,8 +17,7 @@ pub(super) fn build_request(
     tools: &[Value],
     effort: Option<&str>,
     parallel_calls: bool,
-) -> Value {
-    let mut input = Vec::new();
+) -> Body {
     let functions: Vec<_> = tools
         .iter()
         .filter(|tool| tool["type"] == "function")
@@ -29,62 +29,97 @@ pub(super) fn build_request(
             Some(Value::Object(function))
         })
         .collect();
-    if !functions.is_empty() {
-        input.push(json!({"type": "additional_tools", "role": "developer", "tools": functions}));
-    }
+    let lead = if functions.is_empty() {
+        Vec::new()
+    } else {
+        vec![json!({"type": "additional_tools", "role": "developer", "tools": functions})]
+    };
+    let mut input = Rope::default();
     for message in messages {
-        match message.role.as_str() {
-            "tool" => {
-                if let Some(call_id) = &message.tool_call_id {
-                    input.push(json!({
-                        "type": "function_call_output",
-                        "call_id": call_id,
-                        "output": message.content.as_deref().unwrap_or_default()
-                    }));
+        write_items(&mut input, message);
+    }
+
+    let mut body = Body::new("input", lead, input);
+    body.set("model", json!(model));
+    body.set("store", json!(false));
+    body.set("stream", json!(true));
+    if !tools.is_empty() && parallel_calls {
+        body.set("parallel_tool_calls", json!(true));
+    }
+    if let Some(effort) = effort.filter(|effort| !effort.is_empty()) {
+        body.set("reasoning", json!({"effort": effort}));
+    }
+    body
+}
+
+/// Start the next input item.
+fn open_item(input: &mut Rope, start: &str) {
+    if !input.is_empty() {
+        input.raw(",");
+    }
+    input.raw(start);
+}
+
+/// Add the input items one message becomes, with their keys in the order `serde_json` gives them.
+fn write_items(input: &mut Rope, message: &ChatMessage) {
+    match message.role {
+        "tool" => {
+            if let Some(call_id) = &message.tool_call_id {
+                open_item(input, r#"{"call_id":"#);
+                input.string(call_id);
+                input.raw(r#","output":"#);
+                match &message.content {
+                    Some(text) => input.text(text),
+                    None => input.string(""),
                 }
+                input.raw(r#","type":"function_call_output"}"#);
             }
-            "assistant" => {
-                if let Some(text) = message.content.as_deref().filter(|text| !text.is_empty()) {
-                    input.push(json!({"role": "assistant", "content": text}));
-                }
-                for call in message.tool_calls.iter().flatten() {
-                    input.push(json!({
-                        "type": "function_call",
-                        "call_id": call.id,
-                        "name": call.function.name,
-                        "arguments": call.function.arguments
-                    }));
-                }
+        }
+        "assistant" => {
+            if let Some(text) = message.content.as_ref().filter(|text| !text.is_empty()) {
+                open_item(input, r#"{"content":"#);
+                input.text(text);
+                input.raw(r#","role":"assistant"}"#);
             }
-            "user" if !message.images.is_empty() => {
-                let mut parts = Vec::new();
-                if let Some(text) = &message.content {
-                    parts.push(json!({"type": "input_text", "text": text}));
-                }
-                parts.extend(message.images.iter().map(|image| {
-                    json!({"type": "input_image", "image_url": image.data_url, "detail": "auto"})
-                }));
-                input.push(json!({"role": "user", "content": parts}));
+            for call in &message.tool_calls {
+                open_item(input, r#"{"arguments":"#);
+                input.text(&call.arguments);
+                input.raw(r#","call_id":"#);
+                input.string(&call.id);
+                input.raw(r#","name":"#);
+                input.string(&call.name);
+                input.raw(r#","type":"function_call"}"#);
             }
-            role => {
-                if let Some(text) = &message.content {
-                    // The preview rejects system messages. Developer items preserve the
-                    // position of Kelir's instructions in the replayable input sequence.
-                    let role = if role == "system" { "developer" } else { role };
-                    input.push(json!({"role": role, "content": text}));
-                }
+        }
+        "user" if !message.images.is_empty() => {
+            open_item(input, r#"{"content":["#);
+            let mut between = "";
+            if let Some(text) = &message.content {
+                input.raw(r#"{"text":"#);
+                input.text(text);
+                input.raw(r#","type":"input_text"}"#);
+                between = ",";
+            }
+            for image in &message.images {
+                input.raw(std::mem::replace(&mut between, ","));
+                input.raw(r#"{"detail":"auto","image_url":"#);
+                input.shared(&image.data_url);
+                input.raw(r#","type":"input_image"}"#);
+            }
+            input.raw(r#"],"role":"user"}"#);
+        }
+        role => {
+            if let Some(text) = &message.content {
+                open_item(input, r#"{"content":"#);
+                input.text(text);
+                input.raw(r#","role":"#);
+                // The preview rejects system messages. Developer items preserve the
+                // position of Kelir's instructions in the replayable input sequence.
+                input.string(if role == "system" { "developer" } else { role });
+                input.raw("}");
             }
         }
     }
-
-    let mut body = json!({"model": model, "input": input, "store": false, "stream": true});
-    if !tools.is_empty() && parallel_calls {
-        body["parallel_tool_calls"] = json!(true);
-    }
-    if let Some(effort) = effort.filter(|effort| !effort.is_empty()) {
-        body["reasoning"] = json!({"effort": effort});
-    }
-    body
 }
 
 pub(super) fn feed_event(assembler: &mut Assembler, event: &SseEvent) -> Result<(), ProviderError> {
@@ -331,13 +366,15 @@ mod tests {
                 "what is this?",
                 vec![ImagePart::png("data:image/png;base64,dGVzdA==")],
             ),
-            ChatMessage::assistant("I'll check.", &[call]),
+            ChatMessage::assistant("I'll check.", vec![(&call).into()]),
             ChatMessage::tool("call_1", "/workspace"),
         ];
         let tools = [
             json!({"type":"function","function":{"name":"bash","description":"Run a command","parameters":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}}),
         ];
-        let body = build_request("m", &messages, &tools, Some("high"), true);
+        let body = build_request("m", &messages, &tools, Some("high"), true)
+            .to_value()
+            .unwrap();
         assert_eq!(body["model"], "m");
         assert_eq!(body["store"], false);
         assert_eq!(body["stream"], true);
@@ -398,6 +435,7 @@ mod tests {
             {"type":"function_call","id":"fc_1","call_id":"call_1","name":"bash","arguments":"{\"command\":\"pwd\"}"}
         ]}})).unwrap();
         assert!(assembler.done);
+        assert_eq!(assembler.take_pending(), [Delta::Tool("bash".into())]);
         assert!(assembler.take_pending().is_empty());
         assert_eq!(assembler.finish_reason.as_deref(), Some("tool_calls"));
         let calls = assembler.tool_calls();
@@ -477,6 +515,7 @@ mod tests {
             assert!(error.tool_call_started);
             assert!(!error.retryable && !assembler.done);
             assert_eq!(assembler.text, "hello");
+            assert_eq!(assembler.take_pending(), [Delta::Tool("edit".into())]);
             assert!(assembler.take_pending().is_empty());
         }
     }

@@ -2,6 +2,35 @@
 
 Small, deliberate differences, with the reason. Everything else tracks the spec.
 
+## Only what something outside depends on waits for an fsync (2026-12-25)
+
+The spec says "fsync per batch; a crash loses at most the in-flight step". The
+second half still holds for a crash of the process: every event is written to
+the file before anything acts on it, and the kernel keeps a write whose process
+died. The fsync is for a power cut or a kernel crash. It takes about 3 ms on an
+SSD, longer than everything else in a step together.
+
+So a batch waits for its fsync only where something outside the log depends on
+it: before the tools of a step start, before a turn is announced as ended,
+before a verb is acknowledged, and around children, gates and MCP servers. The
+other batches (a tool's result, a retry note, `session_ended`) are
+synced by a short-lived thread about 20 ms later (`src/log/event/journal.rs`).
+A power cut in that window can lose them; the resume then reports the tool
+calls it finds no result for as unknown, as it does after any crash. A failed
+background fsync is reported by the next one that waits.
+
+`names/<name>/` owner files are written atomically without an fsync: what they
+say is only true while the process that wrote them runs.
+
+## A call's processes may exist before the call (2026-12-25)
+
+On Linux with a user systemd, the shim and the scope of a bash call are started
+when the model names the tool, before it has written the arguments
+(`src/features/bg/warm.rs`). They wait on a pipe the session holds and leave
+when it closes, at the end of the turn at the latest. Nothing of the command
+runs before the call is logged and synced. Whatever does not fit (no scope,
+another working directory, a client's own environment) starts the ordinary way.
+
 ## A tool child has no controlling terminal (2026-11-29)
 
 The spec says a call runs in its own process group. It does, and since
@@ -760,6 +789,11 @@ can start in a test.
   still add up (M3 review N4). Retrying a summary buys nothing — the provider is
   down or the prompt is too large — so it is exactly one request, unlike a
   step's three attempts.
+- **`step_started.request_hash` is a fingerprint of the request's content, not
+  a hash of its bytes** (2026-12-25). A request is streamed from the log and
+  never exists as one string, so the hash is made from its pieces. Equal
+  requests have equal hashes. Older logs have other values for the same
+  request; nothing compares hashes across sessions.
 - **`tokens_before`/`tokens_after` are estimates**: four bytes per token, rounded
   up, over the JSON of the whole request the provider would receive (system
   message included, tools not) — both sides of the comparison are the same
@@ -826,9 +860,9 @@ can start in a test.
   `std::process::abort()`; any other value, and an unset variable, do nothing.
   The process really dies (SIGABRT on Unix, `0xC0000409` on Windows), which is
   what lets `tests/e2e_m3.rs` prove a resume does not re-run a command.
-- **fsync is per batch, and a batch is atomic on disk.** `EventLog::sync` (flush
-  + `sync_all`) runs after every batch, after every verb ack and after the
-  `resumed`/unknown block. A reader that never saw the writer's memory sees a
+- **A batch is atomic on disk.** `EventLog::sync` (flush + `sync_all`) runs where
+  something outside the log depends on the batch, `sync_soon` elsewhere (see the
+  first section). A reader that never saw the writer's memory sees a
   whole number of events ending on a newline (`a_batch_is_whole_on_disk…`). What
   a unit test cannot prove is the fsync itself under a power cut; the crash hook
   proves the ordering and that committed events survive the process dying. A

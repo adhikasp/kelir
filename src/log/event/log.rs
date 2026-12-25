@@ -1,9 +1,11 @@
 //! Log writer and reader: the append-only JSONL file.
-use serde::{Deserialize, Serialize};
-use std::fs::{File, OpenOptions};
+use serde::Serialize;
+use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use crate::log::event::journal::Journal;
 use crate::log::event::*;
 
 mod framing;
@@ -11,15 +13,15 @@ mod sequence;
 use framing::{Record, disposition, record_bounds};
 
 /// A log line: envelope plus payload.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct LogEvent {
     pub seq: u64,
     pub ts: String,
     /// Estimated tokens the event adds to the context ([`context_tokens`]).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tok: Option<u64>,
     /// On an event that carries usage: the context's size in prompt tokens at that point.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub ctx: Option<u64>,
     #[serde(flatten)]
     pub body: EventBody,
@@ -95,7 +97,9 @@ impl LogEvent {
 /// can be reopened without rewriting history.
 pub struct EventLog {
     pub path: PathBuf,
-    pub file: File,
+    journal: Journal,
+    /// The same file for reading: payloads of appended events are read back from it.
+    source: Option<Arc<LogFile>>,
     next: Option<u64>,
     /// The context's size after the last event, for the `ctx` of the next usage.
     ctx: Option<u64>,
@@ -107,12 +111,11 @@ impl EventLog {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let (next, ctx) = match std::fs::read(path) {
-            Ok(bytes) => {
-                let (read, repair, audit) = parse_events(&bytes)?;
-                let next = next_after(audit)?;
-                repair.apply(path, &bytes)?;
-                (next, context_of(&read.events))
+        let (next, ctx) = match parse_log(path) {
+            Ok(parsed) => {
+                let next = next_after(parsed.audit)?;
+                parsed.repair.apply(path, &parsed.tail)?;
+                (next, context_of(&parsed.read.events))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => (1, None),
             Err(error) => return Err(error),
@@ -132,7 +135,7 @@ impl EventLog {
             return Self::open(path);
         }
         let next = next_after(plan.audit)?;
-        plan.repair.apply_tail(path, &plan.tail)?;
+        plan.repair.apply(path, &plan.tail)?;
         Self::append_to(path, next, plan.ctx)
     }
 
@@ -140,7 +143,8 @@ impl EventLog {
         let file = OpenOptions::new().create(true).append(true).open(path)?;
         Ok(Self {
             path: path.to_path_buf(),
-            file,
+            journal: Journal::new(file),
+            source: LogFile::open(path).ok().map(Arc::new),
             next: Some(next),
             ctx,
         })
@@ -165,15 +169,31 @@ impl EventLog {
         }
         let mut line = serde_json::to_vec(&event)?;
         line.push(b'\n');
-        self.file.write_all(&line)?;
-        self.file.flush()?;
-        Ok(event)
+        self.journal.write(&line)?;
+        Ok(self.logged(&line).unwrap_or(event))
+    }
+
+    /// The event of a line just written, its large payloads left in the file. The running session
+    /// then holds what a resumed one would. `None` when the event is small, or the file cannot
+    /// say where the line is.
+    fn logged(&self, line: &[u8]) -> Option<LogEvent> {
+        if line.len() <= SLICE_MIN {
+            return None;
+        }
+        let source = self.source.as_ref()?;
+        let offset = source.size().ok()?.checked_sub(line.len() as u64)?;
+        with_source(source, line, offset, || serde_json::from_slice(line)).ok()
     }
 
     /// fsync the log (end of a batch; a crash loses at most the in-flight step).
     pub fn sync(&mut self) -> io::Result<()> {
-        self.file.flush()?;
-        self.file.sync_all()
+        self.journal.sync()
+    }
+
+    /// fsync the log a few milliseconds from now, on another thread. For a batch nothing outside
+    /// the log depends on yet; the next [`EventLog::sync`] still waits for all of it.
+    pub fn sync_soon(&mut self) {
+        self.journal.sync_soon();
     }
 }
 
@@ -214,20 +234,15 @@ impl std::fmt::Debug for AppendPlan {
 
 /// Read a log once for a resume: its events, and the plan [`EventLog::open_planned`] appends with.
 pub fn read_for_append(path: &Path) -> io::Result<(LogRead, AppendPlan)> {
-    let bytes = std::fs::read(path)?;
-    let (read, repair, audit) = parse_events(&bytes)?;
-    let tail = match repair {
-        TailRepair::StashFrom(start) => bytes[start..].to_vec(),
-        TailRepair::None | TailRepair::Seal => Vec::new(),
-    };
-    let ctx = context_of(&read.events);
+    let parsed = parse_log(path)?;
+    let ctx = context_of(&parsed.read.events);
     Ok((
-        read,
+        parsed.read,
         AppendPlan {
-            len: bytes.len() as u64,
-            repair,
-            tail,
-            audit,
+            len: parsed.len,
+            repair: parsed.repair,
+            tail: parsed.tail,
+            audit: parsed.audit,
             ctx,
         },
     ))
@@ -240,21 +255,13 @@ fn exhausted() -> io::Error {
 enum TailRepair {
     None,
     Seal,
-    StashFrom(usize),
+    StashFrom(u64),
 }
 
 impl TailRepair {
-    fn apply(self, path: &Path, bytes: &[u8]) -> io::Result<()> {
-        let tail = match self {
-            Self::StashFrom(start) => &bytes[start..],
-            Self::None | Self::Seal => &[],
-        };
-        self.apply_tail(path, tail)
-    }
-
     /// The repair, given the bytes from the torn record to the end of the file (empty unless the
     /// repair stashes them).
-    fn apply_tail(self, path: &Path, tail: &[u8]) -> io::Result<()> {
+    fn apply(self, path: &Path, tail: &[u8]) -> io::Result<()> {
         match self {
             Self::None => Ok(()),
             Self::Seal => {
@@ -265,7 +272,7 @@ impl TailRepair {
             Self::StashFrom(start) => {
                 stash_tail(path, tail)?;
                 let file = OpenOptions::new().write(true).open(path)?;
-                file.set_len(start as u64)?;
+                file.set_len(start)?;
                 file.sync_all()
             }
         }
@@ -301,25 +308,92 @@ pub struct LogRead {
 pub const FORMAT_MESSAGE: &str = "written by a different kelir format; start a new session";
 
 pub fn read_events(path: &Path) -> io::Result<LogRead> {
-    parse_events(&std::fs::read(path)?).map(|(read, _, _)| read)
+    parse_log(path).map(|parsed| parsed.read)
 }
 
-fn parse_events(bytes: &[u8]) -> io::Result<(LogRead, TailRepair, sequence::Audit)> {
-    let mut out = LogRead::default();
-    let mut repair = TailRepair::None;
-    let mut audit = sequence::Audit::Increasing(0);
-    let mut cursor = 0;
-    while cursor < bytes.len() {
-        let start = cursor;
-        let (end, next) = record_bounds(bytes, start);
-        let sealed = end < next;
-        cursor = next;
-        let line = &bytes[start..end];
-        if line.is_empty() {
-            continue;
+/// How much of a log is held while it is read. A longer line grows the buffer to fit.
+const CHUNK: usize = 256 * 1024;
+
+/// A log as read from its file, a chunk at a time.
+struct Parsed {
+    read: LogRead,
+    /// How many bytes the file had.
+    len: u64,
+    repair: TailRepair,
+    /// The bytes from the torn record on, when the repair is to stash and cut them.
+    tail: Vec<u8>,
+    audit: sequence::Audit,
+}
+
+fn parse_log(path: &Path) -> io::Result<Parsed> {
+    let file = Arc::new(LogFile::open(path)?);
+    let mut parsed = Parsed {
+        read: LogRead::default(),
+        len: 0,
+        repair: TailRepair::None,
+        tail: Vec::new(),
+        audit: sequence::Audit::Increasing(0),
+    };
+    let mut buffer = vec![0u8; CHUNK];
+    let mut filled = 0;
+    // File offset of the first byte in the buffer.
+    let mut offset = 0u64;
+    loop {
+        let read = match file.read_at(&mut buffer[filled..], offset + filled as u64) {
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        filled += read;
+        let last = read == 0;
+        let held = &buffer[..filled];
+        let done = with_source(&file, held, offset, || parsed.records(held, offset, last))?;
+        buffer.copy_within(done..filled, 0);
+        filled -= done;
+        offset += done as u64;
+        if last {
+            break;
         }
-        let event = serde_json::from_slice::<LogEvent>(line);
-        if out.events.is_empty()
+        if filled == buffer.len() {
+            buffer.resize(buffer.len() * 2, 0);
+        }
+    }
+    parsed.len = offset;
+    if parsed.len > 0 && parsed.read.events.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, FORMAT_MESSAGE));
+    }
+    Ok(parsed)
+}
+
+impl Parsed {
+    /// Take every record that ends in `bytes`, which start at `offset` in the file; at the `last`
+    /// call also the one the file ends in without a newline. Returns how many bytes were taken.
+    fn records(&mut self, bytes: &[u8], offset: u64, last: bool) -> io::Result<usize> {
+        let mut cursor = 0;
+        while cursor < bytes.len() {
+            let start = cursor;
+            // Jump to the newline, or to the last byte when there is none: what is skipped holds
+            // no newline, so the record ends where it would when looked for from `start`.
+            let near = memchr::memchr(b'\n', &bytes[start..])
+                .map_or(bytes.len() - 1, |skipped| start + skipped);
+            let (end, next) = record_bounds(bytes, near);
+            let sealed = end < next;
+            if !sealed && !last {
+                return Ok(start);
+            }
+            cursor = next;
+            if start < end {
+                self.record(&bytes[start..end], offset + start as u64, sealed)?;
+            }
+        }
+        Ok(cursor)
+    }
+
+    fn record(&mut self, line: &[u8], at: u64, sealed: bool) -> io::Result<()> {
+        // A line the direct decoder refuses gets a second reading with everything in memory.
+        let event = serde_json::from_slice::<LogEvent>(line)
+            .or_else(|_| without_source(|| serde_json::from_slice::<LogEvent>(line)));
+        if self.read.events.is_empty()
             && !matches!(
                 &event,
                 Ok(LogEvent {
@@ -332,24 +406,26 @@ fn parse_events(bytes: &[u8]) -> io::Result<(LogRead, TailRepair, sequence::Audi
         }
         match (disposition(sealed, event.is_ok()), event) {
             (kind @ (Record::Event | Record::SealEvent), Ok(event)) => {
-                audit = sequence::inspect(audit, event.seq);
-                out.events.push(event);
+                self.audit = sequence::inspect(self.audit, event.seq);
+                self.read.events.push(event);
                 if matches!(kind, Record::SealEvent) {
-                    repair = TailRepair::Seal;
+                    self.repair = TailRepair::Seal;
                 }
             }
-            (Record::BadLine, _) => out
+            (Record::BadLine, _) => self
+                .read
                 .bad_lines
                 .push(String::from_utf8_lossy(line).into_owned()),
             (Record::StashTail, _) => {
-                out.torn_last = Some(String::from_utf8_lossy(line).into_owned());
-                repair = TailRepair::StashFrom(start);
+                self.read.torn_last = Some(String::from_utf8_lossy(line).into_owned());
+                self.repair = TailRepair::StashFrom(at);
+                self.tail = line.to_vec();
             }
             _ => unreachable!("repair policy disagrees with decoder"),
         }
+        Ok(())
     }
-    if !bytes.is_empty() && out.events.is_empty() {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, FORMAT_MESSAGE));
-    }
-    Ok((out, repair, audit))
 }
+
+#[cfg(test)]
+mod tests;

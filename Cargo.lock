@@ -1006,10 +1006,13 @@ name = "kelir"
 version = "0.8.0"
 dependencies = [
  "base64 0.22.1",
+ "bytes",
  "clap",
  "crossterm",
+ "http-body",
  "interprocess",
  "libc",
+ "memchr",
  "portable-pty",
  "pulldown-cmark",
  "ratatui",

@@ -25,6 +25,8 @@ pub struct Usage {
 pub enum Delta {
     Text(String),
     Reasoning(String),
+    /// The model began a call of this tool; its arguments are still being written.
+    Tool(String),
 }
 
 #[derive(Debug, Default)]
@@ -46,6 +48,8 @@ pub struct Assembler {
     /// How much of `text`/`reasoning` a live renderer has already been given.
     emitted_text: usize,
     emitted_reasoning: usize,
+    /// How many of `calls` were announced.
+    emitted_calls: usize,
 }
 
 impl Assembler {
@@ -219,6 +223,13 @@ impl Assembler {
         !self.text.is_empty() || !self.reasoning.is_empty() || !self.calls.is_empty()
     }
 
+    /// A tool call has its name by now and was not announced yet.
+    pub(super) fn has_new_call(&self) -> bool {
+        self.calls
+            .get(self.emitted_calls)
+            .is_some_and(|call| !call.payload.name.is_empty())
+    }
+
     /// Text appended since the last call, so a UI can render the answer as it
     /// arrives. Each piece is handed out exactly once, in order.
     pub fn take_pending(&mut self) -> Vec<Delta> {
@@ -232,6 +243,12 @@ impl Assembler {
                 self.reasoning[self.emitted_reasoning..].to_string(),
             ));
             self.emitted_reasoning = self.reasoning.len();
+        }
+        while let Some(call) = self.calls.get(self.emitted_calls)
+            && !call.payload.name.is_empty()
+        {
+            out.push(Delta::Tool(call.payload.name.clone()));
+            self.emitted_calls += 1;
         }
         out
     }

@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::log::event::{EventBody, LogEvent};
+use crate::provider::body::Rope;
 use crate::provider::chat::ChatMessage;
 use crate::provider::{BuiltRequest, Client};
 
@@ -81,24 +82,12 @@ pub fn should_auto_bytes(at_bytes: u64, bytes: u64) -> bool {
 
 /// The size of the request body the provider will receive: the JSON a step sends, `messages` included.
 pub fn request_bytes(messages: &[ChatMessage]) -> u64 {
-    json_len(&messages)
-}
-
-/// The length of `value`'s JSON, counted as it is written rather than built in memory: the
-/// triggers ask for a size before every step, and a long context's body is megabytes.
-fn json_len<T: serde::Serialize + ?Sized>(value: &T) -> u64 {
-    struct Count(u64);
-    impl std::io::Write for Count {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.0 += buf.len() as u64;
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
+    let mut list = Rope::default();
+    for message in messages {
+        message.write(&mut list, None);
     }
-    let mut count = Count(0);
-    serde_json::to_writer(&mut count, value).map_or(0, |()| count.0)
+    // Brackets around the list, and a comma between two messages.
+    list.len() + 2 + (messages.len() as u64).saturating_sub(1)
 }
 
 /// What one image costs, in tokens, when its bytes are not to be counted.
@@ -116,27 +105,14 @@ pub const IMAGE_TOKENS: u64 = 1_000;
 /// A token estimate for a request: four bytes per token over the JSON the provider will receive, with
 /// every image charged [`IMAGE_TOKENS`] instead of its base64 length.
 pub fn estimate_tokens(messages: &[ChatMessage]) -> u64 {
-    let mut bytes = 0u64;
+    let mut text = Rope::default();
     let mut images = 0u64;
     for message in messages {
         images += message.images.len() as u64;
         // The text parts only: an image is priced by the count above, never by its base64 length.
-        // A message without images is its own text-only form; one with images is copied without
-        // them, so the base64 is never copied just to be thrown away.
-        bytes += if message.images.is_empty() {
-            json_len(message)
-        } else {
-            json_len(&ChatMessage {
-                role: message.role.clone(),
-                content: message.content.clone(),
-                tool_calls: message.tool_calls.clone(),
-                tool_call_id: message.tool_call_id.clone(),
-                images: Vec::new(),
-                reasoning: None,
-            })
-        };
+        message.write_text_only(&mut text);
     }
-    (bytes.div_ceil(4)).saturating_add(images * IMAGE_TOKENS)
+    (text.len().div_ceil(4)).saturating_add(images * IMAGE_TOKENS)
 }
 
 /// What a compaction would do, worked out from the log alone.
@@ -293,16 +269,16 @@ pub fn summarise_request(
         user.push_str(focus);
     }
     let mut messages = live.to_vec();
-    messages.push(ChatMessage::user(&user));
+    messages.push(ChatMessage::user(user));
     let mut request = client.build_with(model, &messages, tools, parallel_calls);
     if !tools.is_empty() {
         if client.provider_name() == crate::config::ProviderKind::ChatGpt {
-            if let Some(input) = request.body["input"].as_array_mut() {
-                input.retain(|item| item["type"] != "additional_tools");
-            }
-            request = request.without_field("parallel_tool_calls");
+            request.body.clear_lead();
+            request.body.remove("parallel_tool_calls");
         } else {
-            request.body["tool_choice"] = serde_json::Value::String("none".into());
+            request
+                .body
+                .set("tool_choice", serde_json::Value::String("none".into()));
         }
     }
     request
@@ -424,7 +400,7 @@ mod tests {
             "look",
             vec![crate::provider::chat::ImagePart {
                 mime: "image/png".into(),
-                data_url: png,
+                data_url: png.into(),
             }],
         );
         let estimate = estimate_tokens(std::slice::from_ref(&message));

@@ -55,64 +55,17 @@ pub async fn run(command: &str, ctx: &Ctx, dir: &str, call_id: &str) -> ToolOutc
         // whatever directory the session process happens to have.
         cwd: Some(ctx.cwd.clone()),
     };
-    let mut process = match bg::shim_command(&launch) {
-        Ok(process) => process,
-        Err(error) => return ToolOutcome::error(error),
+    let (mut child, mut guard) = match start_warm(ctx, dir, &launch).await {
+        Ok(started) => started,
+        Err(unused) => match start_cold(ctx, dir, &launch, unused).await {
+            Ok(started) => started,
+            Err(outcome) => return outcome,
+        },
     };
-
-    let group = ProcessGroup::new();
-    #[cfg(windows)]
-    let group = {
-        use crate::sys::proc::win::Job;
-        // Kill-on-close: a session that is killed outright still takes this
-        // call's tree with it, including a child the command left behind. Promotion clears the flag before the session lets go.
-        match Job::create_named(launch.job.as_deref().unwrap_or_default(), true) {
-            Some(job) => group.with_job(job),
-            // A call whose tree is not in a Job Object could not be stopped
-            // : refuse it instead of running it unreachable.
-            None => {
-                return ToolOutcome::error(format!(
-                    "cannot create a job object for the call's tree ({})",
-                    launch.job.as_deref().unwrap_or_default()
-                ));
-            }
-        }
-    };
-    group.configure(&mut process);
-    // Registered *before* the process exists, so a `stop` that arrives while
-    // the shim is being created still finds (and kills) it.
-    ctx.running.insert(dir, group.clone());
-
-    let mut child = match process.spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            ctx.running.remove(dir);
-            return ToolOutcome::error(format!("cannot start {}: {error}", ctx.shell[0]));
-        }
-    };
-    match child.id() {
-        Some(pid) => {
-            if let Err(error) = group.spawned(pid) {
-                let _ = child.kill().await;
-                ctx.running.remove(dir);
-                return ToolOutcome::error(error);
-            }
-        }
-        None => {
-            let _ = child.kill().await;
-            ctx.running.remove(dir);
-            return ToolOutcome::error("the shim started without a pid");
-        }
-    }
-    // The group outlives the call: closing it here would kill a child the
-    // command deliberately left running, and the session owns it anyway.
-    ctx.keep_group(group.clone());
-    // If this task is cancelled (a stop, a settling batch) the tree must not
-    // outlive it: `armed` turns the group kill into a `Drop` guarantee.
-    let mut guard = TreeGuard {
-        group: group.clone(),
-        armed: true,
-    };
+    let group = guard.group.clone();
+    // Closes when the shim has written the command's end to the status file.
+    #[cfg(unix)]
+    let mut settled_pipe = child.stdout.take();
 
     let mut capture = Capture::new(ctx.spill_limit);
     let mut tail = Tail::new(&out_path);
@@ -179,8 +132,13 @@ pub async fn run(command: &str, ctx: &Ctx, dir: &str, call_id: &str) -> ToolOutc
         }
         // Wake on exit without waiting a full poll. Tokio caches the exit
         // status for try_wait above. Keep polling for a lingering shim.
+        #[cfg(unix)]
+        let closed = closed(&mut settled_pipe);
+        #[cfg(not(unix))]
+        let closed = std::future::pending::<()>();
         tokio::select! {
             Ok(_) = child.wait() => {}
+            () = closed => {}
             _ = tokio::time::sleep(bg::POLL) => {}
         }
     }
@@ -253,6 +211,110 @@ pub async fn run(command: &str, ctx: &Ctx, dir: &str, call_id: &str) -> ToolOutc
         spilled,
         result,
     }
+}
+
+/// Hand the call to a shim that was started ahead of it. An error when there is none, or, with its guard,
+/// when it turned out to be of no use: the call then starts its own.
+async fn start_warm(
+    ctx: &Ctx,
+    dir: &str,
+    launch: &bg::Launch<'_>,
+) -> Result<(tokio::process::Child, TreeGuard), Option<TreeGuard>> {
+    let spare = ctx.warm.take(launch).ok_or(None)?;
+    let group = spare.group.clone();
+    ctx.running.insert(dir, group.clone());
+    ctx.keep_group(group.clone());
+    // Armed before the shim hears of the command: from there on a cancelled call must take it down.
+    let guard = TreeGuard { group, armed: true };
+    match spare.start(launch).await {
+        Some(child) => Ok((child, guard)),
+        None => Err(Some(guard)),
+    }
+}
+
+/// Start a shim for this call. `unused` is the one started ahead that could not take it.
+async fn start_cold(
+    ctx: &Ctx,
+    dir: &str,
+    launch: &bg::Launch<'_>,
+    unused: Option<TreeGuard>,
+) -> Result<(tokio::process::Child, TreeGuard), ToolOutcome> {
+    let mut process = match bg::shim_command(launch) {
+        Ok(process) => process,
+        Err(error) => return Err(ToolOutcome::error(error)),
+    };
+
+    let group = ProcessGroup::new();
+    #[cfg(windows)]
+    let group = {
+        use crate::sys::proc::win::Job;
+        // Kill-on-close: a session that is killed outright still takes this
+        // call's tree with it, including a child the command left behind. Promotion clears the flag before the session lets go.
+        match Job::create_named(launch.job.as_deref().unwrap_or_default(), true) {
+            Some(job) => group.with_job(job),
+            // A call whose tree is not in a Job Object could not be stopped
+            // : refuse it instead of running it unreachable.
+            None => {
+                return Err(ToolOutcome::error(format!(
+                    "cannot create a job object for the call's tree ({})",
+                    launch.job.as_deref().unwrap_or_default()
+                )));
+            }
+        }
+    };
+    #[cfg(unix)]
+    process.stdout(std::process::Stdio::piped());
+    group.configure(&mut process);
+    // Registered *before* the process exists, so a `stop` that arrives while
+    // the shim is being created still finds (and kills) it.
+    ctx.running.insert(dir, group.clone());
+    // A `stop` that hit the unused one was meant for the call.
+    if unused.is_some_and(|unused| unused.group.is_killed()) {
+        group.kill();
+    }
+
+    let mut child = match process.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            ctx.running.remove(dir);
+            return Err(ToolOutcome::error(format!(
+                "cannot start {}: {error}",
+                ctx.shell[0]
+            )));
+        }
+    };
+    match child.id() {
+        Some(pid) => {
+            if let Err(error) = group.spawned(pid) {
+                let _ = child.kill().await;
+                ctx.running.remove(dir);
+                return Err(ToolOutcome::error(error));
+            }
+        }
+        None => {
+            let _ = child.kill().await;
+            ctx.running.remove(dir);
+            return Err(ToolOutcome::error("the shim started without a pid"));
+        }
+    }
+    // The group outlives the call: closing it here would kill a child the
+    // command deliberately left running, and the session owns it anyway.
+    ctx.keep_group(group.clone());
+    // If this task is cancelled (a stop, a settling batch) the tree must not
+    // outlive it: `armed` turns the group kill into a `Drop` guarantee.
+    let guard = TreeGuard { group, armed: true };
+    Ok((child, guard))
+}
+
+/// Resolves once, when the other end of `pipe` closes.
+#[cfg(unix)]
+async fn closed(pipe: &mut Option<tokio::process::ChildStdout>) {
+    use tokio::io::AsyncReadExt as _;
+    let Some(open) = pipe else {
+        return std::future::pending().await;
+    };
+    while !matches!(open.read(&mut [0u8; 64]).await, Ok(0) | Err(_)) {}
+    *pipe = None;
 }
 
 /// Wait for the shim to acknowledge the promotion in its status file, keeping the inline capture up to

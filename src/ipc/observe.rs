@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::config::Config;
 use crate::log::event::{EventBody, LogEvent};
+use crate::provider::chat::ChatMessage;
 use crate::util::bounds::token_sum;
 
 /// Everything `observe` knows, before it is printed.
@@ -53,8 +54,9 @@ impl CacheStats {
 /// Build the observation of the session in `dir`.
 pub fn build(dir: &Path, id: &str, cfg: &Config) -> Result<Observed, String> {
     let path = dir.join("events.jsonl");
-    let read = crate::log::event::read_events(&path)
-        .map_err(|error| format!("cannot read {}: {error}", crate::util::path_string(&path)))?;
+    let unreadable =
+        |error: std::io::Error| format!("cannot read {}: {error}", crate::util::path_string(&path));
+    let read = crate::log::event::read_events(&path).map_err(unreadable)?;
     let events = read.events;
     let (mut provider, mut model, tools) = events
         .iter()
@@ -126,10 +128,15 @@ pub fn build(dir: &Path, id: &str, cfg: &Config) -> Result<Observed, String> {
         provider,
         model,
         url: request.url.clone(),
-        body: request.body.clone(),
+        body: request.body.to_value().map_err(unreadable)?,
         system: folded.system.clone(),
         tools,
-        messages: messages.iter().skip(1).map(|m| m.to_wire()).collect(),
+        messages: messages
+            .iter()
+            .skip(1)
+            .map(ChatMessage::to_wire)
+            .collect::<Result<_, _>>()
+            .map_err(unreadable)?,
         sources: sources_of(&events),
         hint: last_hint(&events, dir),
         estimate: crate::core::compact::estimate_tokens(&messages),

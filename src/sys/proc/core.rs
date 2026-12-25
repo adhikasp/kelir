@@ -423,39 +423,9 @@ fn linux_start_time(pid: u32) -> Option<std::time::SystemTime> {
 /// How many processes are in process group `pgid`, **not counting the caller**.
 #[cfg(target_os = "linux")]
 pub fn group_others(pgid: u32) -> Option<usize> {
-    if pgid == 0 {
-        return None;
-    }
     let me = std::process::id();
-    let mut others = 0;
-    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        if pid == me {
-            continue;
-        }
-        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
-            continue;
-        };
-        let Some(after) = stat.rsplit_once(')').map(|(_, rest)| rest) else {
-            continue;
-        };
-        // Field 8 after the name is `pgrp`; `after` starts at field 3.
-        if after
-            .split_whitespace()
-            .nth(2)
-            .and_then(|field| field.parse::<u32>().ok())
-            == Some(pgid)
-        {
-            others += 1;
-        }
-    }
-    Some(others)
+    let members = group_members(pgid)?;
+    Some(members.into_iter().filter(|&pid| pid != me).count())
 }
 
 #[cfg(target_os = "macos")]
@@ -478,34 +448,27 @@ pub fn group_others(_pgid: u32) -> Option<usize> {
 }
 
 /// The pids still in process group `pgid` on Linux. `None` when the platform cannot say.
+///
+/// One `getpgid` for each process: every bash call ends with this question, and
+/// reading each `/proc/<pid>/stat` to answer it costs milliseconds.
 #[cfg(target_os = "linux")]
 pub fn group_members(pgid: u32) -> Option<Vec<u32>> {
-    if pgid == 0 {
-        return None;
-    }
+    let wanted = libc::pid_t::try_from(pgid)
+        .ok()
+        .filter(|&group| group > 0)?;
     let mut members = Vec::new();
     for entry in std::fs::read_dir("/proc").ok()?.flatten() {
         let Some(pid) = entry
             .file_name()
             .to_str()
-            .and_then(|name| name.parse::<u32>().ok())
+            .and_then(|name| name.parse::<libc::pid_t>().ok())
         else {
             continue;
         };
-        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
-            continue;
-        };
-        let Some(after) = stat.rsplit_once(')').map(|(_, rest)| rest) else {
-            continue;
-        };
-        // `after` starts at field 3 (`state`): field 5 is `pgrp`.
-        if after
-            .split_whitespace()
-            .nth(2)
-            .and_then(|field| field.parse::<u32>().ok())
-            == Some(pgid)
-        {
-            members.push(pid);
+        // SAFETY: getpgid only reads a process property; a pid that is gone is
+        // an error, which is no member.
+        if unsafe { libc::getpgid(pid) } == wanted {
+            members.push(pid.unsigned_abs());
         }
     }
     Some(members)

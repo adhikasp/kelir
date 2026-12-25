@@ -152,15 +152,15 @@ impl Session {
             self.refresh_expiring_key();
 
             let request = self.logged_step_request()?;
-            let request_text = serde_json::to_string(&request.body).unwrap_or_default();
+            let (request_bytes, request_hash) = request.body.measure();
             // Compaction needs actual wire bytes, especially for images.
-            self.compact.last_request_bytes = Some(request_text.len() as u64);
+            self.compact.last_request_bytes = Some(request_bytes);
             let step = journal_step;
             self.record(EventBody::StepStarted {
                 step,
                 provider: self.provider.provider_name.clone(),
                 model: self.provider.model.clone(),
-                request_hash: crate::util::fnv1a64_hex(request_text.as_bytes()),
+                request_hash,
             })?;
             self.run.step = step;
 
@@ -210,7 +210,7 @@ impl Session {
             }
             // Keep the last reply even when the turn eventually stops.
             self.run.final_text = text.clone();
-            self.sync();
+            self.sync_soon();
             // Test durability between the assistant event and tool execution.
             crash_at("usage");
 
@@ -498,13 +498,13 @@ impl Session {
                     // Not a wait: the retry is sent at once, so no countdown.
                     retry_in_ms: None,
                 })?;
-                self.sync();
+                self.sync_soon();
                 continue;
             }
             // The credential went stale: opencode rotates its own token, so the store may hold a fresh
             // one already. One re-read per request, then the request is sent again.
             if self.reread_credential(&error, &mut built, attempt, &mut reread) {
-                self.sync();
+                self.sync_soon();
                 continue;
             }
             // The provider refused the *body* for its size: the context is what it is made of, so a
@@ -579,7 +579,7 @@ impl Session {
                     if exhausted {
                         self.run.retryable_failure = true;
                     }
-                    self.sync();
+                    self.sync_soon();
                     return Ok(StreamEnd::Paused(PauseReport {
                         reason: PauseReason::Provider,
                         attempts: budget.attempts(),
@@ -589,7 +589,7 @@ impl Session {
                 }
                 Disposition::Wait(wait) => wait,
             };
-            self.sync();
+            self.sync_soon();
             budget.charge(wait);
             self.show_wait(error.status, wait, attempt);
             match self.wait_for(rx, wait, &mut inbox_open).await? {
@@ -629,15 +629,23 @@ impl Session {
         // Documented test hook: die with half a response streamed and nothing
         // committed, which is where a crash in the stream lands.
         let crash_mid_stream = !summary && crash_armed("mid_stream");
+        // The model names a tool before it writes the arguments: that is the time to start the processes.
+        let warm = (!summary && !self.tools.disabled.contains("bash")).then(|| self.ctx.clone());
+        let mut bash_calls = 0;
         let mut on_delta = move |delta: crate::provider::stream::Delta| {
-            if let crate::provider::stream::Delta::Text(text) = &delta {
+            if let crate::provider::stream::Delta::Tool(name) = &delta
+                && name == "bash"
+                && let Some(ctx) = &warm
+            {
+                bash_calls += 1;
+                ctx.warm.prepare(ctx, bash_calls);
+            }
+            if let crate::provider::stream::Delta::Text(text) = delta {
                 if crash_mid_stream {
                     crash_now("mid_stream");
                 }
                 if let Some(ui) = &ui {
-                    let _ = ui.send(crate::tui::View::Live(crate::tui::Live::Delta(
-                        text.clone(),
-                    )));
+                    let _ = ui.send(crate::tui::View::Live(crate::tui::Live::Delta(text)));
                 }
             }
         };

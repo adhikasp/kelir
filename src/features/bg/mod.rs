@@ -9,12 +9,14 @@ pub mod launch;
 pub mod shim;
 pub mod status;
 pub mod text;
+pub mod warm;
 
 pub use cli::*;
 pub use launch::*;
 pub use shim::*;
 pub use status::*;
 pub use text::*;
+pub use warm::*;
 
 #[cfg(test)]
 mod tests {

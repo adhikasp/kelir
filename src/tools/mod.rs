@@ -32,6 +32,8 @@ pub struct Ctx {
     pub groups: SessionGroups,
     /// The calls running right now, so a verb can kill one or all of them.
     pub running: Running,
+    /// Processes started ahead of the bash calls that will use them.
+    pub warm: crate::features::bg::Warm,
 }
 
 impl Ctx {
@@ -53,6 +55,7 @@ impl Ctx {
             promote_after: std::time::Duration::from_secs(600),
             groups: SessionGroups::new(),
             running: Running::new(),
+            warm: crate::features::bg::Warm::default(),
         }
     }
 

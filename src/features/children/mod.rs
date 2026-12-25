@@ -380,8 +380,8 @@ impl Registry {
                             .input
                             .as_ref()
                             .and_then(Payload::inline_str)
-                            .unwrap_or("")
-                            .to_string(),
+                            .unwrap_or_default()
+                            .into_owned(),
                         model: info.model.clone().unwrap_or_default(),
                         pid: None,
                         started_ms: None,
@@ -1171,8 +1171,7 @@ mod tests {
         let folded_child = crate::log::fold::fold(&child, &dest).unwrap();
         assert_eq!(folded_child.system, folded_parent.system);
         assert_eq!(
-            serde_json::to_value(&folded_child.messages).unwrap(),
-            serde_json::to_value(&folded_parent.messages).unwrap(),
+            folded_child.messages, folded_parent.messages,
             "the child's prefix is the parent's, byte for byte"
         );
         assert!(dest.join("blobs").join("1-x").is_file(), "blobs are copied");

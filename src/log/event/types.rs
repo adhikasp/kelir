@@ -159,11 +159,26 @@ pub struct SourceInfo {
     pub hash: String,
 }
 
-/// The payload of a log line. `type` is the serde tag. Every field is
-/// required on read: event log v1 has no readers for older logs.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum EventBody {
+/// Defines the event body twice from one list of variants: the enum itself, and the shadow serde
+/// decodes a line with. An internally tagged enum is decoded through a buffer that holds every
+/// value of the line first; the shadow is externally tagged, and [`LogEvent`] hands it the tag it
+/// read, so a line is decoded straight into its fields.
+macro_rules! event_body {
+    ($($variants:tt)*) => {
+        /// The payload of a log line. `type` is the serde tag. Every field is
+        /// required on read: event log v1 has no readers for older logs.
+        #[derive(Debug, Clone, PartialEq, Serialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        pub enum EventBody { $($variants)* }
+
+        #[derive(Deserialize)]
+        #[serde(remote = "EventBody", rename_all = "snake_case")]
+        #[allow(dead_code)]
+        pub(super) enum EventBodyWire { $($variants)* }
+    };
+}
+
+event_body! {
     SessionStarted {
         /// Session id; also the provider's prompt-cache key.
         id: String,

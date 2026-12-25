@@ -18,7 +18,7 @@ pub fn temp_beside(path: &Path) -> PathBuf {
     path.with_file_name(format!(".{stem}.{}.{n}.tmp", std::process::id()))
 }
 
-fn write_temp(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+fn write_temp(path: &Path, bytes: &[u8], durable: bool) -> io::Result<PathBuf> {
     let tmp = temp_beside(path);
     let result = (|| {
         let mut file = std::fs::OpenOptions::new()
@@ -26,7 +26,7 @@ fn write_temp(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
             .create_new(true)
             .open(&tmp)?;
         file.write_all(bytes)?;
-        file.sync_all()
+        if durable { file.sync_all() } else { Ok(()) }
     })();
     match result {
         Ok(()) => Ok(tmp),
@@ -39,7 +39,17 @@ fn write_temp(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
 
 /// Replace `path` with `bytes` atomically.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let tmp = write_temp(path, bytes)?;
+    replace(path, bytes, true)
+}
+
+/// Replace `path` with `bytes` in one step for every reader, but without an fsync: for a file that
+/// says something about running processes, and so means nothing after a power cut.
+pub fn write_atomic_volatile(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace(path, bytes, false)
+}
+
+fn replace(path: &Path, bytes: &[u8], durable: bool) -> io::Result<()> {
+    let tmp = write_temp(path, bytes, durable)?;
     std::fs::rename(&tmp, path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
@@ -56,7 +66,7 @@ pub enum Published {
 
 /// Create `path` with `bytes` unless it exists.
 pub fn publish_new(path: &Path, bytes: &[u8]) -> io::Result<Published> {
-    let tmp = write_temp(path, bytes)?;
+    let tmp = write_temp(path, bytes, true)?;
     let linked = std::fs::hard_link(&tmp, path);
     let _ = std::fs::remove_file(&tmp);
     match linked {

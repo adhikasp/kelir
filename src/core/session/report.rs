@@ -25,7 +25,7 @@ impl Session {
             return Ok(());
         }
         let folded = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
-        if folded.messages.last().map(|message| message.role.as_str()) != Some("assistant") {
+        if folded.messages.last().map(|message| message.role) != Some("assistant") {
             return Ok(());
         }
         self.record(EventBody::User {
@@ -100,7 +100,7 @@ impl Session {
             && from != "cli"
         {
             Some(crate::log::event::title_from_prompt(
-                text.inline_str().unwrap_or(""),
+                &text.inline_str().unwrap_or_default(),
             ))
         } else {
             None
@@ -207,6 +207,11 @@ impl Session {
 
     pub(crate) fn sync(&mut self) {
         let _ = self.log.writer.sync();
+    }
+
+    /// Have the batch on the disk in a few milliseconds, without holding up the step for it.
+    pub(crate) fn sync_soon(&mut self) {
+        self.log.writer.sync_soon();
     }
 
     /// Tell the UI what happened. A closed UI is not an error: the session is

@@ -7,6 +7,32 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- kelir's own work around the model takes less time and memory. Measured against 0.8.0 on one
+  machine with a provider that answers at once (`scripts/live/perf10x_bench.py OLD NEW`):
+
+  | | 0.8.0 | now |
+  |---|---|---|
+  | resume a 27 MB log, to the first request | 579 ms | 90 ms |
+  | the next step on that context | 230 ms | 14 ms |
+  | peak memory of that run | 323 MB | 48 MB |
+  | bash call: model's answer to the next request | 38.6 ms | 7.1 ms |
+  | edit call: model's answer to the next request | 11.0 ms | 4.1 ms |
+  | `kelir run` to its first request | 10.5 ms | 3.2 ms |
+  | TUI to its first frame | 18.3 ms | 9.7 ms |
+
+  Idle memory does not go down (8.7 MB with the TUI open, 8.0 MB before), and the binary is
+  0.8 MB larger.
+- The log is read in chunks, long strings stay in the file and are referred to by position, and a
+  request is streamed from there instead of being built in memory.
+- Only a batch that something outside the log depends on waits for its fsync: before a tool
+  starts, a turn ends or a verb is acknowledged. Others are synced about 20 ms later, so a power
+  cut (not a crash of kelir) can lose the last tool result.
+- Linux: the shim and the systemd scope of a bash call start when the model names the tool.
+- `step_started.request_hash` is a fingerprint of the request's content instead of a hash of its
+  bytes, so its values differ from those in older logs.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added

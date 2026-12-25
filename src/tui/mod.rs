@@ -294,12 +294,23 @@ impl Tui {
     /// Everything already queued is applied before the next paint: a burst of
     /// streamed deltas costs one frame, not one frame each.
     fn drain(&mut self, first: View) {
-        self.app.apply(first);
-        let mut applied = 1usize;
-        while let Ok(event) = self.events.try_recv() {
-            self.app.apply(event);
+        let mut applied = 0usize;
+        // Text that arrived back to back is laid out once, as one piece.
+        let mut text = String::new();
+        let mut next = Some(first);
+        while let Some(event) = next {
             applied += 1;
+            match event {
+                View::Live(Live::Delta(piece)) if text.is_empty() => text = piece,
+                View::Live(Live::Delta(piece)) => text.push_str(&piece),
+                event => {
+                    self.write_text(&mut text);
+                    self.app.apply(event);
+                }
+            }
+            next = self.events.try_recv().ok();
         }
+        self.write_text(&mut text);
         while let Ok(event) = self.keys.try_recv() {
             self.on_terminal(event);
         }
@@ -310,6 +321,13 @@ impl Tui {
             if elapsed < view::FRAME_MIN {
                 std::thread::sleep(view::FRAME_MIN - elapsed);
             }
+        }
+    }
+
+    fn write_text(&mut self, text: &mut String) {
+        if !text.is_empty() {
+            let text = std::mem::take(text);
+            self.app.apply(View::Live(Live::Delta(text)));
         }
     }
 

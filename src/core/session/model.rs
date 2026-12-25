@@ -101,7 +101,9 @@ impl Session {
                 &wanted,
             );
             if effort != wanted {
-                request.body["reasoning_effort"] = serde_json::Value::String(effort);
+                request
+                    .body
+                    .set("reasoning_effort", serde_json::Value::String(effort));
             }
         }
         for field in &self.provider.refused_fields {

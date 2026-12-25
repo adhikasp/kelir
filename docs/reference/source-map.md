@@ -62,6 +62,10 @@ check requires exactly one row for every Rust file under src.
 | `src/log/mod.rs` | event v1, fold, resume, and spill |
 | `src/log/event/mod.rs` | the event log and its append contract |
 | `src/log/event/log.rs` | the append-only JSONL writer and reader |
+| `src/log/event/log/tests.rs` | tests of reading a log in chunks |
+| `src/log/event/journal.rs` | when a log's bytes reach the disk: at once or in the background |
+| `src/log/event/decode.rs` | one log line straight into its event |
+| `src/log/event/slice.rs` | a long string left in the log file, by position |
 | `src/log/event/log/framing.rs` | proven JSONL record boundaries and last-record repair policy |
 | `src/log/event/log/sequence.rs` | proven journal sequence validation and cursor reservation |
 | `src/log/event/types.rs` | event bodies: usage, calls, notes and the event enum |
@@ -83,6 +87,8 @@ check requires exactly one row for every Rust file under src.
 | file | owns |
 |---|---|
 | `src/provider/mod.rs` | API client for Chat Completions and ChatGPT plan Responses |
+| `src/provider/body.rs` | a request body streamed from the log |
+| `src/provider/body/tests.rs` | tests of the request body |
 | `src/provider/chat.rs` | chat messages in the Chat Completions shape |
 | `src/provider/responses.rs` | ChatGPT plan Responses request and streaming adapter |
 | `src/provider/responses/policy.rs` | proved completion order |
@@ -133,6 +139,7 @@ check requires exactly one row for every Rust file under src.
 | `src/features/notify.rs` | `[notify]` hooks and event notifications |
 | `src/features/bg/mod.rs` | background jobs: shim, status files and `bg` verbs |
 | `src/features/bg/shim.rs` | the detached bg process itself |
+| `src/features/bg/warm.rs` | a call's shim and scope, started before the call is complete |
 | `src/features/bg/cli.rs` | the `kelir bg` command line |
 | `src/features/bg/launch.rs` | launching a bg job |
 | `src/features/bg/status.rs` | reading and writing bg status files |

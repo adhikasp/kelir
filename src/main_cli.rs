@@ -61,6 +61,12 @@ pub enum Command {
     /// Internal: the background-job shim. Not for humans.
     #[command(hide = true, name = "bg-shim")]
     BgShim(BgShimArgs),
+    /// Internal: a shim started before its call is known. Not for humans.
+    #[command(hide = true, name = "bg-warm")]
+    BgWarm,
+    /// Internal: the process that becomes a call's shell. Not for humans.
+    #[command(hide = true, name = "bg-exec")]
+    BgExec,
     #[command(hide = true, name = "gate-guard")]
     GateGuard(GateGuardArgs),
     /// Internal: a child session's process (its parent hands it the task on

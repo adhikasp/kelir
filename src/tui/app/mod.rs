@@ -370,6 +370,7 @@ fn payload_text(value: &crate::log::event::Payload) -> String {
             serde_json::Value::String(text) => text.clone(),
             other => other.to_string(),
         },
+        crate::log::event::Payload::Logged(slice) => slice.text().unwrap_or_default(),
         crate::log::event::Payload::Blob(reference) => reference.preview.clone(),
     }
 }
@@ -377,6 +378,7 @@ fn payload_text(value: &crate::log::event::Payload) -> String {
 fn payload_value(value: &crate::log::event::Payload) -> serde_json::Value {
     match value {
         crate::log::event::Payload::Inline(inner) => inner.clone(),
+        crate::log::event::Payload::Logged(slice) => slice.value().unwrap_or_default(),
         crate::log::event::Payload::Blob(reference) => {
             serde_json::json!({"path": reference.path, "bytes": reference.bytes})
         }

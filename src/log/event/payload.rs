@@ -1,8 +1,11 @@
 //! Event payload representation, blobs and call helpers.
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+use serde_json::value::RawValue;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
+use super::slice::{has_source, slice_of};
 use crate::log::event::*;
 
 pub const PAYLOAD_LIMIT: usize = 10 * 1024;
@@ -74,11 +77,26 @@ pub struct BlobRef {
     pub preview: String,
 }
 
-/// A value in an event: inline, or spilled to a blob file.
-#[derive(Debug, Clone, PartialEq)]
+/// A value in an event: held in memory, left where it is in the log, or spilled to a blob file.
+///
+/// `Logged` is `Inline` for everyone who asks for the value; only where the bytes live differs.
+#[derive(Debug, Clone)]
 pub enum Payload {
     Inline(Value),
-    Blob(BlobRef),
+    Logged(LogSlice),
+    Blob(Box<BlobRef>),
+}
+
+impl PartialEq for Payload {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Payload::Inline(a), Payload::Inline(b)) => a == b,
+            (Payload::Logged(a), Payload::Logged(b)) => a == b,
+            (Payload::Blob(a), Payload::Blob(b)) => a == b,
+            (Payload::Blob(_), _) | (_, Payload::Blob(_)) => false,
+            (a, b) => a.inline() == b.inline(),
+        }
+    }
 }
 
 impl Payload {
@@ -94,22 +112,28 @@ impl Payload {
         matches!(self, Payload::Blob(_))
     }
 
-    /// The literal value, when it was small enough to stay inline.
-    pub fn inline(&self) -> Option<&Value> {
+    /// The literal value, when it was small enough not to be spilled.
+    pub fn inline(&self) -> Option<Cow<'_, Value>> {
         match self {
-            Payload::Inline(value) => Some(value),
+            Payload::Inline(value) => Some(Cow::Borrowed(value)),
+            Payload::Logged(slice) => slice.value().ok().map(Cow::Owned),
             Payload::Blob(_) => None,
         }
     }
 
-    pub fn inline_str(&self) -> Option<&str> {
-        self.inline().and_then(Value::as_str)
+    pub fn inline_str(&self) -> Option<Cow<'_, str>> {
+        match self {
+            Payload::Inline(value) => value.as_str().map(Cow::Borrowed),
+            Payload::Logged(slice) if slice.is_string() => slice.text().ok().map(Cow::Owned),
+            Payload::Logged(_) | Payload::Blob(_) => None,
+        }
     }
 
     /// The value, reading the blob back if needed.
     pub fn resolve(&self, session_dir: &Path) -> Result<Value, String> {
         match self {
             Payload::Inline(value) => Ok(value.clone()),
+            Payload::Logged(slice) => slice.value().map_err(unreadable),
             Payload::Blob(blob) => {
                 let path = session_dir.join(&blob.path);
                 let text = std::fs::read_to_string(&path).map_err(|error| {
@@ -127,6 +151,7 @@ impl Payload {
         match self {
             Payload::Inline(Value::String(text)) => Ok(text.clone()),
             Payload::Inline(value) => Ok(value.to_string()),
+            Payload::Logged(slice) => slice.text().map_err(unreadable),
             Payload::Blob(blob) => {
                 let path = session_dir.join(&blob.path);
                 std::fs::read_to_string(&path).map_err(|error| {
@@ -135,6 +160,10 @@ impl Payload {
             }
         }
     }
+}
+
+fn unreadable(error: std::io::Error) -> String {
+    format!("cannot read a payload back from the session log: {error}")
 }
 
 impl Default for Payload {
@@ -165,6 +194,10 @@ impl Serialize for Payload {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Payload::Inline(value) => value.serialize(serializer),
+            Payload::Logged(slice) => slice
+                .value()
+                .map_err(serde::ser::Error::custom)?
+                .serialize(serializer),
             Payload::Blob(blob) => blob.serialize(serializer),
         }
     }
@@ -172,9 +205,17 @@ impl Serialize for Payload {
 
 impl<'de> Deserialize<'de> for Payload {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(deserializer)?;
+        let value = if has_source() {
+            let raw = <&RawValue>::deserialize(deserializer)?;
+            if let Some(slice) = slice_of(raw) {
+                return Ok(Payload::Logged(slice));
+            }
+            serde_json::from_str(raw.get()).map_err(serde::de::Error::custom)?
+        } else {
+            Value::deserialize(deserializer)?
+        };
         Ok(match blob_ref(&value) {
-            Some(blob) => Payload::Blob(blob),
+            Some(blob) => Payload::Blob(Box::new(blob)),
             None => Payload::Inline(value),
         })
     }
@@ -220,7 +261,7 @@ impl Blobs {
         if text.len() <= PAYLOAD_LIMIT {
             return Ok(Payload::text(text));
         }
-        Ok(Payload::Blob(self.write(seq, field, text)?))
+        Ok(Payload::Blob(Box::new(self.write(seq, field, text)?)))
     }
 
     pub fn spill_value(&self, seq: u64, field: &str, value: &Value) -> Result<Payload, String> {
@@ -229,7 +270,7 @@ impl Blobs {
         if text.len() <= PAYLOAD_LIMIT {
             return Ok(Payload::Inline(value.clone()));
         }
-        Ok(Payload::Blob(self.write(seq, field, &text)?))
+        Ok(Payload::Blob(Box::new(self.write(seq, field, &text)?)))
     }
 
     fn write(&self, seq: u64, field: &str, text: &str) -> Result<BlobRef, String> {
