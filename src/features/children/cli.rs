@@ -299,7 +299,7 @@ pub fn node_from(id: &str, events: &[LogEvent], alive: bool) -> Option<Node> {
                 _ => "session",
             }
             .to_string(),
-            text.inline_str().unwrap_or("").to_string(),
+            text.inline_str().unwrap_or_default().into_owned(),
         )),
         _ => None,
     };

@@ -3,15 +3,18 @@
 //! from 1, fsync'd per batch.
 //! A torn last line is tolerated on read (skipped and reported), never half-applied.
 
+pub mod decode;
 pub mod log;
 pub mod payload;
 pub mod size;
+pub mod slice;
 pub mod spill;
 pub mod types;
 
 pub use log::*;
 pub use payload::*;
 pub use size::*;
+pub use slice::*;
 pub use spill::*;
 pub use types::*;
 
@@ -575,12 +578,12 @@ mod tests {
         let fake = json!({"spilled": true, "path": "not-a-blob/1", "bytes": 1, "preview": "x"});
         let payload: Payload = serde_json::from_value(fake.clone()).unwrap();
         assert_eq!(payload, Payload::Inline(fake));
-        let blob = Payload::Blob(BlobRef {
+        let blob = Payload::Blob(Box::new(BlobRef {
             spilled: true,
             path: "blobs/9-text".into(),
             bytes: 11,
             preview: "hello".into(),
-        });
+        }));
         assert_eq!(
             serde_json::from_value::<Payload>(serde_json::to_value(&blob).unwrap()).unwrap(),
             blob

@@ -44,6 +44,7 @@ fn payload_bytes(payload: &Payload) -> u64 {
         Payload::Inline(Value::Null) => 0,
         Payload::Inline(Value::String(text)) => text.len() as u64,
         Payload::Inline(value) => value.to_string().len() as u64,
+        Payload::Logged(slice) => slice.text_len() as u64,
         Payload::Blob(blob) => blob.bytes,
     }
 }

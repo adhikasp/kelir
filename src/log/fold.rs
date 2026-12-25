@@ -972,12 +972,12 @@ mod tests {
                     tool_calls: vec![LoggedToolCall {
                         id: "c1".into(),
                         name: "bash".into(),
-                        args: Payload::Blob(crate::log::event::BlobRef {
+                        args: Payload::Blob(Box::new(crate::log::event::BlobRef {
                             spilled: true,
                             path: "blobs/2-tool_calls.0.args".into(),
                             bytes: 10,
                             preview: "…".into(),
-                        }),
+                        })),
                     }],
                     finish_reason: None,
                     usage: None,

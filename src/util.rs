@@ -13,6 +13,32 @@ pub fn fnv1a64_hex(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
+/// A fast 64-bit content hash: sixteen bytes a round, folded multiplication. It tells contents
+/// apart (request fingerprints, a log changed under a session); it is not cryptographic.
+pub fn hash64(bytes: &[u8]) -> u64 {
+    let word = |chunk: &[u8]| {
+        let mut buffer = [0u8; 8];
+        buffer[..chunk.len()].copy_from_slice(chunk);
+        u64::from_le_bytes(buffer)
+    };
+    let mut hash = mix64(bytes.len() as u64, 0x9e37_79b9_7f4a_7c15);
+    let (blocks, rest) = bytes.as_chunks::<16>();
+    for block in blocks {
+        hash = mix64(hash ^ word(&block[..8]), word(&block[8..]) ^ 0xa076_1d64_78bd_642f);
+    }
+    if !rest.is_empty() {
+        let (low, high) = rest.split_at(rest.len().min(8));
+        hash = mix64(hash ^ word(low), word(high) ^ 0xe703_7ed1_a0b4_28db);
+    }
+    mix64(hash, 0x8ebc_6af0_9c88_c6e3)
+}
+
+/// Fold the 128-bit product of two words into one.
+pub fn mix64(a: u64, b: u64) -> u64 {
+    let product = u128::from(a) * u128::from(b);
+    (product as u64) ^ ((product >> 64) as u64)
+}
+
 /// Cut a string to at most `max` bytes on a char boundary, appending `…`.
 pub fn truncate_chars(text: &str, max: usize) -> String {
     if text.len() <= max {

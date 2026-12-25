@@ -73,7 +73,7 @@ pub fn outcome(events: &[crate::log::event::LogEvent]) -> Outcome {
             ..
         } = &turn.body
     {
-        let text = final_text.inline_str().unwrap_or("").to_string();
+        let text = final_text.inline_str().unwrap_or_default().into_owned();
         if outcome == "done" {
             return Outcome::Done(text);
         }

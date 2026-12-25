@@ -380,8 +380,8 @@ impl Registry {
                             .input
                             .as_ref()
                             .and_then(Payload::inline_str)
-                            .unwrap_or("")
-                            .to_string(),
+                            .unwrap_or_default()
+                            .into_owned(),
                         model: info.model.clone().unwrap_or_default(),
                         pid: None,
                         started_ms: None,

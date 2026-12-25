@@ -100,7 +100,7 @@ impl Session {
             && from != "cli"
         {
             Some(crate::log::event::title_from_prompt(
-                text.inline_str().unwrap_or(""),
+                &text.inline_str().unwrap_or_default(),
             ))
         } else {
             None

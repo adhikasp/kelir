@@ -145,8 +145,12 @@ pub(super) fn spill_payload(
     payload: Payload,
 ) -> Result<Payload, String> {
     match payload {
-        Payload::Inline(Value::String(text)) => blobs.spill_text(seq, field, &text),
-        Payload::Inline(value) => blobs.spill_value(seq, field, &value),
-        already_spilled => Ok(already_spilled),
+        Payload::Inline(Value::String(text)) if text.len() > PAYLOAD_LIMIT => {
+            blobs.spill_text(seq, field, &text)
+        }
+        Payload::Inline(value @ (Value::Object(_) | Value::Array(_))) => {
+            blobs.spill_value(seq, field, &value)
+        }
+        small_or_stored => Ok(small_or_stored),
     }
 }
