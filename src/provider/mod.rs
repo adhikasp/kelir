@@ -666,21 +666,31 @@ impl Client {
                     ));
                 }
             };
-            while let Some(event) = parser.next_event() {
-                if is_chatgpt {
-                    responses::feed_event(&mut assembler, &event)?;
+            // The text one chunk brought is announced once, however many events it took. A tool
+            // is announced at its place in the text, and a bad event still lets the text before
+            // it through.
+            let mut fed = Ok(());
+            while fed.is_ok()
+                && !assembler.done
+                && let Some(event) = parser.next_event()
+            {
+                fed = if is_chatgpt {
+                    responses::feed_event(&mut assembler, &event)
                 } else {
                     assembler
                         .feed_event(&event)
-                        .map_err(|message| partial_error(message, &assembler))?;
-                }
-                for delta in assembler.take_pending() {
-                    on_delta(delta);
-                }
-                if assembler.done {
-                    break;
+                        .map_err(|message| partial_error(message, &assembler))
+                };
+                if assembler.has_new_call() {
+                    for delta in assembler.take_pending() {
+                        on_delta(delta);
+                    }
                 }
             }
+            for delta in assembler.take_pending() {
+                on_delta(delta);
+            }
+            fed?;
             if eof {
                 break;
             }

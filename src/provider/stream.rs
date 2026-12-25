@@ -223,6 +223,13 @@ impl Assembler {
         !self.text.is_empty() || !self.reasoning.is_empty() || !self.calls.is_empty()
     }
 
+    /// A tool call has its name by now and was not announced yet.
+    pub(super) fn has_new_call(&self) -> bool {
+        self.calls
+            .get(self.emitted_calls)
+            .is_some_and(|call| !call.payload.name.is_empty())
+    }
+
     /// Text appended since the last call, so a UI can render the answer as it
     /// arrives. Each piece is handed out exactly once, in order.
     pub fn take_pending(&mut self) -> Vec<Delta> {

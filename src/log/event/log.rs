@@ -372,7 +372,11 @@ impl Parsed {
         let mut cursor = 0;
         while cursor < bytes.len() {
             let start = cursor;
-            let (end, next) = record_bounds(bytes, start);
+            // Jump to the newline, or to the last byte when there is none: what is skipped holds
+            // no newline, so the record ends where it would when looked for from `start`.
+            let near = memchr::memchr(b'\n', &bytes[start..])
+                .map_or(bytes.len() - 1, |skipped| start + skipped);
+            let (end, next) = record_bounds(bytes, near);
             let sealed = end < next;
             if !sealed && !last {
                 return Ok(start);

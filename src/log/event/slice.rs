@@ -237,8 +237,8 @@ pub(super) fn slice_of(raw: &RawValue) -> Option<LogSlice> {
         if canonical != text || super::payload::blob_ref(&value).is_some() {
             return None;
         }
-        let quoted = text.bytes().filter(|byte| matches!(byte, b'"' | b'\\'));
-        (false, text.len() + quoted.count())
+        let quoted = memchr::memchr2_iter(b'"', b'\\', text.as_bytes()).count();
+        (false, text.len() + quoted)
     };
     SOURCE.with(|cell| {
         let source = cell.borrow();
@@ -259,28 +259,10 @@ pub(super) fn slice_of(raw: &RawValue) -> Option<LogSlice> {
 /// would not have written (its bytes could then not be copied into a request).
 fn decoded_len(raw: &[u8]) -> Option<usize> {
     let inner = &raw[1..raw.len() - 1];
-    // Counting first keeps the common, escape-light text on a loop the compiler vectorises.
-    let backslashes: usize = inner
-        .chunks(255)
-        .map(|chunk| {
-            usize::from(
-                chunk
-                    .iter()
-                    .map(|byte| u8::from(*byte == b'\\'))
-                    .sum::<u8>(),
-            )
-        })
-        .sum();
-    if backslashes == 0 {
-        return Some(inner.len());
-    }
     let mut len = inner.len();
     let mut at = 0;
-    while let Some(byte) = inner.get(at) {
-        if *byte != b'\\' {
-            at += 1;
-            continue;
-        }
+    while let Some(skipped) = memchr::memchr(b'\\', inner.get(at..)?) {
+        at += skipped;
         match inner.get(at + 1)? {
             b'"' | b'\\' | b'n' | b't' | b'r' | b'b' | b'f' => {
                 len -= 1;

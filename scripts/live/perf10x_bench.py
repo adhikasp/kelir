@@ -311,7 +311,8 @@ def tui(b, exe, tag):
     frame = (time.perf_counter() - start) * 1e3
     pump(fd, 0.7)
     idle = memory(pid)
-    ticks = lambda: sum(int(x) for x in open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1].split()[11:13])
+    # The clock of another process: `/proc/PID/stat` only counts in steps of 10 ms.
+    cpu = lambda: time.clock_gettime((~pid << 3) | 2) * 1e3
     text = "Some **bold** words, `code` and a [link](https://example.com) in a line.\n\n- item one\n- item two\n\n"
     piece = 24
     total = (text * 1200)[: 100_000]
@@ -326,11 +327,11 @@ def tui(b, exe, tag):
                           {"choices": [{"delta": {}, "finish_reason": "stop"}]}, usage()]))
 
     b.provider.reset([], stream)
-    before = ticks()
+    before = cpu()
     os.write(fd, b"go\r")
     pump(fd, 30, until=b"THE-END")
     pump(fd, 0.3)
-    used = (ticks() - before) * 1000 / os.sysconf("SC_CLK_TCK")
+    used = cpu() - before
     after = memory(pid)
     stop(pid, fd)
     return {

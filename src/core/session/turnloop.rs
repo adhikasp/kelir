@@ -640,14 +640,12 @@ impl Session {
                 bash_calls += 1;
                 ctx.warm.prepare(ctx, bash_calls);
             }
-            if let crate::provider::stream::Delta::Text(text) = &delta {
+            if let crate::provider::stream::Delta::Text(text) = delta {
                 if crash_mid_stream {
                     crash_now("mid_stream");
                 }
                 if let Some(ui) = &ui {
-                    let _ = ui.send(crate::tui::View::Live(crate::tui::Live::Delta(
-                        text.clone(),
-                    )));
+                    let _ = ui.send(crate::tui::View::Live(crate::tui::Live::Delta(text)));
                 }
             }
         };

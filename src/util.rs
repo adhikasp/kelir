@@ -16,19 +16,21 @@ pub fn fnv1a64_hex(bytes: &[u8]) -> String {
 /// A fast 64-bit content hash: sixteen bytes a round, folded multiplication. It tells contents
 /// apart (request fingerprints, a log changed under a session); it is not cryptographic.
 pub fn hash64(bytes: &[u8]) -> u64 {
+    let mut hash = mix64(bytes.len() as u64, 0x9e37_79b9_7f4a_7c15);
+    let (words, _) = bytes.as_chunks::<8>();
+    let (pairs, _) = words.as_chunks::<2>();
+    for [low, high] in pairs {
+        hash = mix64(
+            hash ^ u64::from_le_bytes(*low),
+            u64::from_le_bytes(*high) ^ 0xa076_1d64_78bd_642f,
+        );
+    }
+    let rest = &bytes[pairs.len() * 16..];
     let word = |chunk: &[u8]| {
         let mut buffer = [0u8; 8];
         buffer[..chunk.len()].copy_from_slice(chunk);
         u64::from_le_bytes(buffer)
     };
-    let mut hash = mix64(bytes.len() as u64, 0x9e37_79b9_7f4a_7c15);
-    let (blocks, rest) = bytes.as_chunks::<16>();
-    for block in blocks {
-        hash = mix64(
-            hash ^ word(&block[..8]),
-            word(&block[8..]) ^ 0xa076_1d64_78bd_642f,
-        );
-    }
     if !rest.is_empty() {
         let (low, high) = rest.split_at(rest.len().min(8));
         hash = mix64(hash ^ word(low), word(high) ^ 0xe703_7ed1_a0b4_28db);
