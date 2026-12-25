@@ -290,7 +290,7 @@ impl Session {
             })?;
             self.gates_do(|gates, session| gates.flush_context(session));
         }
-        self.sync();
+        self.sync_soon();
         Ok(())
     }
 }

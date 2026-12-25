@@ -186,7 +186,7 @@ tempfile = "3"
 strip = true
 lto = true
 codegen-units = 1
-opt-level = "z"
+opt-level = 3
 # A panic in a tokio task ends the process instead of surfacing as a `JoinError`;
 # sessions are crash-durable, so that is the right behaviour for what ships.
 panic = "abort"

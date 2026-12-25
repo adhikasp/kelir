@@ -210,7 +210,7 @@ impl Session {
             }
             // Keep the last reply even when the turn eventually stops.
             self.run.final_text = text.clone();
-            self.sync();
+            self.sync_soon();
             // Test durability between the assistant event and tool execution.
             crash_at("usage");
 
@@ -498,13 +498,13 @@ impl Session {
                     // Not a wait: the retry is sent at once, so no countdown.
                     retry_in_ms: None,
                 })?;
-                self.sync();
+                self.sync_soon();
                 continue;
             }
             // The credential went stale: opencode rotates its own token, so the store may hold a fresh
             // one already. One re-read per request, then the request is sent again.
             if self.reread_credential(&error, &mut built, attempt, &mut reread) {
-                self.sync();
+                self.sync_soon();
                 continue;
             }
             // The provider refused the *body* for its size: the context is what it is made of, so a
@@ -579,7 +579,7 @@ impl Session {
                     if exhausted {
                         self.run.retryable_failure = true;
                     }
-                    self.sync();
+                    self.sync_soon();
                     return Ok(StreamEnd::Paused(PauseReport {
                         reason: PauseReason::Provider,
                         attempts: budget.attempts(),
@@ -589,7 +589,7 @@ impl Session {
                 }
                 Disposition::Wait(wait) => wait,
             };
-            self.sync();
+            self.sync_soon();
             budget.charge(wait);
             self.show_wait(error.status, wait, attempt);
             match self.wait_for(rx, wait, &mut inbox_open).await? {

@@ -1,10 +1,11 @@
 //! Log writer and reader: the append-only JSONL file.
 use serde::Serialize;
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::log::event::journal::Journal;
 use crate::log::event::*;
 
 mod framing;
@@ -96,7 +97,7 @@ impl LogEvent {
 /// can be reopened without rewriting history.
 pub struct EventLog {
     pub path: PathBuf,
-    pub file: File,
+    journal: Journal,
     /// The same file for reading: payloads of appended events are read back from it.
     source: Option<Arc<LogFile>>,
     next: Option<u64>,
@@ -142,7 +143,7 @@ impl EventLog {
         let file = OpenOptions::new().create(true).append(true).open(path)?;
         Ok(Self {
             path: path.to_path_buf(),
-            file,
+            journal: Journal::new(file),
             source: LogFile::open(path).ok().map(Arc::new),
             next: Some(next),
             ctx,
@@ -168,8 +169,7 @@ impl EventLog {
         }
         let mut line = serde_json::to_vec(&event)?;
         line.push(b'\n');
-        self.file.write_all(&line)?;
-        self.file.flush()?;
+        self.journal.write(&line)?;
         Ok(self.logged(&line).unwrap_or(event))
     }
 
@@ -187,8 +187,13 @@ impl EventLog {
 
     /// fsync the log (end of a batch; a crash loses at most the in-flight step).
     pub fn sync(&mut self) -> io::Result<()> {
-        self.file.flush()?;
-        self.file.sync_all()
+        self.journal.sync()
+    }
+
+    /// fsync the log a few milliseconds from now, on another thread. For a batch nothing outside
+    /// the log depends on yet; the next [`EventLog::sync`] still waits for all of it.
+    pub fn sync_soon(&mut self) {
+        self.journal.sync_soon();
     }
 }
 

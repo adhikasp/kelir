@@ -260,7 +260,8 @@ impl Session {
         for pending in self.scheduler.due(boundary) {
             self.apply_pending(pending, &mut applied).await?;
         }
-        self.sync();
+        // Nothing outside waits for these: a verb was made durable when it was acknowledged.
+        self.sync_soon();
         Ok(applied)
     }
 

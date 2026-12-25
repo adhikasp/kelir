@@ -203,7 +203,9 @@ impl Session {
         // the runtime is dropped with the hook task still queued and `turn_done` never fires.
         crate::features::notify::wait_outstanding(Duration::from_secs(5)).await;
         let _ = self.record(EventBody::SessionEnded { reason });
-        self.sync();
+        // Not waited for: the turn's end is on the disk already, and what a power cut could still take is
+        // only the note that the process left.
+        self.sync_soon();
         // The session is ending: the token it minted is no longer served by anything, so it must not stay on
         // disk for whoever comes next ( ).
         self.trust.retire();

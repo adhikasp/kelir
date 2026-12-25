@@ -206,7 +206,7 @@ impl Session {
                 gates.submit_task(session, prepared.task.clone(), "now")
             })?;
         }
-        session.sync();
+        session.sync_soon();
         Ok(session)
     }
 
@@ -357,7 +357,7 @@ impl Session {
         } else {
             self.continue_a_turn_that_ends_on_an_answer()?;
         }
-        self.sync();
+        self.sync_soon();
         Ok(())
     }
 }

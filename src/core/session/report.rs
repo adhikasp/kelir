@@ -209,6 +209,11 @@ impl Session {
         let _ = self.log.writer.sync();
     }
 
+    /// Have the batch on the disk in a few milliseconds, without holding up the step for it.
+    pub(crate) fn sync_soon(&mut self) {
+        self.log.writer.sync_soon();
+    }
+
     /// Tell the UI what happened. A closed UI is not an error: the session is
     /// the source of truth and keeps working headless.
     pub(crate) fn emit(&self, event: crate::tui::View) {

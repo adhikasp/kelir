@@ -349,7 +349,7 @@ impl Session {
                 }
             }
         }
-        self.sync();
+        self.sync_soon();
         // Now that the batch's results are all in the log, a promoted call's job can be recorded
         for dir in promoted {
             if let Some(status) = crate::features::bg::Status::read(

@@ -4,6 +4,7 @@
 //! A torn last line is tolerated on read (skipped and reported), never half-applied.
 
 pub mod decode;
+mod journal;
 pub mod log;
 pub mod payload;
 pub mod size;

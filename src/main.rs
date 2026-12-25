@@ -1,7 +1,7 @@
 use clap::Parser;
 use std::process::ExitCode;
 
-use kelir::main_cli::{Cli, Command, LsArgs};
+use kelir::main_cli::{Cli, Command, LsArgs, LsCommand};
 
 /// Windows: stop children (and their children) from inheriting this process's own
 /// stdout/stderr handles.
@@ -55,8 +55,7 @@ fn die_quietly_on_closed_stdout(command: Option<&Command>) {
 #[cfg(not(unix))]
 fn die_quietly_on_closed_stdout(_command: Option<&Command>) {}
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
     close_handle_inheritance();
     let cli = Cli::parse();
     die_quietly_on_closed_stdout(cli.command.as_ref());
@@ -65,11 +64,84 @@ async fn main() -> ExitCode {
     // is in flight" (both are `EX_TEMPFAIL`), and a job that re-execed itself on
     // every skip would never finish: the check is on the command, not the code.
     let interactive = matches!(cli.command, None | Some(Command::Tui(_)));
-    let code = run(cli).await;
+    let code = match Threads::of(cli.command.as_ref()) {
+        Threads::None => run_now(cli),
+        Threads::One => block_on(
+            tokio::runtime::Builder::new_current_thread().enable_all(),
+            run(cli),
+        ),
+        Threads::Few => block_on(
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(SESSION_WORKERS)
+                .enable_all(),
+            run(cli),
+        ),
+    };
     if interactive && code == kelir::core::session::EXIT_RESTART {
         return relaunch();
     }
     ExitCode::from(code)
+}
+
+/// Worker threads of a session: the turn on one, and one more, so that a write
+/// to disk or a long render does not hold up the socket. A session waits for
+/// the network and for its tools; more threads only cost memory and start time.
+const SESSION_WORKERS: usize = 2;
+
+/// What a command needs to run. Starting one thread per core takes longer than
+/// most of these commands do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Threads {
+    /// Reads files and prints: no runtime at all.
+    None,
+    /// Waits for one thing at a time: a runtime on this thread.
+    One,
+    /// A session: the turn, its socket and its tools at the same time.
+    Few,
+}
+
+impl Threads {
+    const fn of(command: Option<&Command>) -> Self {
+        match command {
+            Some(
+                Command::Observe(_)
+                | Command::Doctor(_)
+                | Command::Docs(_)
+                | Command::Replay(_)
+                | Command::GateGuard(_)
+                | Command::Ls(LsArgs {
+                    command: Some(_), ..
+                }),
+            ) => Self::None,
+            Some(
+                Command::Ctl(_)
+                | Command::Peer(_)
+                | Command::Attach(_)
+                | Command::Bg(_)
+                | Command::Mcp(_)
+                | Command::Brief(_)
+                | Command::Ls(_)
+                | Command::Kill(_)
+                | Command::Auth(_)
+                | Command::Models(_)
+                | Command::BgShim(_),
+            ) => Self::One,
+            _ => Self::Few,
+        }
+    }
+}
+
+fn block_on(
+    builder: &mut tokio::runtime::Builder,
+    command: impl std::future::Future<Output = u8>,
+) -> u8 {
+    match builder.build() {
+        Ok(runtime) => runtime.block_on(command),
+        Err(error) => {
+            eprintln!("kelir: cannot start: {error}");
+            1
+        }
+    }
 }
 
 /// Start a fresh `kelir` in this process's place, with the same arguments minus
@@ -132,6 +204,30 @@ fn without_resume(args: &[std::ffi::OsString]) -> Vec<std::ffi::OsString> {
     out
 }
 
+/// The commands of [`Threads::None`].
+fn run_now(cli: Cli) -> u8 {
+    match cli.command {
+        Some(Command::Observe(args)) => kelir::ipc::observe::cli(&args),
+        Some(Command::Ls(LsArgs {
+            command: Some(command),
+            ..
+        })) => match command {
+            LsCommand::Sessions(a) => kelir::features::names::sessions_ls(&a),
+            LsCommand::Rename(a) => kelir::features::names::sessions_rename(&a),
+            LsCommand::Forget(a) => kelir::features::names::sessions_forget(&a),
+        },
+        Some(Command::Doctor(args)) => kelir::ipc::doctor::doctor(args),
+        Some(Command::Docs(args)) => kelir::docs::cli(&args),
+        Some(Command::Replay(args)) => kelir::ipc::replay::replay(&args),
+        #[cfg(unix)]
+        Some(Command::GateGuard(args)) => {
+            kelir::features::gates::reap::guard_main(args.parent, args.group, &args.token, args.ttl)
+        }
+        _ => 0,
+    }
+}
+
+/// Every other command.
 async fn run(cli: Cli) -> u8 {
     match cli.command {
         Some(Command::Run(args)) => kelir::core::session::run(args).await,
@@ -141,29 +237,10 @@ async fn run(cli: Cli) -> u8 {
         Some(Command::Peer(args)) => kelir::ipc::peer::peer(args).await,
         Some(Command::Attach(args)) => kelir::ipc::attach::run(args).await,
         Some(Command::View(args)) => kelir::core::session::view(args).await,
-        Some(Command::Observe(args)) => kelir::ipc::observe::cli(&args),
         Some(Command::Bg(args)) => kelir::features::bg::cli(args.command).await,
         Some(Command::Mcp(args)) => kelir::features::mcp::cli::run(args.words).await,
         Some(Command::Brief(args)) => kelir::features::children::cli::brief(args).await,
-        Some(Command::Ls(LsArgs { command, json, all })) => match command {
-            Some(kelir::main_cli::LsCommand::Sessions(a)) => {
-                kelir::features::names::sessions_ls(&a)
-            }
-            Some(kelir::main_cli::LsCommand::Rename(a)) => {
-                kelir::features::names::sessions_rename(&a)
-            }
-            Some(kelir::main_cli::LsCommand::Forget(a)) => {
-                kelir::features::names::sessions_forget(&a)
-            }
-            None => {
-                kelir::features::children::cli::ls(kelir::main_cli::LsArgs {
-                    command: None,
-                    json,
-                    all,
-                })
-                .await
-            }
-        },
+        Some(Command::Ls(args)) => kelir::features::children::cli::ls(args).await,
         Some(Command::Kill(args)) => kelir::features::children::cli::kill(args).await,
         Some(Command::Channel(args)) => kelir::features::channel::run(args).await,
         Some(Command::ChildHost) => kelir::core::session::child_host().await,
@@ -195,17 +272,16 @@ async fn run(cli: Cli) -> u8 {
                 }
             }
         }
-        Some(Command::Doctor(args)) => kelir::ipc::doctor::doctor(args),
         Some(Command::Models(args)) => kelir::ipc::models::models(args).await,
-        Some(Command::Docs(args)) => kelir::docs::cli(&args),
-        Some(Command::Replay(args)) => kelir::ipc::replay::replay(&args),
         Some(Command::BgShim(args)) => kelir::features::bg::shim_main(args).await,
-        #[cfg(unix)]
-        Some(Command::GateGuard(args)) => {
-            kelir::features::gates::reap::guard_main(args.parent, args.group, &args.token, args.ttl)
-        }
-        #[cfg(not(unix))]
-        Some(Command::GateGuard(_)) => 0,
+        // Taken by `run_now`.
+        Some(
+            Command::Observe(_)
+            | Command::Doctor(_)
+            | Command::Docs(_)
+            | Command::Replay(_)
+            | Command::GateGuard(_),
+        ) => 0,
         // `kelir` with no subcommand is the interactive session.
         None => kelir::core::session::tui(cli.tui).await,
     }

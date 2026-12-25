@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::sys::atomic::{Published, publish_new, write_atomic};
+use crate::sys::atomic::{Published, publish_new, write_atomic, write_atomic_volatile};
 
 pub const MAX_LEN: usize = 64;
 pub const OWNER_FILE: &str = "owner";
@@ -243,7 +243,7 @@ pub fn write_owner(dir: &Path) {
         "pid": pid,
         "start": crate::features::children::start_ms(pid),
     });
-    let _ = write_atomic(&dir.join(OWNER_FILE), body.to_string().as_bytes());
+    let _ = write_atomic_volatile(&dir.join(OWNER_FILE), body.to_string().as_bytes());
 }
 
 pub fn release_owner(dir: &Path) {
