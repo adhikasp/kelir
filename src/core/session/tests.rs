@@ -36,8 +36,8 @@ fn gate_ctx_offers_the_machine_config_dir() {
 fn a_step_request_is_built_from_the_current_model() {
     let session = test_session("second/model");
     assert_eq!(
-        session.logged_step_request().unwrap().body["model"],
-        "second/model"
+        session.logged_step_request().unwrap().body.get("model"),
+        Some(&serde_json::json!("second/model"))
     );
 }
 

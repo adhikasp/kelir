@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use crate::log::event::{EventBody, LogEvent};
-use crate::provider::chat::{ChatMessage, ToolCall};
+use crate::provider::chat::{ApiToolCall, ChatMessage, Text};
 
 #[derive(Debug, Clone, Default)]
 pub struct Folded {
@@ -139,10 +139,11 @@ pub fn fold_with_budget(
         match candidate {
             policy::Render::Summary(index) => {
                 if let EventBody::Compacted { summary, .. } = rules[index].body {
-                    let text = summary.resolve_text(session_dir)?;
-                    folded
-                        .messages
-                        .push(ChatMessage::user(&compaction_message(&text)));
+                    folded.messages.push(ChatMessage::user(Text::of(
+                        summary,
+                        COMPACTION_HEAD,
+                        session_dir,
+                    )?));
                 }
             }
             policy::Render::Pin { slot, .. } | policy::Render::Tail { slot, .. } => {
@@ -168,11 +169,9 @@ pub fn range_events(events: &[LogEvent], through_seq: u64) -> Vec<LogEvent> {
         .collect()
 }
 
-/// How a compaction's summary reaches the model: one user message at the head
-/// of the retained conversation. The pins follow it, verbatim.
-pub fn compaction_message(summary: &str) -> String {
-    format!("[kelir compacted the earlier conversation]\n\n{summary}")
-}
+/// What a compaction's summary follows, in one user message at the head of the retained
+/// conversation. The pins come after it, verbatim.
+pub const COMPACTION_HEAD: &str = "[kelir compacted the earlier conversation]\n\n";
 
 /// Which attachment events still go as pixels: the newest ones whose bytes fit the budget. An image
 /// that does not fit is rendered as a line naming the file, which is the same pointer `kelir view`
@@ -216,7 +215,7 @@ fn render(
         EventBody::User { text, .. } => {
             folded
                 .messages
-                .push(ChatMessage::user(&text.resolve_text(session_dir)?));
+                .push(ChatMessage::user(Text::of(text, "", session_dir)?));
         }
         EventBody::Source {
             kind,
@@ -231,7 +230,7 @@ fn render(
                     // Its bytes are older than the budget allows, so the request carries the pointer
                     // instead of the pixels: the model can `kelir view` it again when it needs it.
                     folded.image_notes += 1;
-                    folded.messages.push(ChatMessage::user(&format!(
+                    folded.messages.push(ChatMessage::user(format!(
                         "[source: attachment {rel}] shown earlier; open it again with `kelir view {rel}` \
                          if you need to look"
                     )));
@@ -249,18 +248,16 @@ fn render(
                     "",
                     vec![crate::provider::chat::ImagePart {
                         mime: mime.to_string(),
-                        data_url: crate::features::attachments::data_url(mime, &bytes),
+                        data_url: crate::features::attachments::data_url(mime, &bytes).into(),
                     }],
                 ));
                 return Ok(());
             }
-            let body = match text {
-                Some(text) => text.resolve_text(session_dir)?,
-                None => path.clone().unwrap_or_default(),
-            };
-            folded.messages.push(ChatMessage::user(&format!(
-                "[source: {kind} {name}]\n{body}"
-            )));
+            let head = format!("[source: {kind} {name}]\n");
+            folded.messages.push(ChatMessage::user(match text {
+                Some(text) => Text::of(text, &head, session_dir)?,
+                None => Text::Owned(head + path.as_deref().unwrap_or_default()),
+            }));
         }
         EventBody::Assistant {
             text,
@@ -268,35 +265,31 @@ fn render(
             tool_calls,
             ..
         } => {
-            let text = text.resolve_text(session_dir)?;
+            let text = Text::of(text, "", session_dir)?;
+            if text.is_empty() && tool_calls.is_empty() {
+                return Ok(());
+            }
             let reasoning = match reasoning {
-                Some(reasoning) => reasoning.resolve_text(session_dir)?,
-                None => String::new(),
+                Some(reasoning) => Text::of(reasoning, "", session_dir)?,
+                None => Text::Owned(String::new()),
             };
             let mut calls = Vec::with_capacity(tool_calls.len());
             for call in tool_calls {
-                calls.push(ToolCall {
+                calls.push(ApiToolCall {
                     id: call.id.clone(),
                     name: call.name.clone(),
-                    args: call.args.resolve(session_dir)?,
+                    arguments: Text::arguments(&call.args, session_dir)?,
                 });
-            }
-            if text.is_empty() && calls.is_empty() {
-                return Ok(());
             }
             folded
                 .messages
-                .push(ChatMessage::assistant(&text, &calls).with_reasoning(&reasoning));
+                .push(ChatMessage::assistant(text, calls).with_reasoning(reasoning));
         }
-        EventBody::CallSettled(settle) if settle.kind == "tool" && settle.result.is_some() => {
-            folded.messages.push(ChatMessage::tool(
-                &settle.id,
-                &settle
-                    .result
-                    .as_ref()
-                    .expect("checked above")
-                    .resolve_text(session_dir)?,
-            ));
+        EventBody::CallSettled(settle) if settle.kind == "tool" => {
+            if let Some(result) = &settle.result {
+                let text = Text::of(result, "", session_dir)?;
+                folded.messages.push(ChatMessage::tool(&settle.id, text));
+            }
         }
         _ => {}
     }
@@ -404,16 +397,16 @@ mod tests {
         assert_eq!(folded.system, "SYS");
         let messages = folded.request_messages();
         assert_eq!(messages[0].role, "system");
-        assert_eq!(messages[0].content.as_deref(), Some("SYS"));
+        assert_eq!(messages[0].text().as_deref(), Some("SYS"));
         assert_eq!(messages[1].role, "user");
         assert_eq!(messages[2].role, "assistant");
         assert!(messages[2].content.is_none());
-        assert_eq!(messages[2].tool_calls.as_ref().unwrap()[0].id, "c1");
+        assert_eq!(messages[2].tool_calls[0].id, "c1");
         assert_eq!(messages[3].role, "tool");
         assert_eq!(messages[3].tool_call_id.as_deref(), Some("c1"));
-        assert_eq!(messages[3].content.as_deref(), Some("hi\n"));
+        assert_eq!(messages[3].text().as_deref(), Some("hi\n"));
         assert_eq!(messages[4].role, "assistant");
-        assert_eq!(messages[4].content.as_deref(), Some("done"));
+        assert_eq!(messages[4].text().as_deref(), Some("done"));
     }
 
     #[test]
@@ -453,7 +446,7 @@ mod tests {
         let folded = fold(&events, Path::new("")).unwrap();
         let last = folded.messages.last().unwrap();
         assert_eq!(last.role, "user");
-        let content = last.content.as_deref().unwrap();
+        let content = last.text().unwrap();
         assert!(content.contains("[source: hint hint.md]"));
         assert!(content.contains("consider rg"));
     }
@@ -501,7 +494,7 @@ mod tests {
                 .starts_with("data:image/png;base64,")
         );
         // The wire form is the list of parts, and it has no `images` field.
-        let wire = last.to_wire();
+        let wire = last.to_wire().unwrap();
         assert!(wire["content"].is_array(), "{wire}");
         assert_eq!(wire["content"][0]["type"], "image_url");
         assert!(wire.get("images").is_none(), "{wire}");
@@ -510,10 +503,10 @@ mod tests {
         let earlier = folded
             .messages
             .iter()
-            .find(|message| message.content.as_deref() == Some("what is in this?"))
+            .find(|message| message.text().as_deref() == Some("what is in this?"))
             .expect("the earlier user message");
         assert!(
-            earlier.to_wire()["content"].is_string(),
+            earlier.to_wire().unwrap()["content"].is_string(),
             "an earlier message stays a plain string"
         );
         assert!(earlier.images.is_empty());
@@ -562,8 +555,8 @@ mod tests {
         let replayed = fold_with_budget(&shuffled, &dir, 8_000).unwrap();
         assert_eq!(replayed.image_notes, folded.image_notes);
         assert_eq!(
-            serde_json::to_value(replayed.request_messages()).unwrap(),
-            serde_json::to_value(folded.request_messages()).unwrap(),
+            replayed.request_messages(),
+            folded.request_messages(),
             "image selection must depend on journal sequence, not input slice order",
         );
 
@@ -577,7 +570,7 @@ mod tests {
             .messages
             .iter()
             .find_map(|message| {
-                let text = message.content.as_deref()?;
+                let text = message.text()?;
                 text.contains("kelir view").then_some(text)
             })
             .expect("the oldest image folded as a pointer");
@@ -585,10 +578,7 @@ mod tests {
         assert!(note.contains("kelir view attachments/1-shot.png"), "{note}");
         // The same log folds to the same bytes: nothing depends on the request history.
         let again = fold_with_budget(&events, &dir, 8_000).unwrap();
-        assert_eq!(
-            serde_json::to_vec(&folded.request_messages()).unwrap(),
-            serde_json::to_vec(&again.request_messages()).unwrap()
-        );
+        assert_eq!(folded.request_messages(), again.request_messages());
         // The default budget keeps three ordinary screenshots as pixels.
         assert_eq!(fold(&events, &dir).unwrap().image_notes, 0);
     }
@@ -647,10 +637,7 @@ mod tests {
 
         let inline = fold(&inline_log, &dir).unwrap();
         let spilled = fold(&spilled_log, &dir).unwrap();
-        assert_eq!(
-            serde_json::to_vec(&inline.request_messages()).unwrap(),
-            serde_json::to_vec(&spilled.request_messages()).unwrap()
-        );
+        assert_eq!(inline.request_messages(), spilled.request_messages());
         // The log line stays small even though the call is 20 KB.
         assert!(serde_json::to_string(&spilled_log[2]).unwrap().len() < 2_000);
     }
@@ -741,7 +728,7 @@ mod tests {
         folded
             .messages
             .iter()
-            .map(|message| message.content.clone().unwrap_or_default())
+            .map(|message| message.text().unwrap_or_default())
             .collect()
     }
 
@@ -841,9 +828,9 @@ mod tests {
         assert_eq!(
             texts(&fold(&events, Path::new("")).unwrap()),
             [
-                compaction_message("small"),
+                format!("{COMPACTION_HEAD}small"),
                 "original task".to_string(),
-                compaction_message("large"),
+                format!("{COMPACTION_HEAD}large"),
                 "human note".to_string(),
                 "tail one".to_string(),
                 "tail two".to_string(),
@@ -864,7 +851,7 @@ mod tests {
         assert_eq!(
             texts(&fold(&events, Path::new("")).unwrap()),
             [
-                compaction_message("earlier"),
+                format!("{COMPACTION_HEAD}earlier"),
                 "keep this old pin".into(),
                 "first raw message".into(),
                 "late raw message".into(),

@@ -4,6 +4,7 @@
 //! Neither ever gets `provider.order` (it would undo stickiness).
 //! `stream_options.include_usage` is on by default so cache hits can be measured.
 
+pub mod body;
 pub mod chat;
 pub mod governor;
 pub mod keys;
@@ -20,6 +21,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::config::{ProviderConfig, ProviderKind};
+use crate::provider::body::{Body, Rope};
 use crate::provider::chat::ChatMessage;
 use crate::provider::stream::{Assembler, Delta};
 use crate::{VERSION, provider::sse::SseParser};
@@ -29,16 +31,14 @@ use crate::{VERSION, provider::sse::SseParser};
 pub struct BuiltRequest {
     pub url: String,
     pub headers: Vec<(String, String)>,
-    pub body: Value,
+    pub body: Body,
 }
 
 impl BuiltRequest {
     /// The same request without one body field: what a retry sends when the provider answered 400 *because*
     pub fn without_field(&self, field: &str) -> BuiltRequest {
         let mut body = self.body.clone();
-        if let Some(object) = body.as_object_mut() {
-            object.remove(field);
-        }
+        body.remove(field);
         BuiltRequest {
             url: self.url.clone(),
             headers: self.headers.clone(),
@@ -273,50 +273,43 @@ pub fn build_request(
         };
     }
 
-    // A message that carries images puts them in `content` as a list of parts; every other message
-    // serialises exactly as before, so a request without images is byte-identical to what it was
     let reasoning_key = cfg
         .reasoning_field
         .as_deref()
         .unwrap_or("reasoning_content");
-    let wire: Vec<Value> = messages
-        .iter()
-        .map(|message| {
-            let mut value = message.to_wire();
-            if let Some(reasoning) = message.reasoning.as_ref().filter(|_| cfg.send_reasoning) {
-                value[reasoning_key] = Value::String(reasoning.clone());
-            }
-            value
-        })
-        .collect();
-    let mut body = json!({
-        "model": model,
-        "messages": wire,
-        "stream": true,
-    });
+    let mut list = Rope::default();
+    for message in messages {
+        if !list.is_empty() {
+            list.raw(",");
+        }
+        message.write(&mut list, cfg.send_reasoning.then_some(reasoning_key));
+    }
+    let mut body = Body::new("messages", Vec::new(), list);
+    body.set("model", json!(model));
+    body.set("stream", json!(true));
     if !tools.is_empty() {
-        body["tools"] = Value::Array(tools.to_vec());
+        body.set("tools", Value::Array(tools.to_vec()));
     }
     if parallel_calls && cfg.kind == ProviderKind::OpenRouter {
-        body["parallel_tool_calls"] = Value::Bool(true);
+        body.set("parallel_tool_calls", json!(true));
     }
     if cfg.include_stream_usage {
-        body["stream_options"] = json!({"include_usage": true});
+        body.set("stream_options", json!({"include_usage": true}));
     }
     // Hidden reasoning is asked for explicitly.
     if let Some(effort) = cfg.reasoning_effort.as_deref().filter(|e| !e.is_empty()) {
-        body["reasoning_effort"] = Value::String(effort.to_string());
+        body.set("reasoning_effort", json!(effort));
     }
     if cfg.kind == ProviderKind::OpenRouter {
-        body["session_id"] = Value::String(session_id.to_string());
+        body.set("session_id", json!(session_id));
         // OpenRouter only includes its billed amount when usage reporting is requested.
-        body["usage"] = json!({"include": true});
+        body.set("usage", json!({"include": true}));
         if needs_explicit_cache_control(model) {
             let mut cache = json!({"type": "ephemeral"});
             if let Some(ttl) = cache_ttl {
                 cache["ttl"] = Value::String(ttl.to_string());
             }
-            body["cache_control"] = cache;
+            body.set("cache_control", cache);
         }
     }
 
@@ -324,6 +317,27 @@ pub fn build_request(
         url: chat_completions_url(&cfg.base_url),
         headers,
         body,
+    }
+}
+
+/// Send `body`. A large one is read from the session log while it goes out, which the HTTP client
+/// cannot do a second time, so a redirect that wants the body again gets it from memory.
+async fn send(
+    builder: reqwest::RequestBuilder,
+    body: &Body,
+) -> Result<reqwest::Response, ProviderError> {
+    let unreadable =
+        |error| ProviderError::new(format!("cannot build the request: {error}"), false);
+    let failed = |error| ProviderError::transport(format!("request failed: {error}"));
+    let again = builder.try_clone();
+    let (http, once) = body.to_http().map_err(unreadable)?;
+    let response = builder.body(http).send().await.map_err(failed)?;
+    match again {
+        Some(again) if once && matches!(response.status().as_u16(), 307 | 308) => {
+            let bytes = body.to_bytes().map_err(unreadable)?;
+            again.body(bytes).send().await.map_err(failed)
+        }
+        _ => Ok(response),
     }
 }
 
@@ -561,11 +575,14 @@ impl Client {
                 builder = builder.header(name.as_str(), value.as_str());
             }
         }
-        let response = builder
-            .json(&request.body)
-            .send()
-            .await
-            .map_err(|error| ProviderError::transport(format!("request failed: {error}")))?;
+        if !request
+            .headers
+            .iter()
+            .any(|(name, _)| !is_chatgpt && name.eq_ignore_ascii_case("content-type"))
+        {
+            builder = builder.header("content-type", "application/json");
+        }
+        let response = send(builder, &request.body).await?;
 
         let status = response.status();
         if !status.is_success() {
@@ -776,19 +793,34 @@ mod tests {
             args: json!({"command": "ls"}),
         };
         let mut messages = conversation();
-        messages.push(ChatMessage::assistant("", &[call]).with_reasoning("look first"));
+        messages
+            .push(ChatMessage::assistant("", vec![(&call).into()]).with_reasoning("look first"));
         messages.push(ChatMessage::tool("c1", "a.txt"));
         let mut cfg = openrouter();
         let off = build_request(&cfg, "s", "m", &messages, &[], None, false);
-        assert!(off.body["messages"][2].get("reasoning_content").is_none());
+        assert!(
+            off.body.to_value().unwrap()["messages"][2]
+                .get("reasoning_content")
+                .is_none()
+        );
         cfg.send_reasoning = true;
         let on = build_request(&cfg, "s", "m", &messages, &[], None, false);
-        assert_eq!(on.body["messages"][2]["reasoning_content"], "look first");
+        assert_eq!(
+            on.body.to_value().unwrap()["messages"][2]["reasoning_content"],
+            "look first"
+        );
         // Only the turn that had reasoning carries it.
-        assert!(on.body["messages"][3].get("reasoning_content").is_none());
+        assert!(
+            on.body.to_value().unwrap()["messages"][3]
+                .get("reasoning_content")
+                .is_none()
+        );
         cfg.reasoning_field = Some("reasoning".into());
         let named = build_request(&cfg, "s", "m", &messages, &[], None, false);
-        assert_eq!(named.body["messages"][2]["reasoning"], "look first");
+        assert_eq!(
+            named.body.to_value().unwrap()["messages"][2]["reasoning"],
+            "look first"
+        );
     }
 
     #[test]
@@ -802,10 +834,13 @@ mod tests {
             None,
             false,
         );
-        assert_eq!(request.body["session_id"], "ses_01ABC");
-        assert_eq!(request.body["stream"], true);
-        assert_eq!(request.body["stream_options"]["include_usage"], true);
-        assert_eq!(request.body["usage"]["include"], true);
+        assert_eq!(request.body.to_value().unwrap()["session_id"], "ses_01ABC");
+        assert_eq!(request.body.to_value().unwrap()["stream"], true);
+        assert_eq!(
+            request.body.to_value().unwrap()["stream_options"]["include_usage"],
+            true
+        );
+        assert_eq!(request.body.to_value().unwrap()["usage"]["include"], true);
         assert!(header(&request, "x-opencode-session").is_none());
         assert!(request.body.get("provider").is_none());
         assert_eq!(request.url, "https://openrouter.ai/api/v1/chat/completions");
@@ -854,7 +889,7 @@ mod tests {
                 false,
             );
             assert_eq!(
-                request.body["cache_control"],
+                request.body.to_value().unwrap()["cache_control"],
                 json!({"type": "ephemeral"}),
                 "{model}"
             );
@@ -910,24 +945,33 @@ mod tests {
         let mut messages = vec![ChatMessage::system("sys"), ChatMessage::user("task")];
 
         let step_one = build_request(&openrouter(), "s", "m", &messages, &tools, None, false);
-        let first_prefix = step_one.body["messages"].as_array().unwrap().clone();
+        let first_prefix = step_one.body.to_value().unwrap()["messages"]
+            .as_array()
+            .unwrap()
+            .clone();
 
         let call = ToolCall {
             id: "call_1".into(),
             name: "bash".into(),
             args: json!({"command": "ls"}),
         };
-        messages.push(ChatMessage::assistant("", std::slice::from_ref(&call)));
+        messages.push(ChatMessage::assistant("", vec![(&call).into()]));
         messages.push(ChatMessage::tool("call_1", "a.txt"));
-        messages.push(ChatMessage::assistant("done", &[]));
+        messages.push(ChatMessage::assistant("done", Vec::new()));
 
         let step_two = build_request(&openrouter(), "s", "m", &messages, &tools, None, false);
-        let second = step_two.body["messages"].as_array().unwrap().clone();
+        let second = step_two.body.to_value().unwrap()["messages"]
+            .as_array()
+            .unwrap()
+            .clone();
 
         assert_eq!(second.len(), first_prefix.len() + 3);
         assert_eq!(&second[..first_prefix.len()], first_prefix.as_slice());
         // Tools are frozen too: byte-identical from step to step.
-        assert_eq!(step_one.body["tools"], step_two.body["tools"]);
+        assert_eq!(
+            step_one.body.to_value().unwrap()["tools"],
+            step_two.body.to_value().unwrap()["tools"]
+        );
     }
 
     #[test]
@@ -969,7 +1013,10 @@ mod tests {
         );
         assert!(off.body.get("parallel_tool_calls").is_none());
         let on = build_request(&openrouter(), "s", "m", &conversation(), &tools, None, true);
-        assert_eq!(on.body["parallel_tool_calls"], json!(true));
+        assert_eq!(
+            on.body.to_value().unwrap()["parallel_tool_calls"],
+            json!(true)
+        );
         // Go does not document the field, so it is not guessed at.
         let go_on = build_request(&go(), "s", "m", &conversation(), &tools, None, true);
         assert!(go_on.body.get("parallel_tool_calls").is_none());

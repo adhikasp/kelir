@@ -147,7 +147,8 @@ impl LogSlice {
         if self.string {
             Ok(serde_json::from_slice(&raw)?)
         } else {
-            String::from_utf8(raw).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+            String::from_utf8(raw)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
         }
     }
 
@@ -260,7 +261,14 @@ fn decoded_len(raw: &[u8]) -> Option<usize> {
     // Counting first keeps the common, escape-light text on a loop the compiler vectorises.
     let backslashes: usize = inner
         .chunks(255)
-        .map(|chunk| usize::from(chunk.iter().map(|byte| u8::from(*byte == b'\\')).sum::<u8>()))
+        .map(|chunk| {
+            usize::from(
+                chunk
+                    .iter()
+                    .map(|byte| u8::from(*byte == b'\\'))
+                    .sum::<u8>(),
+            )
+        })
         .sum();
     if backslashes == 0 {
         return Some(inner.len());
@@ -305,7 +313,13 @@ mod tests {
     #[test]
     fn decoded_length_matches_serde_for_everything_serde_writes() {
         let controls: String = (0u8..=0x7f).map(char::from).collect();
-        for text in ["", "plain", "é 漢字 \u{2028}", "\\\\\"\n\t", controls.as_str()] {
+        for text in [
+            "",
+            "plain",
+            "é 漢字 \u{2028}",
+            "\\\\\"\n\t",
+            controls.as_str(),
+        ] {
             let raw = serde_json::to_string(text).unwrap();
             assert_eq!(decoded_len(raw.as_bytes()), Some(text.len()), "{raw}");
         }
@@ -313,7 +327,13 @@ mod tests {
 
     #[test]
     fn a_string_serde_would_write_differently_is_not_sliced() {
-        for raw in [r#""\/""#, r#""\u0041""#, r#""\u000a""#, r#""\u001F""#, r#""\ud83d\ude00""#] {
+        for raw in [
+            r#""\/""#,
+            r#""\u0041""#,
+            r#""\u000a""#,
+            r#""\u001F""#,
+            r#""\ud83d\ude00""#,
+        ] {
             assert_eq!(decoded_len(raw.as_bytes()), None, "{raw}");
         }
     }

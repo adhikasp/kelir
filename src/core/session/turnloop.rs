@@ -152,15 +152,15 @@ impl Session {
             self.refresh_expiring_key();
 
             let request = self.logged_step_request()?;
-            let request_text = serde_json::to_string(&request.body).unwrap_or_default();
+            let (request_bytes, request_hash) = request.body.measure();
             // Compaction needs actual wire bytes, especially for images.
-            self.compact.last_request_bytes = Some(request_text.len() as u64);
+            self.compact.last_request_bytes = Some(request_bytes);
             let step = journal_step;
             self.record(EventBody::StepStarted {
                 step,
                 provider: self.provider.provider_name.clone(),
                 model: self.provider.model.clone(),
-                request_hash: crate::util::fnv1a64_hex(request_text.as_bytes()),
+                request_hash,
             })?;
             self.run.step = step;
 

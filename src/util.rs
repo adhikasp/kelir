@@ -24,7 +24,10 @@ pub fn hash64(bytes: &[u8]) -> u64 {
     let mut hash = mix64(bytes.len() as u64, 0x9e37_79b9_7f4a_7c15);
     let (blocks, rest) = bytes.as_chunks::<16>();
     for block in blocks {
-        hash = mix64(hash ^ word(&block[..8]), word(&block[8..]) ^ 0xa076_1d64_78bd_642f);
+        hash = mix64(
+            hash ^ word(&block[..8]),
+            word(&block[8..]) ^ 0xa076_1d64_78bd_642f,
+        );
     }
     if !rest.is_empty() {
         let (low, high) = rest.split_at(rest.len().min(8));

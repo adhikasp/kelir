@@ -25,7 +25,7 @@ impl Session {
             return Ok(());
         }
         let folded = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
-        if folded.messages.last().map(|message| message.role.as_str()) != Some("assistant") {
+        if folded.messages.last().map(|message| message.role) != Some("assistant") {
             return Ok(());
         }
         self.record(EventBody::User {
