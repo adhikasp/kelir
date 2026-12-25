@@ -45,15 +45,20 @@ fn output_handles(path: &Path) -> std::io::Result<(std::fs::File, std::fs::File)
 /// `kelir bg-shim`: spawn the command, write the status file, and stay alive
 /// until the command exits (or the tree is killed).
 pub async fn shim_main(args: BgShimArgs) -> u8 {
-    // `--dir` is the root (`calls/` or the global `bg/`); this job owns exactly one
-    // directory below it. All of this shim's files go there and nowhere else.
-    let dir = args.dir.clone();
-    let job_dir = job_dir(&dir, &args.id);
     // The shim holds the session token for as long as the job lives: close the process to its own
     // user's ordinary memory reads (Windows; on Unix `/proc/<pid>/mem` is closed to a sibling).
     if let Err(error) = harden_process() {
         eprintln!("kelir bg-shim: {error}");
     }
+    run_shim(args, None).await
+}
+
+/// The shim's work. `ready` is a process that already waits in its scope to run the command.
+pub(super) async fn run_shim(args: BgShimArgs, ready: Option<Ready>) -> u8 {
+    // `--dir` is the root (`calls/` or the global `bg/`); this job owns exactly one
+    // directory below it. All of this shim's files go there and nowhere else.
+    let dir = args.dir.clone();
+    let job_dir = job_dir(&dir, &args.id);
     if let Err(error) = std::fs::create_dir_all(&job_dir) {
         eprintln!(
             "kelir bg-shim: cannot create {}: {error}",
@@ -164,6 +169,39 @@ pub async fn shim_main(args: BgShimArgs) -> u8 {
             status.cmd_path = Some(path_string(path));
         }
     }
+    // A bash call's children must find `kelir bg` and their own call id. A session job's
+    // root is `<session>/calls/`; a session-less job gets the dir explicitly from its launcher.
+    let environment = |command: &mut tokio::process::Command| {
+        if let Some(session_dir) = args.session_dir.as_deref().or_else(|| args.dir.parent()) {
+            command.env("KELIR_SESSION_DIR", session_dir);
+        }
+        if let Ok(binary) = crate::util::self_binary() {
+            // The same binary this shim is: `kelir bg run` inside a call works even
+            // when kelir is not on PATH.
+            command.env("KELIR_BIN", binary);
+        }
+        // The model's tools do not get the provider's keys: the shim and the
+        // session keep them, a command that needs one says so in its own command.
+        for name in crate::provider::keys::PROVIDER_KEY_ENVS {
+            command.env_remove(name);
+        }
+        if let Some(call) = &args.call {
+            command.env("KELIR_CALL_ID", call);
+        }
+        if let Some(sock) = &args.sock {
+            command.env("KELIR_SOCK", sock);
+        }
+    };
+    // A process already waiting in its scope only has to be told what to run.
+    let started = match ready {
+        Some(ready) => {
+            let mut command = crate::sys::runner::tokio_command(&argv[0]);
+            command.args(&program_args);
+            environment(&mut command);
+            ready.start(command.as_std(), &args.out).await
+        }
+        None => None,
+    };
     // On Linux with a user systemd manager this puts just the command tree in a
     // transient memory-limited scope; systemd-oomd then kills that scope and not
     // the whole `app.slice`, while the shim stays alive to write the status.
@@ -174,27 +212,7 @@ pub async fn shim_main(args: BgShimArgs) -> u8 {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::from(out_file))
         .stderr(std::process::Stdio::from(out_for_err));
-    // A bash call's children must find `kelir bg` and their own call id. A session job's
-    // root is `<session>/calls/`; a session-less job gets the dir explicitly from its launcher.
-    if let Some(session_dir) = args.session_dir.as_deref().or_else(|| args.dir.parent()) {
-        command.env("KELIR_SESSION_DIR", session_dir);
-    }
-    if let Ok(binary) = crate::util::self_binary() {
-        // The same binary this shim is: `kelir bg run` inside a call works even
-        // when kelir is not on PATH.
-        command.env("KELIR_BIN", binary);
-    }
-    // The model's tools do not get the provider's keys: the shim and the
-    // session keep them, a command that needs one says so in its own command.
-    for name in crate::provider::keys::PROVIDER_KEY_ENVS {
-        command.env_remove(name);
-    }
-    if let Some(call) = &args.call {
-        command.env("KELIR_CALL_ID", call);
-    }
-    if let Some(sock) = &args.sock {
-        command.env("KELIR_SOCK", sock);
-    }
+    environment(&mut command);
     // `KELIR_TOKEN` is not copied here: the shim was started with it in its own environment and the
     // command inherits that environment, so the token is never in an argv and never written to a status
     #[cfg(windows)]
@@ -205,7 +223,11 @@ pub async fn shim_main(args: BgShimArgs) -> u8 {
                 | crate::sys::proc::win::CREATE_NEW_PROCESS_GROUP,
         );
     }
-    let mut child = match command.spawn() {
+    let spawned = match started {
+        Some(child) => Ok(child),
+        None => command.spawn(),
+    };
+    let mut child = match spawned {
         Ok(child) => child,
         Err(error) => {
             fail(&dir, &status, &format!("cannot start {}: {error}", argv[0]));
@@ -267,6 +289,9 @@ pub async fn shim_main(args: BgShimArgs) -> u8 {
             if let Err(error) = status.write(&status_file) {
                 eprintln!("kelir bg-shim: cannot write the status file: {error}");
             }
+            // The session waits for this pipe to close: it need not look at the file on a timer.
+            #[cfg(unix)]
+            close_stdout();
             if !promoted {
                 // The command is gone, but it may have left a child behind (`cmd &`).
                 linger(&owner);
@@ -308,6 +333,17 @@ pub async fn shim_main(args: BgShimArgs) -> u8 {
             Ok(_) = child.wait() => {}
             _ = tokio::time::sleep(POLL) => {}
         }
+    }
+}
+
+/// Let go of the pipe the session holds the other end of. The descriptor stays in use, so that nothing
+/// opened later can take its number.
+#[cfg(unix)]
+fn close_stdout() {
+    use std::os::fd::AsRawFd as _;
+    if let Ok(null) = std::fs::OpenOptions::new().write(true).open("/dev/null") {
+        // SAFETY: both descriptors are open, and nothing in this process holds a Rust owner of 1.
+        unsafe { libc::dup2(null.as_raw_fd(), 1) };
     }
 }
 

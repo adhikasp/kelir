@@ -26,7 +26,7 @@ impl LogFile {
         File::open(path).map(|file| Self { file })
     }
 
-    pub fn len(&self) -> io::Result<u64> {
+    pub fn size(&self) -> io::Result<u64> {
         self.file.metadata().map(|meta| meta.len())
     }
 
@@ -233,7 +233,8 @@ pub(super) fn slice_of(raw: &RawValue) -> Option<LogSlice> {
         (true, decoded_len(text.as_bytes())?)
     } else {
         let value: Value = serde_json::from_str(text).ok()?;
-        if value.to_string() != text || super::payload::blob_ref(&value).is_some() {
+        let canonical = value.to_string();
+        if canonical != text || super::payload::blob_ref(&value).is_some() {
             return None;
         }
         let quoted = text.bytes().filter(|byte| matches!(byte, b'"' | b'\\'));

@@ -181,7 +181,7 @@ impl EventLog {
             return None;
         }
         let source = self.source.as_ref()?;
-        let offset = source.len().ok()?.checked_sub(line.len() as u64)?;
+        let offset = source.size().ok()?.checked_sub(line.len() as u64)?;
         with_source(source, line, offset, || serde_json::from_slice(line)).ok()
     }
 

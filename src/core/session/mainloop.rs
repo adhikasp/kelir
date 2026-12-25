@@ -136,6 +136,7 @@ impl Session {
                     )
                 }
             };
+            self.ctx.warm.clear();
             let completion = self.record(EventBody::TurnEnded {
                 outcome: outcome.into(),
                 reason: pause_reason,

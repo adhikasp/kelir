@@ -25,6 +25,8 @@ pub struct Usage {
 pub enum Delta {
     Text(String),
     Reasoning(String),
+    /// The model began a call of this tool; its arguments are still being written.
+    Tool(String),
 }
 
 #[derive(Debug, Default)]
@@ -46,6 +48,8 @@ pub struct Assembler {
     /// How much of `text`/`reasoning` a live renderer has already been given.
     emitted_text: usize,
     emitted_reasoning: usize,
+    /// How many of `calls` were announced.
+    emitted_calls: usize,
 }
 
 impl Assembler {
@@ -232,6 +236,12 @@ impl Assembler {
                 self.reasoning[self.emitted_reasoning..].to_string(),
             ));
             self.emitted_reasoning = self.reasoning.len();
+        }
+        while let Some(call) = self.calls.get(self.emitted_calls)
+            && !call.payload.name.is_empty()
+        {
+            out.push(Delta::Tool(call.payload.name.clone()));
+            self.emitted_calls += 1;
         }
         out
     }

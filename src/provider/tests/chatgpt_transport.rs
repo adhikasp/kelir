@@ -185,6 +185,7 @@ async fn replayed_tool_marker_preserves_unicode_suffix_and_terminal_usage() {
         deltas,
         [
             Delta::Text("Café☕".into()),
+            Delta::Tool("read".into()),
             Delta::Text(" selesai 🐱".into())
         ]
     );

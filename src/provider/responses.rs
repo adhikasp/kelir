@@ -435,6 +435,7 @@ mod tests {
             {"type":"function_call","id":"fc_1","call_id":"call_1","name":"bash","arguments":"{\"command\":\"pwd\"}"}
         ]}})).unwrap();
         assert!(assembler.done);
+        assert_eq!(assembler.take_pending(), [Delta::Tool("bash".into())]);
         assert!(assembler.take_pending().is_empty());
         assert_eq!(assembler.finish_reason.as_deref(), Some("tool_calls"));
         let calls = assembler.tool_calls();
@@ -514,6 +515,7 @@ mod tests {
             assert!(error.tool_call_started);
             assert!(!error.retryable && !assembler.done);
             assert_eq!(assembler.text, "hello");
+            assert_eq!(assembler.take_pending(), [Delta::Tool("edit".into())]);
             assert!(assembler.take_pending().is_empty());
         }
     }

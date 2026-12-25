@@ -453,7 +453,9 @@ pub fn group_others(_pgid: u32) -> Option<usize> {
 /// reading each `/proc/<pid>/stat` to answer it costs milliseconds.
 #[cfg(target_os = "linux")]
 pub fn group_members(pgid: u32) -> Option<Vec<u32>> {
-    let wanted = libc::pid_t::try_from(pgid).ok().filter(|&group| group > 0)?;
+    let wanted = libc::pid_t::try_from(pgid)
+        .ok()
+        .filter(|&group| group > 0)?;
     let mut members = Vec::new();
     for entry in std::fs::read_dir("/proc").ok()?.flatten() {
         let Some(pid) = entry

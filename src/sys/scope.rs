@@ -176,7 +176,7 @@ fn systemd_run_on_path() -> bool {
 /// Whether `program` resolves to an executable through the same lookup the
 /// spawn will use: a path with `/` is checked in place, a bare name on `PATH`.
 #[cfg(target_os = "linux")]
-fn program_resolvable(program: &str) -> bool {
+pub fn program_resolvable(program: &str) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
 
     let executable = |path: &std::path::Path| {
@@ -191,6 +191,11 @@ fn program_resolvable(program: &str) -> bool {
         return false;
     };
     std::env::split_paths(&path).any(|dir| executable(&dir.join(program)))
+}
+
+/// Whether a command started now would get a scope of its own.
+pub fn wanted() -> bool {
+    !Limits::from_env().is_empty() && available()
 }
 
 /// Wrap `program` and `args` in a transient user scope when the environment

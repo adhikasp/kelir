@@ -109,6 +109,7 @@ impl Threads {
                 | Command::Docs(_)
                 | Command::Replay(_)
                 | Command::GateGuard(_)
+                | Command::BgExec
                 | Command::Ls(LsArgs {
                     command: Some(_), ..
                 }),
@@ -124,7 +125,8 @@ impl Threads {
                 | Command::Kill(_)
                 | Command::Auth(_)
                 | Command::Models(_)
-                | Command::BgShim(_),
+                | Command::BgShim(_)
+                | Command::BgWarm,
             ) => Self::One,
             _ => Self::Few,
         }
@@ -216,6 +218,7 @@ fn run_now(cli: Cli) -> u8 {
             LsCommand::Rename(a) => kelir::features::names::sessions_rename(&a),
             LsCommand::Forget(a) => kelir::features::names::sessions_forget(&a),
         },
+        Some(Command::BgExec) => kelir::features::bg::exec_main(),
         Some(Command::Doctor(args)) => kelir::ipc::doctor::doctor(args),
         Some(Command::Docs(args)) => kelir::docs::cli(&args),
         Some(Command::Replay(args)) => kelir::ipc::replay::replay(&args),
@@ -223,8 +226,15 @@ fn run_now(cli: Cli) -> u8 {
         Some(Command::GateGuard(args)) => {
             kelir::features::gates::reap::guard_main(args.parent, args.group, &args.token, args.ttl)
         }
-        _ => 0,
+        _ => misplaced(),
     }
+}
+
+/// A command that [`Threads::of`] and the two lists below do not agree on. It did nothing, so it must
+/// not look like a success.
+fn misplaced() -> u8 {
+    eprintln!("kelir: this command has no implementation where it was sent (a bug in kelir)");
+    1
 }
 
 /// Every other command.
@@ -274,14 +284,16 @@ async fn run(cli: Cli) -> u8 {
         }
         Some(Command::Models(args)) => kelir::ipc::models::models(args).await,
         Some(Command::BgShim(args)) => kelir::features::bg::shim_main(args).await,
+        Some(Command::BgWarm) => kelir::features::bg::warm_main().await,
         // Taken by `run_now`.
         Some(
             Command::Observe(_)
             | Command::Doctor(_)
             | Command::Docs(_)
             | Command::Replay(_)
-            | Command::GateGuard(_),
-        ) => 0,
+            | Command::GateGuard(_)
+            | Command::BgExec,
+        ) => misplaced(),
         // `kelir` with no subcommand is the interactive session.
         None => kelir::core::session::tui(cli.tui).await,
     }

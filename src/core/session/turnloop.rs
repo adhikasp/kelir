@@ -629,7 +629,17 @@ impl Session {
         // Documented test hook: die with half a response streamed and nothing
         // committed, which is where a crash in the stream lands.
         let crash_mid_stream = !summary && crash_armed("mid_stream");
+        // The model names a tool before it writes the arguments: that is the time to start the processes.
+        let warm = (!summary && !self.tools.disabled.contains("bash")).then(|| self.ctx.clone());
+        let mut bash_calls = 0;
         let mut on_delta = move |delta: crate::provider::stream::Delta| {
+            if let crate::provider::stream::Delta::Tool(name) = &delta
+                && name == "bash"
+                && let Some(ctx) = &warm
+            {
+                bash_calls += 1;
+                ctx.warm.prepare(ctx, bash_calls);
+            }
             if let crate::provider::stream::Delta::Text(text) = &delta {
                 if crash_mid_stream {
                     crash_now("mid_stream");

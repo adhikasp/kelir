@@ -17,6 +17,9 @@ pub enum Reply {
     SseAfter(Duration, String),
     /// The same, but held until the test opens the gate.
     Gated(Arc<tokio::sync::Notify>, String),
+    /// The first part at once, the rest when the test opens the gate: a response the model is
+    /// still writing.
+    Paused(String, Arc<tokio::sync::Notify>, String),
     /// An SSE head plus a partial body, then the connection closes.
     Disconnect(String),
     /// A plain HTTP error.
@@ -457,6 +460,17 @@ async fn handle(mut stream: TcpStream, state: Arc<Mutex<State>>) {
         Some(Reply::Gated(gate, body)) => {
             gate.notified().await;
             write_sse(&mut stream, &body).await;
+        }
+        Some(Reply::Paused(first, gate, rest)) => {
+            let head =
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+            let _ = stream.write_all(head.as_bytes()).await;
+            let _ = stream.write_all(first.as_bytes()).await;
+            let _ = stream.flush().await;
+            gate.notified().await;
+            let _ = stream.write_all(rest.as_bytes()).await;
+            let _ = stream.flush().await;
+            let _ = stream.shutdown().await;
         }
         Some(Reply::Disconnect(partial)) => {
             let head =

@@ -1,6 +1,6 @@
 """Before/after benchmark of kelir's own work: startup, step overhead, resume, TUI, memory.
 
-Usage: python3 perf10x_bench.py OLD_BINARY NEW_BINARY [--rounds N] [--only a,b] [--json FILE]
+Usage: python3 perf10x_bench.py OLD_BINARY NEW_BINARY [--rounds N] [--only a,b] [--json FILE] [--dir DIR]
 
 Linux only, standard library only, no network and no keys. A canned provider runs inside this
 process and answers at once, so what is left between two requests is kelir itself. The two
@@ -30,6 +30,15 @@ def call(k, name, args):
     return sse([{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": f"call_{k}", "type": "function",
                  "function": {"name": name, "arguments": json.dumps(args)}}]}}]},
                 {"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}, usage()])
+
+
+def paced_call(k, name, args):
+    """The same call the way a model writes it: the tool's name first, its arguments 60 ms later."""
+    head, tail = ([{"choices": [{"delta": {"tool_calls": [{"index": 0, **part}]}}]}] for part in (
+        {"id": f"call_{k}", "type": "function", "function": {"name": name, "arguments": ""}},
+        {"function": {"arguments": json.dumps(args)}}))
+    end = [{"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}, usage()]
+    return "".join(f"data: {json.dumps(c)}\n\n" for c in head).encode(), sse(tail + end)
 
 
 class Provider:
@@ -91,8 +100,13 @@ class Provider:
                     conn.close()
                     return
                 answer = self.answers[k] if k < len(self.answers) else say("all done")
-                conn.sendall(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n"
-                             b"content-length: %d\r\n\r\n%s" % (len(answer), answer))
+                parts = answer if isinstance(answer, tuple) else (answer,)
+                head = (b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n"
+                        b"content-length: %d\r\n\r\n" % sum(map(len, parts)))
+                conn.sendall(head + parts[0])
+                for part in parts[1:]:
+                    time.sleep(0.06)
+                    conn.sendall(part)
                 self.answered.append(time.perf_counter())
         except OSError:
             return
@@ -246,10 +260,11 @@ def startup(b, exe, tag):
 
 def steps(b, exe, tag):
     out = {}
-    n = 60
+    n = 40
     target = f"{b.root}/work/{tag}.txt"
     plans = {
-        "bash": [call(k, "bash", {"command": "true"}) for k in range(n)],
+        "bash": [paced_call(k, "bash", {"command": "true"}) for k in range(n)],
+        "bash, all at once": [call(k, "bash", {"command": "true"}) for k in range(n)],
         "edit": [call(k, "edit", {"path": target, "old": f"value {k}\n", "new": f"value {k + 1}\n"}) for k in range(n)],
     }
     for name, answers in plans.items():
@@ -343,7 +358,7 @@ def shim(b, exe, tag):
                 kids.append(int(name))
         except OSError:
             pass
-    shims = [memory(k) for k in kids if b"bg-shim" in open(f"/proc/{k}/cmdline", "rb").read()]
+    shims = [memory(k) for k in kids if any(name in open(f"/proc/{k}/cmdline", "rb").read() for name in (b"bg-shim", b"bg-warm"))]
     os.waitpid(pid, 0)
     os.close(null)
     if not shims:
@@ -360,9 +375,10 @@ def main():
     ap.add_argument("--rounds", type=int, default=5)
     ap.add_argument("--only", default=",".join(SCENARIOS))
     ap.add_argument("--json")
+    ap.add_argument("--dir", help="where the state goes; /dev/shm takes the disk out of the numbers")
     a = ap.parse_args()
     exes = {"old": os.path.abspath(a.old), "new": os.path.abspath(a.new)}
-    root = tempfile.mkdtemp(prefix="kelir-perf-")
+    root = tempfile.mkdtemp(prefix="kelir-perf-", dir=a.dir)
     try:
         b = Bench(root, Provider())
         b.provider.reset([call(0, "bash", {"command": "echo hi"})])

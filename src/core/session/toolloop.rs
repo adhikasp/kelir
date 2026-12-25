@@ -66,6 +66,13 @@ impl Session {
             let _ = self.trust.issue_call(&dir, &call.id);
             plan.push((dir, call.clone()));
         }
+        // What the stream did not start yet can start while the disk works. Nothing of a call runs before
+        // its intent is durable: these processes do not know the command.
+        if !self.tools.disabled.contains("bash") {
+            let calls = calls.iter().zip(&vetoed);
+            let bash = calls.filter(|(call, veto)| call.name == "bash" && veto.is_none());
+            self.ctx.warm.prepare(&self.ctx, bash.count());
+        }
         self.sync();
         // Documented test hook: die after the intent is durable, before any process started, which
         // is where a crash right after the log write lands.

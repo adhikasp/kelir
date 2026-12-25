@@ -4,7 +4,8 @@
 //! The shim owns the command's process tree: on Unix both are in the shim's process group
 //! (`setsid` for a job), on Windows the command is assigned to a named Job Object the shim keeps
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -50,57 +51,70 @@ pub struct Launch<'a> {
 /// The command that runs one shim. The caller may add platform grouping flags
 /// (`ProcessGroup::configure`) or detach it ([`detach`]).
 pub fn shim_command(launch: &Launch) -> Result<tokio::process::Command, String> {
+    let mut command = kelir_command(
+        launch.env.as_deref(),
+        launch.token.as_deref(),
+        launch.cwd.as_deref(),
+    )?;
+    command.arg("bg-shim").args(shim_args(launch));
+    Ok(command)
+}
+
+/// The arguments of `kelir bg-shim` for one job.
+pub(super) fn shim_args(launch: &Launch) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![
+        "--dir".into(),
+        launch.dir.clone().into(),
+        "--id".into(),
+        launch.id.clone().into(),
+        "--out".into(),
+        launch.out.clone().into(),
+    ];
+    let mut option = |name: &str, value: Option<OsString>| {
+        if let Some(value) = value {
+            args.push(name.into());
+            args.push(value);
+        }
+    };
+    match &launch.cmd_file {
+        // The command is a file: nothing long on this arg list either, so the
+        // shim can be started whatever the command's size.
+        Some(path) => option("--cmd-file", Some(path.into())),
+        None => option("--cmd", Some(launch.cmd.clone().into())),
+    }
+    option("--kind", Some(launch.kind.into()));
+    option("--shell", launch.shell.first().map(OsString::from));
+    for arg in launch.shell.iter().skip(1) {
+        option("--shell-arg", Some(arg.into()));
+    }
+    option("--owner", launch.owner.map(|pid| pid.to_string().into()));
+    option("--call", launch.call.as_ref().map(OsString::from));
+    option("--job", launch.job.as_ref().map(OsString::from));
+    option("--sock", launch.sock.as_ref().map(OsString::from));
+    option(
+        "--session-dir",
+        launch.session_dir.as_ref().map(OsString::from),
+    );
+    args
+}
+
+/// This binary, with the environment and the directory a job's processes start with. No stdio.
+pub(super) fn kelir_command(
+    env: Option<&[(String, String)]>,
+    token: Option<&str>,
+    cwd: Option<&Path>,
+) -> Result<tokio::process::Command, String> {
     // Resolve with a PATH fallback: `current_exe` goes stale when the binary is replaced
     // under a live session, and a self-spawn must still find a runnable path.
     let binary = crate::util::self_binary()?;
     let mut command = crate::sys::runner::tokio_command(binary);
-    if let Some(env) = &launch.env {
+    if let Some(env) = env {
         command.env_clear();
         command.envs(env.iter().map(|(name, value)| (name, value)));
     }
-    command
-        .arg("bg-shim")
-        .arg("--dir")
-        .arg(&launch.dir)
-        .arg("--id")
-        .arg(&launch.id)
-        .arg("--out")
-        .arg(&launch.out);
-    match &launch.cmd_file {
-        // The command is a file: nothing long on this arg list either, so the
-        // shim can be started whatever the command's size.
-        Some(path) => {
-            command.arg("--cmd-file").arg(path);
-        }
-        None => {
-            command.arg("--cmd").arg(&launch.cmd);
-        }
-    }
-    command.arg("--kind").arg(launch.kind);
-    if let Some(shell) = launch.shell.first() {
-        command.arg("--shell").arg(shell);
-    }
-    for arg in launch.shell.iter().skip(1) {
-        command.arg("--shell-arg").arg(arg);
-    }
-    if let Some(owner) = launch.owner {
-        command.arg("--owner").arg(owner.to_string());
-    }
-    if let Some(call) = &launch.call {
-        command.arg("--call").arg(call);
-    }
-    if let Some(job) = &launch.job {
-        command.arg("--job").arg(job);
-    }
-    if let Some(sock) = &launch.sock {
-        command.arg("--sock").arg(sock);
-    }
-    if let Some(session_dir) = &launch.session_dir {
-        command.arg("--session-dir").arg(session_dir);
-    }
     // The token goes through the environment, never the argv: a command line is world-readable on Linux
     // (`/proc/<pid>/cmdline`) and a token in it would be a token anyone could read.
-    if let Some(token) = &launch.token {
+    if let Some(token) = token {
         command.env(crate::sys::trust::TOKEN_ENV, token);
     }
     // Where this session sits in the family of sessions: a command that
@@ -109,7 +123,7 @@ pub fn shim_command(launch: &Launch) -> Result<tokio::process::Command, String> 
         command.env(name, value);
     }
     // The command inherits this directory; the shim sets nothing of its own.
-    if let Some(cwd) = &launch.cwd {
+    if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
     // The shim needs no stdio of its own: the command writes straight to the
