@@ -404,7 +404,5 @@ table above. `--dir` is the job root (`calls/` or the global `bg/`); the job own
 
 ## `kelir bg-warm`, `kelir bg-exec`
 
-Internal (hidden), Linux only: a shim and a systemd scope started before a bash
-call is complete. `bg-warm` reads the shim's arguments from stdin and becomes
-the shim; `bg-exec` reads the program and becomes the shell. Both exit when
-stdin closes. Elsewhere they exit 1.
+Internal (hidden), Linux only: a shim and its scope, started before a bash call is
+complete. They read what to run from stdin and exit when it closes.

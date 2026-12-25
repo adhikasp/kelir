@@ -7,8 +7,7 @@ a gate or a metric, or adding an event (`src/event.rs`: `EventBody`, `Payload`).
 
 One JSON object per line, `{"seq": n, "ts": "<RFC 3339>", "type": …, …}`. `seq`
 is monotonic from 1. A batch is written before anything acts on it, and fsync'd
-before a tool starts, a turn ends or a verb is acknowledged; other batches are
-fsync'd in the background. A torn last line is skipped on
+before a tool starts, a turn ends or a verb is acknowledged, else soon after. A torn last line is skipped on
 read and reported on resume; the fragment is kept in `events.jsonl.torn`.
 If decoded record IDs repeat, go backwards, or are exhausted, Kelir refuses
 to reopen the journal for writing and leaves the original available for inspection.
