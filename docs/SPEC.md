@@ -161,7 +161,7 @@ so a check against same-user code cannot hold.
 | `compact` | compacts this session's context (see *Compaction*); takes an optional `focus`, and optional `provider` + `model` to hand the rest of the session to that provider/model after the summary lands |
 
 Everything else is a CLI the model reaches through `bash`, so it costs no tool schema:
-`kelir mcp …` (MCP servers), `kelir bg …` (background jobs), `kelir ls` (sessions and children),
+`kelir mcp …` (MCP servers), `kelir bg …` (background jobs), `kelir ls` (sessions and children), `kelir state` (what each is doing, for programs),
 `kelir models` (the models each provider serves, with filters, for picking a handoff target),
 `kelir doctor` (which provider is wired to which key source — never the key; see *Providers*).
 
@@ -668,8 +668,8 @@ fold). Deps: tokio, serde, one HTTP client (reqwest + rustls), ratatui/crossterm
 | M4 | `bg` + shim + status files + 10-minute promotion + wake | a 15-minute command is promoted, kelir exits, `kelir bg out` still reads it, `resume` shows it settled |
 | M5 | sources (machine + project, incl. the Herdr line), skills, memory, attachments | with `HC_TERMINAL_ID` set the frozen system holds one Herdr line (pane, space, tab, where, plus a start-of-session snapshot of agent counts by state / other spaces / connected machines from `hc ls`) and without it none, `hc` missing fails open; `observe` matches what the provider received byte for byte |
 | — | **dogfood 1:** kelir is the default for the maintainer's own terminal side tasks | a week of real use; the scorecard reads kelir's logs |
-| M6 | `kelir mcp` (socket broker, `call_started`/`call_settled` with `kind: "mcp"`) | `kelir mcp <server> <tool> … \| jq` works in a bash call; the call shows in `observe`; a >10 KB result spills |
-| M7 | children as CLI (`kelir run --child`, root-registered via `KELIR_ROOT`/`KELIR_PARENT`/`KELIR_DEPTH`), caps, `kelir ls` and kill | a child of a child finishes; killing the parent leaves no orphan (Linux and Windows); the 17th live descendant is refused; `brief` hits the parent's cache |
+| M6 | `kelir mcp` (socket broker, `call_started`/`call_settled` with `kind: "mcp"`) | `kelir mcp <server> <tool> … \| jq` works in a bash call; the call shows in the log; a >10 KB result spills |
+| M7 | children as CLI (`kelir run --child`, root-registered via `KELIR_ROOT`/`KELIR_PARENT`/`KELIR_DEPTH`), caps, `kelir ls` and kill | a child of a child finishes; killing the parent leaves no orphan (Linux and Windows); the 17th live descendant is refused |
 | M8 | gates (six events), the maintainer's gates: verify, note-check, pull/commit, "do 1,4"; and the builtin skills `delegation` and `herdr` (`herdr`: `hc ls --json` with state/status/agent/name/where/cwd across machines, group `where` by space prefix to answer how many agents share my space, `hc get/read/send/wait`, `hc machine ls`, and the rule **never kill another agent's pane**; outside Herdr the skill says so) | a hedged final answer is blocked once; a crashing gate fails open; `observe` lists what fired; asked "how many agents share my space?" inside a pane the model answers from `hc ls --json`, outside one it says it is not in Herdr |
 | M9 | jobs, named sessions, `STATUS` | a job resumes its session the next day; single-flight holds |
 | M10 | Telegram: `tg-bridge` through `kelir mcp`, `notifications/claude/channel` inbound, `turn_done`, `kelir` as a third `/harness` in `tg-router` | a DM topic gets an answer and a fallback reply; the spool survives a restart |

@@ -25,7 +25,7 @@ variables above still win when set. Isolate a run with the two `*_DIR` variables
 ```text
 <state>/sessions/<ses_ulid>/
   events.jsonl            # append-only, monotonic seq: the only source of truth
-  ls-summary.json         # `kelir ls` row cache, keyed on events.jsonl size+mtime; safe to delete
+  state.json              # what `kelir ls` and `kelir state` read from the log so far; safe to delete
   events.jsonl.torn       # the fragment of a torn last line, kept when it was cut off
   sock                    # the session socket (a pipe name on Windows)
   token                   # 64-hex per-session socket token, owner-only; read by kelir ctl

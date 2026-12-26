@@ -1,7 +1,7 @@
 use clap::Parser;
 use std::process::ExitCode;
 
-use kelir::cli::args::{Cli, Command, LsArgs, LsCommand};
+use kelir::cli::args::{Cli, Command, LsCommand};
 
 /// Windows: stop children (and their children) from inheriting this process's own
 /// stdout/stderr handles.
@@ -36,7 +36,13 @@ fn close_handle_inheritance() {}
 fn die_quietly_on_closed_stdout(command: Option<&Command>) {
     if matches!(
         command,
-        Some(Command::Docs(_) | Command::Doctor(_) | Command::Models(_) | Command::Ls(_))
+        Some(
+            Command::Docs(_)
+                | Command::Doctor(_)
+                | Command::Models(_)
+                | Command::Ls(_)
+                | Command::State(_)
+        )
     ) {
         // SAFETY: restoring the default disposition of a signal, before any
         // other thread has been started by this command.
@@ -100,16 +106,14 @@ impl Threads {
                 | Command::Docs(_)
                 | Command::GateGuard(_)
                 | Command::BgExec
-                | Command::Ls(LsArgs {
-                    command: Some(_), ..
-                }),
+                | Command::Ls(_)
+                | Command::State(_),
             ) => Self::None,
             Some(
                 Command::Ctl(_)
                 | Command::Attach(_)
                 | Command::Bg(_)
                 | Command::Mcp(_)
-                | Command::Ls(_)
                 | Command::Kill(_)
                 | Command::Auth(_)
                 | Command::Models(_)
@@ -197,14 +201,13 @@ fn without_resume(args: &[std::ffi::OsString]) -> Vec<std::ffi::OsString> {
 /// The commands of [`Threads::None`].
 fn run_now(cli: Cli) -> u8 {
     match cli.command {
-        Some(Command::Ls(LsArgs {
-            command: Some(command),
-            ..
-        })) => match command {
-            LsCommand::Sessions(a) => kelir::cli::sessions::sessions_ls(&a),
-            LsCommand::Rename(a) => kelir::cli::sessions::sessions_rename(&a),
-            LsCommand::Forget(a) => kelir::cli::sessions::sessions_forget(&a),
+        Some(Command::Ls(args)) => match &args.command {
+            None => kelir::cli::children::ls(&args),
+            Some(LsCommand::Sessions(a)) => kelir::cli::sessions::sessions_ls(a),
+            Some(LsCommand::Rename(a)) => kelir::cli::sessions::sessions_rename(a),
+            Some(LsCommand::Forget(a)) => kelir::cli::sessions::sessions_forget(a),
         },
+        Some(Command::State(args)) => kelir::cli::state::run(args),
         Some(Command::BgExec) => kelir::features::bg::exec_main(),
         Some(Command::Doctor(args)) => kelir::cli::doctor::doctor(args),
         Some(Command::Docs(args)) => kelir::docs::cli(&args),
@@ -234,7 +237,6 @@ async fn run(cli: Cli) -> u8 {
         Some(Command::View(args)) => kelir::cli::run::view(args).await,
         Some(Command::Bg(args)) => kelir::cli::bg::cli(args.command).await,
         Some(Command::Mcp(args)) => kelir::cli::mcp::run(args.words).await,
-        Some(Command::Ls(args)) => kelir::cli::children::ls(args).await,
         Some(Command::Kill(args)) => kelir::cli::children::kill(args).await,
         Some(Command::Channel(args)) => kelir::cli::channel::run(args).await,
         Some(Command::ChildHost) => kelir::cli::run::child_host().await,
@@ -270,9 +272,14 @@ async fn run(cli: Cli) -> u8 {
         Some(Command::BgShim(args)) => kelir::features::bg::shim_main(args).await,
         Some(Command::BgWarm) => kelir::features::bg::warm_main().await,
         // Taken by `run_now`.
-        Some(Command::Doctor(_) | Command::Docs(_) | Command::GateGuard(_) | Command::BgExec) => {
-            misplaced()
-        }
+        Some(
+            Command::Doctor(_)
+            | Command::Ls(_)
+            | Command::State(_)
+            | Command::Docs(_)
+            | Command::GateGuard(_)
+            | Command::BgExec,
+        ) => misplaced(),
         // `kelir` with no subcommand is the interactive session.
         None => kelir::cli::tui::run(cli.tui).await,
     }

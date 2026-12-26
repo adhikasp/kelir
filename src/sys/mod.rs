@@ -6,6 +6,7 @@ pub mod atomic;
 pub mod joblock;
 pub mod perm;
 pub mod proc;
+pub mod reader;
 pub mod runner;
 pub mod scope;
 pub mod shell;

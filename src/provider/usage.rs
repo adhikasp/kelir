@@ -14,7 +14,7 @@ use crate::{
 /// The prompt size above which the session warns (`warn_prompt_tokens`).
 pub const DEFAULT_WARN_PROMPT_TOKENS: u64 = 150_000;
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LastUsage {
     pub prompt: u64,
     pub cached: u64,
@@ -33,7 +33,7 @@ impl From<&Usage> for TokenCounts {
 }
 
 /// The most recent `error` event.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct LastError {
     pub seq: u64,
     pub location: String,
@@ -44,7 +44,7 @@ pub struct LastError {
 }
 
 /// What a session used and what it is doing, derived from the log.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Tally {
     /// Model requests that reported usage (summaries not counted).
     pub requests: u32,

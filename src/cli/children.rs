@@ -3,13 +3,14 @@
 //! Each runs in a tool call (or a terminal), holds only that session's token, and asks the
 //! session to do the work; none of them starts a process or reads a secret.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde_json::{Value, json};
 
 use crate::cli::args::{KillArgs, LsArgs, RunArgs};
-use crate::cli::ls_index;
 use crate::features::children::{self, EXIT_REFUSED, FOREGROUND_WAIT};
+use crate::features::state;
 use crate::ipc::{self, Request, Response};
 use crate::log::event::{EventBody, LogEvent};
 
@@ -197,7 +198,7 @@ pub fn root_of(id: &str) -> (String, u32) {
     let mut current = id.to_string();
     let mut depth = 0;
     for _ in 0..16 {
-        match head(&crate::paths::session_dir(&current)).and_then(|head| head.parent) {
+        match parent_of(&crate::paths::session_dir(&current)) {
             Some(parent) => {
                 current = parent;
                 depth += 1;
@@ -211,13 +212,14 @@ pub fn root_of(id: &str) -> (String, u32) {
 // -------------------------------------------------------------------- ls
 
 /// One row of `kelir ls`.
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Node {
     pub id: String,
     pub parent: Option<String>,
     pub depth: u32,
     pub kind: String,
-    pub state: String,
+    pub state: &'static str,
+    pub outcome: Option<String>,
     pub provider: String,
     pub model: String,
     pub hit_ratio: Option<f64>,
@@ -225,96 +227,42 @@ pub struct Node {
     pub children: Vec<Node>,
 }
 
-struct Head {
-    parent: Option<String>,
-}
-
-fn head(dir: &Path) -> Option<Head> {
+/// The parent of the session in `dir`, from its first line.
+fn parent_of(dir: &Path) -> Option<String> {
     use std::io::BufRead as _;
     let file = std::fs::File::open(dir.join("events.jsonl")).ok()?;
     let mut line = String::new();
     std::io::BufReader::new(file).read_line(&mut line).ok()?;
     let event: LogEvent = serde_json::from_str(line.trim()).ok()?;
     match event.body {
-        EventBody::SessionStarted { parent, .. } => Some(Head { parent }),
+        EventBody::SessionStarted { parent, .. } => parent,
         _ => None,
     }
 }
 
-/// What `ls` shows for one session, from its log. `alive` says whether its
-/// socket answers.
-pub fn node_from(id: &str, events: &[LogEvent], alive: bool) -> Option<Node> {
-    let (parent, depth, provider, model) = events.iter().find_map(|event| match &event.body {
-        EventBody::SessionStarted {
-            format: 1,
-            parent,
-            depth,
-            provider,
-            model,
-            ..
-        } => Some((parent.clone(), *depth, provider.clone(), model.clone())),
-        _ => None,
-    })?;
-    // A `model` verb swaps the model; the last step says what it is now.
-    let model = events
-        .iter()
-        .rev()
-        .find_map(|event| match &event.body {
-            EventBody::StepStarted { model, .. } => Some(model.clone()),
-            _ => None,
-        })
-        .unwrap_or(model);
-    let first_user = |event: &LogEvent| match &event.body {
-        EventBody::User { text, from, .. } => Some((
-            match from.as_str() {
-                "parent" => children::KIND_CHILD,
-                _ => "session",
-            }
-            .to_string(),
-            text.inline_str().unwrap_or_default().into_owned(),
-        )),
-        _ => None,
-    };
-    let (kind, task) = events
-        .iter()
-        .find_map(first_user)
-        .unwrap_or_else(|| ("session".into(), String::new()));
-    let tally = crate::provider::usage::Tally::from_events(events, Default::default());
-    let ended = matches!(
-        events.last().map(|event| &event.body),
-        Some(EventBody::SessionEnded { .. })
-    );
-    let state = if alive {
-        match tally.state.as_str() {
-            "" => "idle".to_string(),
-            other => other.to_string(),
+impl From<state::Seen> for Node {
+    fn from(seen: state::Seen) -> Self {
+        Node {
+            state: seen.state(),
+            outcome: seen.outcome().map(str::to_string),
+            hit_ratio: seen.fold.cache_hit_ratio(),
+            id: seen.fold.id,
+            parent: seen.fold.parent,
+            depth: seen.fold.depth,
+            kind: seen.fold.kind,
+            provider: seen.fold.provider,
+            model: seen.fold.model,
+            task: seen.fold.task.unwrap_or_default(),
+            children: Vec::new(),
         }
-    } else if ended {
-        "ended".to_string()
-    } else {
-        "crashed".to_string()
-    };
-    let hit_ratio = (tally.prompt > 0).then(|| tally.cached as f64 / tally.prompt as f64);
-    Some(Node {
-        id: id.to_string(),
-        parent,
-        depth,
-        kind,
-        state,
-        provider,
-        model,
-        hit_ratio,
-        task: crate::util::one_line(&task, 80),
-        children: Vec::new(),
-    })
+    }
 }
 
 /// Arrange flat nodes into trees. A node whose parent is not in the set is a
 /// root of its own tree. Children keep the order they were given in.
 pub fn build_tree(nodes: Vec<Node>) -> Vec<Node> {
-    let ids: std::collections::HashSet<String> = nodes.iter().map(|node| node.id.clone()).collect();
-    let mut by_parent: std::collections::HashMap<String, Vec<Node>> =
-        std::collections::HashMap::new();
+    let ids: HashSet<String> = nodes.iter().map(|node| node.id.clone()).collect();
+    let mut by_parent: HashMap<String, Vec<Node>> = HashMap::new();
     let mut roots = Vec::new();
     for node in nodes {
         match node.parent.clone().filter(|parent| ids.contains(parent)) {
@@ -322,7 +270,7 @@ pub fn build_tree(nodes: Vec<Node>) -> Vec<Node> {
             None => roots.push(node),
         }
     }
-    fn attach(node: &mut Node, by_parent: &mut std::collections::HashMap<String, Vec<Node>>) {
+    fn attach(node: &mut Node, by_parent: &mut HashMap<String, Vec<Node>>) {
         let mut children = by_parent.remove(&node.id).unwrap_or_default();
         for child in &mut children {
             attach(child, by_parent);
@@ -346,7 +294,11 @@ pub fn render(roots: &[Node]) -> String {
             "{indent}{id}  {state:<8} d{depth} {kind:<7} {model}  cache {hit}  {task}\n",
             indent = "  ".repeat(level),
             id = node.id,
-            state = node.state,
+            // How it ended says more than that it did.
+            state = match &node.outcome {
+                Some(outcome) if node.state == state::ENDED => outcome,
+                _ => node.state,
+            },
             depth = node.depth,
             kind = node.kind,
             model = node.model,
@@ -373,6 +325,7 @@ pub fn to_json(nodes: &[Node]) -> Value {
             "depth": node.depth,
             "kind": node.kind,
             "state": node.state,
+            "outcome": node.outcome,
             "provider": node.provider,
             "model": node.model,
             "cache_hit_ratio": node.hit_ratio,
@@ -387,56 +340,31 @@ pub fn to_json(nodes: &[Node]) -> Value {
 const NEWEST_ROOTS: usize = 10;
 
 /// `kelir ls [--json] [--all]`.
-pub async fn ls(args: LsArgs) -> u8 {
-    let ids = crate::paths::sessions_newest_first();
-    // Each session's summary (from its stored one while the log is unchanged).
-    let summaries: Vec<(String, Option<ls_index::Summary>)> = ids
-        .into_iter()
-        .map(|id| {
-            let summary = ls_index::load(&id, &crate::paths::session_dir(&id));
-            (id, summary)
-        })
-        .collect();
-    let heads: Vec<(String, Option<String>)> = summaries
+pub fn ls(args: &LsArgs) -> u8 {
+    let folds: Vec<state::Fold> = crate::paths::sessions_newest_first()
         .iter()
-        .map(|(id, summary)| {
-            (
-                id.clone(),
-                summary
-                    .as_ref()
-                    .and_then(|summary| summary.parent().map(str::to_string)),
-            )
-        })
+        .filter_map(|id| state::load(&crate::paths::session_dir(id)))
         .collect();
+    let heads: Vec<(String, Option<String>)> = folds
+        .iter()
+        .map(|fold| (fold.id.clone(), fold.parent.clone()))
+        .collect();
+    let settled: HashMap<String, String> =
+        folds.iter().flat_map(|fold| fold.settled.clone()).collect();
     let in_tree = crate::envs::var("KELIR_ROOT").filter(|root| !root.is_empty());
-    let wanted: std::collections::HashSet<String> = select(&heads, in_tree.as_deref(), args.all)
+    let wanted: HashSet<String> = select(&heads, in_tree.as_deref(), args.all)
         .into_iter()
         .collect();
-    let mut nodes = Vec::new();
-    let mut settled: Vec<(String, String)> = Vec::new();
-    for (id, summary) in summaries {
-        let Some(summary) = summary.filter(|_| wanted.contains(&id)) else {
-            continue;
-        };
-        settled.extend(summary.settled.iter().cloned());
-        let alive = !summary.ended()
-            && ipc::connect(&crate::paths::session_dir(&id), &id)
-                .await
-                .is_ok();
-        nodes.push(summary.node(alive));
-    }
-    // A session that is not running ended however its parent's registry says it
-    // did (a kill leaves no `session_ended` behind).
-    let outcomes: std::collections::HashMap<String, String> = settled.into_iter().collect();
-    for node in &mut nodes {
-        if matches!(node.state.as_str(), "crashed" | "ended")
-            && let Some(outcome) = outcomes.get(&node.id)
-        {
-            node.state = outcome.clone();
-        }
-    }
     // Oldest first inside a tree so a parent reads before what it started.
-    nodes.reverse();
+    let nodes = folds
+        .into_iter()
+        .rev()
+        .filter(|fold| wanted.contains(&fold.id))
+        .map(|fold| {
+            let (id, dir) = (fold.id.clone(), crate::paths::session_dir(&fold.id));
+            state::Seen::new(fold, &dir, None, |_| settled.get(&id).cloned()).into()
+        })
+        .collect();
     let mut roots = build_tree(nodes);
     roots.reverse();
     if args.json {
@@ -451,7 +379,7 @@ pub async fn ls(args: LsArgs) -> u8 {
 /// or the newest roots and what is below them. `heads` is newest first.
 pub fn select(heads: &[(String, Option<String>)], root: Option<&str>, all: bool) -> Vec<String> {
     let below = |top: &[String]| -> Vec<String> {
-        let mut set: std::collections::HashSet<&str> = top.iter().map(String::as_str).collect();
+        let mut set: HashSet<&str> = top.iter().map(String::as_str).collect();
         loop {
             let before = set.len();
             for (id, parent) in heads {
@@ -496,7 +424,8 @@ mod tests {
             parent: parent.map(str::to_string),
             depth,
             kind: "session".into(),
-            state: "running".into(),
+            state: state::RUNNING,
+            outcome: None,
             provider: "p".into(),
             model: "m".into(),
             hit_ratio: Some(0.5),
@@ -522,6 +451,7 @@ mod tests {
             "depth",
             "kind",
             "state",
+            "outcome",
             "model",
             "cache_hit_ratio",
             "task",

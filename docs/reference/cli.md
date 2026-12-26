@@ -244,6 +244,15 @@ Give a session's name to another name; arguments `<OLD> <NEW>`.
 
 Drop a name; the session and its log stay. Argument `<NAME>`.
 
+### `kelir state`
+
+What sessions are doing now, one JSON line each (`state.md`); arguments `[SESSION…]`
+
+| flag | takes | what it does |
+|---|---|---|
+| `--all` | nothing | Sessions that are over too |
+| `--follow` | nothing | Stay, and print a session again whenever its state changes |
+
 ### `kelir kill`
 
 Stop a child (and everything below it): `kill <session>` or `kill --tree`

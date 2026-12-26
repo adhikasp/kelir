@@ -23,7 +23,7 @@ kelir docs config                 # every config.toml key: type, default, overri
 kelir docs --search retry max wait # find which file mentions these words
 ```
 
-Topics: `README`, `config`, `cli`, `env`, `verbs`, `mcp`, `channels`, `gates`, `children`, `jobs`,
+Topics: `README`, `config`, `cli`, `env`, `verbs`, `mcp`, `channels`, `gates`, `children`, `jobs`, `state`,
 `providers`, `sources-and-skills`, `files`, `events`, `attach`, `notify`, `tui`, `troubleshooting`, `source-map`.
 
 ## The five things worth knowing by heart

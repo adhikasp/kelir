@@ -38,7 +38,7 @@ kelir ls forget <name>
   holder).
 - `kelir ls sessions` lists named sessions and the newest unnamed roots: name, id,
   state, last activity, tokens and cache-hit ratio, and (for a named run) `outcome`. `--json` adds
-  `model`, `steps` and `pid`.
+  `model`, `steps` and `pid`. The states are those of `state.md`.
 
 ## Flags
 

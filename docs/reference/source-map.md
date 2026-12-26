@@ -29,13 +29,13 @@ One file per subcommand. Uses everything below it.
 | `src/cli/children.rs` | `kelir run --child`, `kelir kill`, `kelir ls` |
 | `src/cli/ctl.rs` | `kelir ctl`: send one verb to a running session |
 | `src/cli/doctor.rs` | `kelir doctor`: provider, key and path diagnosis |
-| `src/cli/ls_index.rs` | `ls-summary.json` row cache |
 | `src/cli/mcp.rs` | the `kelir mcp` client side |
 | `src/cli/mod.rs` | the subcommands |
 | `src/cli/models.rs` | `kelir models`: the providers' model lists with filters |
 | `src/cli/named_run.rs` | `run --name --single-flight`: scheduler flags |
 | `src/cli/run.rs` | `kelir run`: options, front end choice, exit code |
 | `src/cli/sessions.rs` | `kelir ls`, `kelir kill` and session lookup |
+| `src/cli/state.rs` | `kelir state`: sessions as JSON lines, once or followed |
 | `src/cli/tui.rs` | `kelir tui`: starts a session with the terminal UI in front |
 
 ## 7. Terminal UI
@@ -173,6 +173,10 @@ What a session can do. None of them knows the core.
 | `src/features/sources/source/render.rs` | rendering sources into the frozen prompt |
 | `src/features/sources/source/types.rs` | source types and their order |
 | `src/features/sources/source/watch.rs` | watching source files for changes |
+| `src/features/state/fold.rs` | what a session log says, event by event |
+| `src/features/state/mod.rs` | a session's state: its log, its process and its jobs |
+| `src/features/state/tests.rs` | tests of the above |
+| `src/features/state/watch.rs` | every session's state kept current, for `--follow` |
 | `src/tools/bash.rs` | the `bash` call: shell, output tee, promotion |
 | `src/tools/edit.rs` | the `edit` call: exact replacement, line endings, create |
 | `src/tools/mod.rs` | the tool list, JSON schemas, dispatch and disable/enable |
@@ -251,6 +255,7 @@ What a session can do. None of them knows the core.
 | `src/sys/proc/mac.rs` | macOS process start time |
 | `src/sys/proc/mod.rs` | tool-child process grouping, so a stop kills the whole tree |
 | `src/sys/proc/win.rs` | the Windows Job Object shim and handle helpers |
+| `src/sys/reader.rs` | whether anyone still reads standard output |
 | `src/sys/runner.rs` | child process runner |
 | `src/sys/scope.rs` | Linux per-command systemd scope with memory limits |
 | `src/sys/shell.rs` | shell arguments and script files |

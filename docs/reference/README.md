@@ -28,6 +28,7 @@ else has to move with it.
 | `channels` | `kelir channel`, the bridge protocol, spool, fallback replies, `/stop` |
 | `gates` | `[gates]`, skill-bound gates, the six events, allow/deny/rewrite, fail-open, the example gates |
 | `jobs` | named sessions, `kelir run --name --single-flight`, the name lock, STATUS, scheduler recipes |
+| `state` | `kelir state`: what every session is doing now, as JSON lines, once or followed |
 | `children` | `kelir run --child`, `ls`, `kill`: children, caps, the tree, the trust model |
 | `providers` | the three providers: key sources, retries, limits, model metadata |
 | `sources-and-skills` | instruction files, skills, memory, attachments |

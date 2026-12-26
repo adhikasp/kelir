@@ -38,6 +38,8 @@ pub enum Command {
     Mcp(McpArgs),
     /// List sessions and children as a tree; manage session names.
     Ls(LsArgs),
+    /// What sessions are doing, one JSON line each; `--follow` prints every change.
+    State(StateArgs),
     /// Stop a child (and everything below it): `kill <session>` or `kill --tree`.
     Kill(KillArgs),
     /// Headless channel bridge: serve conversations from channel MCP servers.
@@ -284,6 +286,20 @@ pub enum LsCommand {
     Rename(SessionsRenameArgs),
     /// Drop a name (the session and its log stay).
     Forget(SessionsForgetArgs),
+}
+
+/// `kelir state [SESSION…]`.
+#[derive(Debug, Args, Clone)]
+pub struct StateArgs {
+    /// Only these sessions: a name, a session id or a unique prefix of one.
+    #[arg(value_name = "SESSION")]
+    pub sessions: Vec<String>,
+    /// Every session on disk (the default: those that have something running).
+    #[arg(long)]
+    pub all: bool,
+    /// Keep running, and print a session's line again whenever it changes.
+    #[arg(long)]
+    pub follow: bool,
 }
 
 /// `kelir kill`.

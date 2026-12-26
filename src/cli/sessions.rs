@@ -2,7 +2,8 @@
 
 use serde::Serialize;
 
-use crate::features::names::*;
+use crate::features::names::{forget, list, rename};
+use crate::features::state;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Summary {
@@ -12,92 +13,47 @@ pub struct Summary {
     pub model: String,
     pub started: String,
     pub last_activity: String,
-    pub steps: usize,
+    pub steps: u64,
     pub tokens: u64,
     pub cache_hit_ratio: Option<f64>,
     pub pid: Option<u32>,
     pub parent: Option<String>,
-    /// Outcome of the last single-flight run bound to this name.
+    /// Outcome of the last single-flight run bound to this name, otherwise of the last turn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outcome: Option<String>,
 }
 
-/// Summarise one session from its log, or `None` when it has none.
-pub fn summarize(id: &str, names: &std::collections::HashMap<String, String>) -> Option<Summary> {
-    let dir = crate::paths::session_dir(id);
-    let read = crate::log::event::read_events(&dir.join("events.jsonl")).ok()?;
-    let events = read.events;
-    let first = events.first()?;
-    let (mut model, mut parent) = (String::new(), None);
-    for event in &events {
-        match &event.body {
-            crate::log::event::EventBody::SessionStarted {
-                format: 1,
-                model: m,
-                parent: p,
-                ..
-            } => {
-                model = m.clone();
-                parent = p.clone();
-            }
-            crate::log::event::EventBody::StepStarted { model: m, .. } => model = m.clone(),
-            _ => {}
-        }
-    }
-    let tally = crate::provider::usage::Tally::from_events(
-        &events,
-        crate::provider::usage::Warn::default(),
-    );
-    let pid = holder(&dir);
-    let state = if pid.is_some() {
-        "running".to_string()
-    } else if matches!(
-        events.last().map(|event| &event.body),
-        Some(crate::log::event::EventBody::SessionEnded { .. })
-    ) && tally.state == "running"
-    {
-        "stopped".to_string()
-    } else if tally.state == "running" {
-        // The log ends mid-turn and nothing owns it: a crash.
-        "crashed".to_string()
-    } else {
-        tally.state.clone()
-    };
-    Some(Summary {
-        session: id.to_string(),
-        name: names.get(id).cloned(),
-        state,
-        model,
-        started: first.ts.clone(),
-        last_activity: events.last().map(|e| e.ts.clone()).unwrap_or_default(),
-        steps: events
-            .iter()
-            .filter(|e| matches!(e.body, crate::log::event::EventBody::StepStarted { .. }))
-            .count(),
-        tokens: tally.prompt + tally.completion,
-        cache_hit_ratio: (tally.prompt > 0).then(|| tally.cached as f64 / tally.prompt as f64),
-        pid,
-        parent,
-        outcome: names
-            .iter()
-            .find(|(session, _)| session.as_str() == id)
-            .and_then(|(_, name)| crate::cli::named_run::read_status(name).ok().flatten())
-            .map(|status| status.outcome),
-    })
+/// The outcome of the last single-flight run bound to `name`.
+fn run_outcome(name: &str) -> Option<String> {
+    let status = crate::cli::named_run::read_status(name).ok().flatten()?;
+    Some(status.outcome)
 }
 
-fn name_index() -> std::collections::HashMap<String, String> {
-    list()
-        .into_iter()
-        .filter_map(|row| row.entry.ok().map(|entry| (entry.session, row.name)))
-        .collect()
+impl From<state::Seen> for Summary {
+    fn from(seen: state::Seen) -> Self {
+        Summary {
+            state: seen.state().into(),
+            outcome: (seen.name.as_deref().and_then(run_outcome))
+                .or_else(|| seen.outcome().map(str::to_string)),
+            steps: seen.fold.steps,
+            tokens: seen.fold.tokens(),
+            cache_hit_ratio: seen.fold.cache_hit_ratio(),
+            session: seen.fold.id,
+            name: seen.name,
+            model: seen.fold.model,
+            started: seen.fold.started,
+            last_activity: seen.fold.updated,
+            pid: seen.pid,
+            parent: seen.fold.parent,
+        }
+    }
 }
 
 /// How many unnamed root sessions `kelir ls sessions` adds to the named ones.
 const RECENT: usize = 20;
 
 pub fn sessions_ls(args: &crate::cli::args::SessionsLsArgs) -> u8 {
-    let index = name_index();
+    let index = state::name_index();
     let mut rows: Vec<Summary> = Vec::new();
     let mut unnamed = 0usize;
     for id in crate::paths::sessions_newest_first() {
@@ -108,7 +64,7 @@ pub fn sessions_ls(args: &crate::cli::args::SessionsLsArgs) -> u8 {
         if !args.all && !named && unnamed >= RECENT {
             continue;
         }
-        let Some(summary) = summarize(&id, &index) else {
+        let Some(summary) = state::see(&id, index.get(&id).cloned()).map(Summary::from) else {
             continue;
         };
         if !args.all && summary.parent.is_some() {
@@ -142,10 +98,7 @@ pub fn sessions_ls(args: &crate::cli::args::SessionsLsArgs) -> u8 {
                         cache_hit_ratio: None,
                         pid: None,
                         parent: None,
-                        outcome: crate::cli::named_run::read_status(&row.name)
-                            .ok()
-                            .flatten()
-                            .map(|status| status.outcome),
+                        outcome: run_outcome(&row.name),
                     });
                 }
             }

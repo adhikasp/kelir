@@ -102,6 +102,7 @@ Run `kelir` in your project to start an interactive session. Use the searchable
 kelir ls
 kelir ctl latest say "Keep the public API unchanged."
 kelir attach latest --follow
+kelir state --follow          # what every session is doing, as JSON lines for your own tools
 ```
 
 Use the session ID instead of `latest` when several sessions are open.

@@ -60,6 +60,7 @@ pub const TOPICS: &[Topic] = &[
     topic("gates", include_str!("../../docs/reference/gates.md")),
     topic("children", include_str!("../../docs/reference/children.md")),
     topic("jobs", include_str!("../../docs/reference/jobs.md")),
+    topic("state", include_str!("../../docs/reference/state.md")),
     topic(
         "providers",
         include_str!("../../docs/reference/providers.md"),

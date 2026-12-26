@@ -65,10 +65,10 @@ ses_…  running  d0 session m  cache 61%  fix the failing tests
   ses_…  done     d1 child   m  cache 40%  read the logs and say why it fails
 ```
 
-`--json` prints the same as a nested array (`id`, `parent`, `depth`, `kind`, `state`,
+`--json` prints the same as a nested array (`id`, `parent`, `depth`, `kind`, `state`, `outcome`,
 `provider`, `model`, `cache_hit_ratio`, `task`, `children`).
-`state` is the session's own while it runs and the registry's word (`done`, `killed`,
-`lost`, …) afterwards. `kelir ctl <root> status` lists the live registry
+`state` is `running`, `idle`, `ended` or `crashed` (`state.md`), and `outcome` says how a session came
+out (`done`, `killed`, `lost`, …); the text shows the outcome instead of `ended`. `kelir ctl <root> status` lists the live registry
 (`child_list`: session, depth, kind, state, pid).
 
 `kelir kill <session>` stops a **descendant** of the session the call runs in and
