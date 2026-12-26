@@ -267,3 +267,4 @@ What a session can do. None of them knows the core.
 | `src/paths.rs` | per-OS state and config directories |
 | `src/util.rs` | small shared helpers: hashing, truncation, redaction, path strings |
 | `src/util/bounds.rs` | verified bounds |
+| `src/util/lines.rs` | stdout as a queue, so a slow `--json` reader never stalls the session |

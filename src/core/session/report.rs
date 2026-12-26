@@ -88,14 +88,8 @@ impl Session {
         }
     }
 
-    /// Append one event. Oversized payloads go to `blobs/` first, named by the
-    /// seq the event is about to get.
+    /// Append one event and show it. The first prompt also names the session.
     pub(crate) fn record(&mut self, body: EventBody) -> Result<LogEvent, String> {
-        let seq = self
-            .log
-            .writer
-            .next_seq()
-            .map_err(|error| error.to_string())?;
         let title = if !self.log.titled
             && let EventBody::User { text, from, .. } = &body
             && from != "cli"
@@ -106,39 +100,14 @@ impl Session {
         } else {
             None
         };
-        let body = spill_payloads(body, &self.log.blobs, seq)?;
-        let event = self
-            .log
-            .writer
-            .append(body)
-            .map_err(|error| format!("cannot append to the event log: {error}"))?;
-        // Completion is a durability boundary: do not publish the event or
-        // notify anyone until the journal has been synced.
-        if matches!(event.body, EventBody::TurnEnded { .. }) {
-            self.log
-                .writer
-                .sync()
-                .map_err(|error| format!("cannot sync the event log: {error}"))?;
-        }
+        let event = self.split().0.record(body)?;
         // One place to append and to publish: the live TUI and `attach` now
         // consume the very same event, with no translation layer between.
         self.emit(crate::core::ui::View::Log(event.clone()));
-        if self.out.json {
-            let stdout = std::io::stdout();
-            let mut lock = stdout.lock();
-            let _ = writeln!(
-                lock,
-                "{}",
-                serde_json::to_string(&event).unwrap_or_default()
-            );
-            let _ = lock.flush();
-        }
         if let EventBody::SessionTitle { title } = &event.body {
             self.log.titled = true;
             self.report_title(title);
         }
-        self.tally.observe(event.seq, &event.body);
-        self.log.events.push(event.clone());
         // Name the session from its first prompt: deterministic, no model call.
         if let Some(title) = title {
             self.record(EventBody::SessionTitle { title })?;
@@ -160,7 +129,7 @@ impl Session {
                 text: warning.message.clone(),
             }));
             self.ui_note(format!("» warning: {}", warning.message));
-            if !self.out.json && !self.out.tui {
+            if self.out.json.is_none() && !self.out.tui {
                 eprintln!("kelir: warning: {}", warning.message);
             }
         }
@@ -326,9 +295,9 @@ impl Session {
     }
 
     pub(crate) fn print_result(&self, exit_code: u8, error: Option<&str>) {
-        if !self.out.json {
+        let Some(lines) = &self.out.json else {
             return;
-        }
+        };
         let steps = self
             .log
             .events
@@ -349,7 +318,7 @@ impl Session {
                 })
                 .unwrap_or("done")
         };
-        print_result_event(
+        lines.send(result_line(
             outcome,
             exit_code,
             if error.is_some() {
@@ -360,7 +329,7 @@ impl Session {
             steps,
             Some((&self.log.id, &self.log.dir)),
             error,
-        );
+        ));
     }
 
     pub(crate) fn state(&self) -> Value {

@@ -60,7 +60,11 @@ impl Session {
                 governor: prepared.governor,
             },
             out: Out {
-                json: opts.json,
+                json: opts
+                    .json
+                    .then(crate::util::lines::Lines::stdout)
+                    .transpose()
+                    .map_err(|error| format!("cannot start the output thread: {error}"))?,
                 echo_assistant: !opts.ask && opts.front.is_none(),
                 keep: opts.keep,
                 tui: opts.front.is_some(),

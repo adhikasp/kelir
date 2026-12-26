@@ -539,6 +539,16 @@ impl LiveSession {
         self.stderr.lock().unwrap().clone()
     }
 
+    /// Shrink the session's stdout pipe to one page, as Linux does by itself for a user with many
+    /// pipes open: a session nobody reads fills it after a few events.
+    #[cfg(target_os = "linux")]
+    pub fn one_page_of_stdout(&self) {
+        use std::os::fd::AsRawFd as _;
+        let fd = self.stdout.get_ref().as_raw_fd();
+        let size = unsafe { libc::fcntl(fd, libc::F_SETPIPE_SZ, 4096) };
+        assert_eq!(size, 4096, "{}", std::io::Error::last_os_error());
+    }
+
     /// Let every call that is blocked on [`HOLD`] go on.
     pub fn release(&self) {
         std::fs::write(self.cwd.join("kelir-release"), b"go").expect("write the release file");

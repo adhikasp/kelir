@@ -332,7 +332,7 @@ impl Session {
             }
             // The TUI renders its own line from the call-settled log event; only the
             // headless path prints here, so the painter is the only writer.
-            if !self.out.json && !self.out.tui {
+            if self.out.json.is_none() && !self.out.tui {
                 let line = format!(
                     "→ {} {} · {} · {} B · {:.1}s",
                     call.name,
@@ -482,7 +482,7 @@ impl Session {
     pub(crate) fn show_wait(&mut self, status: Option<u16>, wait: Duration, attempt: u32) {
         let line = crate::provider::retry::wait_line(status, wait, attempt);
         self.ui_note(format!("» {line}"));
-        if !self.out.json && !self.out.tui {
+        if self.out.json.is_none() && !self.out.tui {
             eprintln!("kelir: {line}");
         }
         self.emit(crate::core::ui::View::Live(

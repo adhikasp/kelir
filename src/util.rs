@@ -2,6 +2,7 @@
 //! Deduped text and process helpers.
 
 pub(crate) mod bounds;
+pub(crate) mod lines;
 
 pub fn now_ts() -> String {
     time::OffsetDateTime::now_utc()

@@ -26,7 +26,7 @@ use crate::core::verbs::{self, Boundary, Pending, Scheduler, Verb};
 use crate::features::herdr::{Herdr, State as HerdrState};
 use crate::ipc::{self, Incoming, Request, Response};
 use crate::log::event::{
-    Blobs, EventBody, EventLog, LogEvent, LoggedToolCall, Payload, SystemInfo, spill_payloads,
+    Blobs, EventBody, EventLog, LogEvent, LoggedToolCall, Payload, SystemInfo,
 };
 use crate::log::resume::{self, UnsettledCall};
 use crate::provider::chat::ToolCall;
@@ -257,54 +257,35 @@ impl Session {
         Ok(())
     }
 
+    /// The session as a feature sees it, and the features beside it: the one place that says which
+    /// parts of the core a hook may touch.
+    pub(crate) fn split(&mut self) -> (Cx<'_>, &mut crate::core::features::Features) {
+        let cx = Cx {
+            writer: &mut self.log.writer,
+            blobs: &mut self.log.blobs,
+            events: &mut self.log.events,
+            ui: &self.out.ui,
+            cfg: &self.cfg,
+            dir: &self.log.dir,
+            id: &self.log.id,
+            model: &mut self.provider.model,
+            provider_name: &mut self.provider.provider_name,
+            client: &mut self.provider.client,
+            active_provider: &mut self.provider.active_provider,
+            governor: &mut self.provider.governor,
+            ctx: &self.ctx,
+            tally: &mut self.tally,
+            json: self.out.json.as_ref(),
+        };
+        (cx, &mut self.features)
+    }
+
     /// `model` swaps the provider/model for the rest of the session: a thin
     /// delegation, so a verb remains a core decision and the state lives in the feature.
     pub(crate) fn swap_model(&mut self, target: &str) -> Result<(), String> {
         let before = self.provider.provider_name.clone();
         let result = {
-            let Session {
-                log:
-                    Log {
-                        writer,
-                        blobs,
-                        events,
-                        dir,
-                        id,
-                        ..
-                    },
-                provider:
-                    Provider {
-                        model,
-                        provider_name,
-                        client,
-                        active_provider,
-                        governor,
-                        ..
-                    },
-                out: Out { ui, json, .. },
-                cfg,
-                ctx,
-                tally,
-                features,
-                ..
-            } = self;
-            let mut cx = Cx {
-                writer,
-                blobs,
-                events,
-                ui,
-                cfg,
-                dir,
-                id,
-                model,
-                provider_name,
-                client,
-                active_provider,
-                governor,
-                ctx,
-                tally,
-                json: *json,
-            };
+            let (mut cx, features) = self.split();
             features.models.swap_model(target, &mut cx)
         };
         // A body field one provider refused is not a fact about the next: after a swap across

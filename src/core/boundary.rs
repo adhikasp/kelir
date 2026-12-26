@@ -31,7 +31,7 @@ pub struct Cx<'a> {
     pub(crate) governor: &'a mut Option<crate::provider::governor::Governor>,
     pub(crate) ctx: &'a crate::tools::Ctx,
     pub(crate) tally: &'a mut crate::provider::usage::Tally,
-    pub(crate) json: bool,
+    pub(crate) json: Option<&'a crate::util::lines::Lines>,
 }
 
 #[allow(dead_code)]
@@ -49,16 +49,15 @@ impl<'a> Cx<'a> {
             .writer
             .append(body)
             .map_err(|error| format!("cannot append to the event log: {error}"))?;
-        if self.json {
-            use std::io::Write as _;
-            let stdout = std::io::stdout();
-            let mut lock = stdout.lock();
-            let _ = writeln!(
-                lock,
-                "{}",
-                serde_json::to_string(&event).unwrap_or_default()
-            );
-            let _ = lock.flush();
+        // Completion is a durability boundary: do not publish the event or
+        // notify anyone until the journal has been synced.
+        if matches!(event.body, EventBody::TurnEnded { .. }) {
+            self.writer
+                .sync()
+                .map_err(|error| format!("cannot sync the event log: {error}"))?;
+        }
+        if let Some(lines) = self.json {
+            lines.send(serde_json::to_string(&event).unwrap_or_default());
         }
         self.tally.observe(event.seq, &event.body);
         self.events.push(event.clone());

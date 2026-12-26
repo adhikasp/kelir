@@ -5,14 +5,14 @@
 use super::*;
 
 /// a model id on the current provider, while `openrouter/deepseek/deepseek-chat` names a provider.
-pub fn print_result_event(
+pub fn result_line(
     outcome: &str,
     exit_code: u8,
     final_text: &str,
     steps: usize,
     session: Option<(&str, &Path)>,
     error: Option<&str>,
-) {
+) -> String {
     let mut value = json!({
         "type": "result",
         "outcome": outcome,
@@ -28,10 +28,7 @@ pub fn print_result_event(
     if let Some(message) = error {
         value["error"] = json!(message);
     }
-    let stdout = std::io::stdout();
-    let mut lock = stdout.lock();
-    let _ = writeln!(lock, "{value}");
-    let _ = lock.flush();
+    value.to_string()
 }
 
 /// The head of a settled call in headless output: every native tool's human-readable `description` when

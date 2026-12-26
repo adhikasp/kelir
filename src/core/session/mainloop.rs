@@ -71,7 +71,7 @@ impl Session {
                     )
                 }
                 Ok(TurnEnd::Stopped(why)) => {
-                    if !self.out.json && !self.out.tui && !why.is_empty() {
+                    if self.out.json.is_none() && !self.out.tui && !why.is_empty() {
                         eprintln!("→ turn stopped: {why}");
                     }
                     reason = "stopped".into();
@@ -223,49 +223,7 @@ impl Session {
                 _ => None,
             };
             if let Some(list) = landed {
-                let Self {
-                    log:
-                        Log {
-                            writer,
-                            blobs,
-                            events,
-                            dir,
-                            id,
-                            ..
-                        },
-                    provider:
-                        Provider {
-                            model,
-                            provider_name,
-                            client,
-                            active_provider,
-                            governor,
-                            ..
-                        },
-                    out: Out { ui, json, .. },
-                    cfg,
-                    ctx,
-                    tally,
-                    features,
-                    ..
-                } = self;
-                let mut cx = Cx {
-                    writer,
-                    blobs,
-                    events,
-                    ui,
-                    cfg,
-                    dir,
-                    id,
-                    model,
-                    provider_name,
-                    client,
-                    active_provider,
-                    governor,
-                    ctx,
-                    tally,
-                    json: *json,
-                };
+                let (mut cx, features) = self.split();
                 features.models.apply_list(list, &mut cx);
                 continue;
             }

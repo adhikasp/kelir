@@ -114,7 +114,8 @@ pub(crate) struct Provider {
 
 /// Where a session's output goes: stdout shapes, the UI sink and the Herdr status.
 pub(crate) struct Out {
-    pub(crate) json: bool,
+    /// The NDJSON stream of `--json`, when it was asked for.
+    pub(crate) json: Option<crate::util::lines::Lines>,
     pub(crate) echo_assistant: bool,
     pub(crate) keep: bool,
     pub(crate) tui: bool,

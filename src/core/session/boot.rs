@@ -17,7 +17,7 @@ pub async fn start(mut opts: Options) -> u8 {
             // A scripted caller reads the result line, even for a usage error.
             if opts.json {
                 let (code, message) = (failure.code(), Some(failure.message()));
-                print_result_event("error", code, "", 0, None, message);
+                println!("{}", result_line("error", code, "", 0, None, message));
             }
             failure.code()
         }
@@ -121,7 +121,10 @@ async fn drive(opts: &mut Options) -> Result<u8, Failure> {
     if let Err(message) = &exit {
         eprintln!("kelir: {message}");
     } else if opts.ask && !session.run.final_text.is_empty() {
-        println!("{}", session.run.final_text);
+        match &session.out.json {
+            Some(lines) => lines.send(session.run.final_text.clone()),
+            None => println!("{}", session.run.final_text),
+        }
     }
     session.print_result(code, exit.as_ref().err().map(String::as_str));
     // The session has ended: stop listening and stop advertising an owner
@@ -132,6 +135,10 @@ async fn drive(opts: &mut Options) -> Result<u8, Failure> {
     // detection is not enough: the marker itself has to go.
     served.close().await;
     crate::features::names::release_owner(&session.log.dir);
+    // Last, because a slow reader decides how long this takes.
+    if let Some(lines) = session.out.json.take() {
+        lines.finish();
+    }
     if restart && exit.is_ok() {
         return Ok(EXIT_RESTART);
     }

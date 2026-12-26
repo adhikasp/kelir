@@ -89,7 +89,7 @@ fn test_session(model: &str) -> Session {
             governor: None,
         },
         out: Out {
-            json: true,
+            json: None,
             echo_assistant: false,
             keep: false,
             tui: false,
@@ -380,49 +380,7 @@ fn a_window_that_changes_after_a_swap_is_announced_once() {
         0,
     );
     cache.fetched_at_ms = crate::provider::models::now_ms();
-    let Session {
-        log:
-            Log {
-                writer,
-                blobs,
-                events,
-                dir,
-                id,
-                ..
-            },
-        provider:
-            Provider {
-                model,
-                provider_name,
-                client,
-                active_provider,
-                governor,
-                ..
-            },
-        out: Out { ui, json, .. },
-        cfg,
-        ctx,
-        tally,
-        features,
-        ..
-    } = &mut session;
-    let mut cx = Cx {
-        writer,
-        blobs,
-        events,
-        ui,
-        cfg,
-        dir,
-        id,
-        model,
-        provider_name,
-        client,
-        active_provider,
-        governor,
-        ctx,
-        tally,
-        json: *json,
-    };
+    let (mut cx, features) = session.split();
     features.models.apply_list(
         ModelList {
             cache: Some(cache),
@@ -450,49 +408,7 @@ fn a_window_that_changes_after_a_swap_is_announced_once() {
 
     // A second answer for the same model is silent: the number did not move
     // for a new model, so there is nothing new to say.
-    let Session {
-        log:
-            Log {
-                writer,
-                blobs,
-                events,
-                dir,
-                id,
-                ..
-            },
-        provider:
-            Provider {
-                model,
-                provider_name,
-                client,
-                active_provider,
-                governor,
-                ..
-            },
-        out: Out { ui, json, .. },
-        cfg,
-        ctx,
-        tally,
-        features,
-        ..
-    } = &mut session;
-    let mut cx = Cx {
-        writer,
-        blobs,
-        events,
-        ui,
-        cfg,
-        dir,
-        id,
-        model,
-        provider_name,
-        client,
-        active_provider,
-        governor,
-        ctx,
-        tally,
-        json: *json,
-    };
+    let (mut cx, features) = session.split();
     features.models.apply_list(
         ModelList {
             cache: None,

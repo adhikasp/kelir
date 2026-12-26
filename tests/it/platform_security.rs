@@ -593,6 +593,34 @@ async fn a_settled_report_replayed_fifty_times_wakes_the_model_once() {
     assert_eq!(code, 0, "{stderr}");
 }
 
+/// A reader that pauses must not take the session with it: its verbs are still answered, and every
+/// event is there once somebody reads again.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_session_whose_output_nobody_reads_still_answers() {
+    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
+    let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
+    session.wait_for("turn_ended").await;
+    session.one_page_of_stdout();
+    let token = token_of(&session);
+    for _ in 0..40 {
+        let request = json!({"verb": "model", "from": "ctl", "token": token, "args": {"id": "m"}});
+        let answer = raw(&session, request).await;
+        assert!(answer["ok"].is_boolean(), "{answer}");
+    }
+    let logged = session
+        .log()
+        .iter()
+        .filter(|event| event["type"] == "verb")
+        .count();
+    assert!(logged > 20, "the verbs are on the record: {logged}");
+    for _ in 0..logged {
+        session.wait_for("verb").await;
+    }
+    let (code, stderr) = session.end().await;
+    assert_eq!(code, 0, "{stderr}");
+}
+
 /// `kelir ctl` from a human's terminal keeps working: it reads the token from
 /// the session's own directory, and that file exists, is not world-readable, and
 /// is the only place the secret lives — never the log, never stdout, never an

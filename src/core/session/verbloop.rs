@@ -396,49 +396,7 @@ impl Session {
                     path,
                     text,
                 } => {
-                    let Self {
-                        log:
-                            Log {
-                                writer,
-                                blobs,
-                                events,
-                                dir,
-                                id,
-                                ..
-                            },
-                        provider:
-                            Provider {
-                                model,
-                                provider_name,
-                                client,
-                                active_provider,
-                                governor,
-                                ..
-                            },
-                        out: Out { ui, json, .. },
-                        cfg,
-                        ctx,
-                        tally,
-                        features,
-                        ..
-                    } = self;
-                    let mut cx = Cx {
-                        writer,
-                        blobs,
-                        events,
-                        ui,
-                        cfg,
-                        dir,
-                        id,
-                        model,
-                        provider_name,
-                        client,
-                        active_provider,
-                        governor,
-                        ctx,
-                        tally,
-                        json: *json,
-                    };
+                    let (mut cx, features) = self.split();
                     match features.sources.apply_skills(
                         kind,
                         &name,

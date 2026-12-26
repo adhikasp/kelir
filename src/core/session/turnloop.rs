@@ -47,49 +47,7 @@ impl Session {
                 };
 
             // Apply metadata before this boundary reads the provider window.
-            let Self {
-                log:
-                    Log {
-                        writer,
-                        blobs,
-                        events,
-                        dir,
-                        id,
-                        ..
-                    },
-                provider:
-                    Provider {
-                        model,
-                        provider_name,
-                        client,
-                        active_provider,
-                        governor,
-                        ..
-                    },
-                out: Out { ui, json, .. },
-                cfg,
-                ctx,
-                tally,
-                features,
-                ..
-            } = self;
-            let mut cx = Cx {
-                writer,
-                blobs,
-                events,
-                ui,
-                cfg,
-                dir,
-                id,
-                model,
-                provider_name,
-                client,
-                active_provider,
-                governor,
-                ctx,
-                tally,
-                json: *json,
-            };
+            let (mut cx, features) = self.split();
             features.before_step(&mut cx).await;
             let applied = self.apply(Boundary::BeforeStep).await?;
             if let Some(end) = boundary_end(policy::Phase::BeforeStep, applied) {
@@ -102,49 +60,7 @@ impl Session {
             }
             // Append changed sources without rewriting the system prompt.
             {
-                let Self {
-                    log:
-                        Log {
-                            writer,
-                            blobs,
-                            events,
-                            dir,
-                            id,
-                            ..
-                        },
-                    provider:
-                        Provider {
-                            model,
-                            provider_name,
-                            client,
-                            active_provider,
-                            governor,
-                            ..
-                        },
-                    out: Out { ui, json, .. },
-                    cfg,
-                    ctx,
-                    tally,
-                    features,
-                    ..
-                } = self;
-                let mut cx = Cx {
-                    writer,
-                    blobs,
-                    events,
-                    ui,
-                    cfg,
-                    dir,
-                    id,
-                    model,
-                    provider_name,
-                    client,
-                    active_provider,
-                    governor,
-                    ctx,
-                    tally,
-                    json: *json,
-                };
+                let (mut cx, features) = self.split();
                 features.check_sources(&mut cx)?;
             }
             // A key that is within two minutes of its expiry is re-read before the request: opencode refreshes its
@@ -214,7 +130,7 @@ impl Session {
             // Test durability between the assistant event and tool execution.
             crash_at("usage");
 
-            if !self.out.json && self.out.echo_assistant && !text.is_empty() {
+            if self.out.json.is_none() && self.out.echo_assistant && !text.is_empty() {
                 println!("{text}");
                 let _ = std::io::stdout().flush();
             }
@@ -342,7 +258,7 @@ impl Session {
             }
             Err(message) => {
                 // Not fatal: the request goes out with the key we have.
-                if !self.out.json && !self.out.tui {
+                if self.out.json.is_none() && !self.out.tui {
                     eprintln!("kelir: {message}");
                 }
             }
