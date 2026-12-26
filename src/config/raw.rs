@@ -1,5 +1,7 @@
 //! Raw TOML shapes, defaults and provider constants.
 use crate::config::types::*;
+use crate::features::mcp::config::RawMcpServer;
+use crate::provider::settings::*;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -65,21 +67,6 @@ pub(super) struct RawMcp {
     pub(super) servers: BTreeMap<String, RawMcpServer>,
 }
 
-/// One MCP server. The name is the CLI word and a directory name, so it is
-/// validated at load time (see [`crate::features::mcp::config::valid_name`]).
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct RawMcpServer {
-    pub command: String,
-    pub args: Vec<String>,
-    pub env: BTreeMap<String, String>,
-    pub description: String,
-    pub channel: bool,
-    pub timeout: Option<u64>,
-    pub reply_tool: Option<String>,
-    pub declare_capabilities: Vec<String>,
-}
-
 /// Every table is strict: an unknown key is the ordinary unknown-key error,
 /// with no "was removed" message for any name.
 #[derive(Debug, Default, Deserialize)]
@@ -132,21 +119,6 @@ pub(super) struct RawProvider {
     pub(super) session_header: Option<String>,
     pub(super) max_concurrent_requests: Option<u32>,
 }
-
-pub const PROVIDER_OPENROUTER: &str = "openrouter";
-pub const PROVIDER_GO: &str = "opencode-go";
-/// A self-hosted OpenAI-compatible server (llama.cpp's `llama-server`, an engine's own `/v1`): no
-/// account, usually no key, and a `base_url` that is the only thing a config has to say.
-pub const PROVIDER_LOCAL: &str = "local";
-
-pub const PROVIDER_CHATGPT: &str = "chatgpt";
-pub const CHATGPT_BASE_URL: &str = "https://api.openai.com/v1";
-pub const PROVIDERS: [&str; 4] = [
-    PROVIDER_OPENROUTER,
-    PROVIDER_GO,
-    PROVIDER_LOCAL,
-    PROVIDER_CHATGPT,
-];
 
 /// Where `local` points when a config says nothing: `llama-server`'s own default port.
 pub const LOCAL_DEFAULT_BASE_URL: &str = "http://127.0.0.1:8080/v1";

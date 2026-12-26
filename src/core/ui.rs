@@ -72,17 +72,7 @@ pub fn note_event(text: impl Into<String>) -> LogEvent {
 /// The error counterpart of [`note_event`]: a view-only diagnostic, never a
 /// record in `events.jsonl`.
 pub fn error_event(message: impl Into<String>) -> LogEvent {
-    LogEvent::new(
-        0,
-        EventBody::Error {
-            location: "ui".into(),
-            message: message.into(),
-            retryable: false,
-            status: None,
-            attempt: None,
-            retry_in_ms: None,
-        },
-    )
+    LogEvent::new(0, EventBody::problem("ui", message.into()))
 }
 
 /// One skill this session can load (`/skill <name>`).

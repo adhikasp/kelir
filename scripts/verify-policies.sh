@@ -17,7 +17,7 @@ trap 'rm -rf -- "$scratch"' EXIT
         compaction:src/core/compact/policy.rs \
         jsonl_framing:src/log/event/log/framing.rs \
         journal_sequence:src/log/event/log/sequence.rs \
-        fold:src/log/fold/policy.rs \
+        fold:src/core/fold/policy.rs \
         turn_exit:src/core/session/mainloop/policy.rs \
         turn_boundaries:src/core/session/turnloop/policy.rs \
         tool_batch:src/core/session/toolloop/policy.rs \

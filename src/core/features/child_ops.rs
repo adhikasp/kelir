@@ -203,7 +203,7 @@ pub(crate) async fn run_child(plan: Plan, reply: oneshot::Sender<Response>) {
         cwd: plan.cwd.clone(),
         parent: plan.me.clone(),
         parent_pid: std::process::id(),
-        parent_start_ms: children::start_ms(std::process::id()),
+        parent_start_ms: crate::sys::proc::start_ms(std::process::id()),
         depth,
         root: plan.root.clone(),
         root_sock: plan.root_sock.clone(),
@@ -220,7 +220,7 @@ pub(crate) async fn run_child(plan: Plan, reply: oneshot::Sender<Response>) {
     plan.groups.keep(host.group.clone());
     let up = json!({
         "child_id": child_id, "pid": host.pid,
-        "started_ms": children::start_ms(host.pid),
+        "started_ms": crate::sys::proc::start_ms(host.pid),
     });
     let upped = if root_is_me {
         ask_loop(

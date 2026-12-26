@@ -79,10 +79,8 @@ impl Hint {
     }
 
     async fn build_scorer(&self, ctx: &GateCtx<'_>) -> Result<std::sync::Arc<dyn Scorer>, String> {
-        let mut provider = ctx
-            .config
-            .provider(&self.provider_name)
-            .map_err(|error| error.to_string())?;
+        let mut provider = crate::provider::settings::lookup(ctx.providers, &self.provider_name)
+            .ok_or_else(|| format!("unknown provider `{}`", self.provider_name))?;
         if self.provider_name == ctx.provider_name {
             provider.key = ctx.provider.key.clone();
         } else {
@@ -100,7 +98,7 @@ impl Hint {
                 return Err(why);
             }
         }
-        if provider.kind == crate::config::ProviderKind::ChatGpt {
+        if provider.kind == crate::provider::settings::ProviderKind::ChatGpt {
             return Err("this gate needs its own Chat Completions/API-key provider; ChatGPT plan OAuth is only used by the session".into());
         }
         let base = self
@@ -437,7 +435,7 @@ pub struct ProviderScorer {
 impl ProviderScorer {
     pub fn new(
         client: &crate::provider::Client,
-        provider: &crate::config::ProviderConfig,
+        provider: &crate::provider::settings::ProviderConfig,
         model: &str,
     ) -> ProviderScorer {
         let headers = crate::provider::request_headers(provider, client.session_id(), None);

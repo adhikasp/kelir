@@ -7,20 +7,15 @@ use std::path::{Path, PathBuf};
 
 use super::slice::{has_source, slice_of};
 use crate::log::event::*;
+pub use crate::util::now_ts;
 
 pub const PAYLOAD_LIMIT: usize = 10 * 1024;
 /// How much of a spilled payload the event keeps for humans and gates.
 pub const PREVIEW_BYTES: usize = 1024;
 
-pub fn now_ts() -> String {
-    time::OffsetDateTime::now_utc()
-        .format(&time::format_description::well_known::Rfc3339)
-        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string())
-}
-
 /// A session's title, derived deterministically from its first prompt.
 pub fn title_from_prompt(prompt: &str) -> String {
-    let visible = crate::features::attachments::prompt_subject(after_envelope(prompt));
+    let visible = super::pointers::prompt_subject(after_envelope(prompt));
     let first = visible
         .lines()
         .find(|line| !line.trim().is_empty())

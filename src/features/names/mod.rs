@@ -239,7 +239,7 @@ pub fn write_owner(dir: &Path) {
     let pid = std::process::id();
     let body = serde_json::json!({
         "pid": pid,
-        "start": crate::features::children::start_ms(pid),
+        "start": crate::sys::proc::start_ms(pid),
     });
     let _ = write_atomic_volatile(&dir.join(OWNER_FILE), body.to_string().as_bytes());
 }
@@ -263,7 +263,7 @@ pub fn owner(dir: &Path) -> Option<(u32, Option<u64>)> {
 /// whose start time no longer matches (reuse) is not an owner.
 pub fn holder(dir: &Path) -> Option<u32> {
     let (pid, start) = owner(dir)?;
-    crate::features::children::process_alive(pid, start).then_some(pid)
+    crate::sys::proc::process_alive(pid, start).then_some(pid)
 }
 
 // ------------------------------------------------------- run --name / resolve

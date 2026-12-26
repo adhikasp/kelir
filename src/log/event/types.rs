@@ -308,3 +308,9 @@ event_body! {
         error: Option<String>,
     },
 }
+
+/// A message typed by a human (as opposed to a job wake, a gate note or a
+/// source). Those are the ones compaction pins.
+pub fn human_typed(from: &str) -> bool {
+    matches!(from, "tui" | "ctl" | "cli" | "channel")
+}

@@ -4,6 +4,7 @@
 //! A child is a `kelir` process the **session** starts on behalf of a `bash` call, so it lands in
 //! the session's process group (Unix) or Job Object (Windows) and dies with it.
 
+use crate::sys::proc::process_alive;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -418,42 +419,6 @@ impl Shared {
 
 // ----------------------------------------------------------------- liveness
 
-/// Milliseconds since the epoch for a process start time.
-pub fn millis(time: std::time::SystemTime) -> u64 {
-    time.duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis() as u64)
-        .unwrap_or(0)
-}
-
-/// The start time of `pid` in ms, when the platform can say.
-pub fn start_ms(pid: u32) -> Option<u64> {
-    crate::sys::proc::start_time(pid).map(millis)
-}
-
-/// Is `pid` the process that started at `started_ms`, and still running? A
-/// recycled pid (a different start time) and a zombie both read as gone.
-pub fn process_alive(pid: u32, started_ms: Option<u64>) -> bool {
-    if pid == 0 {
-        return false;
-    }
-    if !crate::sys::proc::alive(pid) {
-        return false;
-    }
-    #[cfg(target_os = "linux")]
-    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat"))
-        && let Some(after) = stat.rsplit_once(')').map(|(_, rest)| rest)
-        && after.trim_start().starts_with('Z')
-    {
-        return false;
-    }
-    match (started_ms, start_ms(pid)) {
-        (Some(was), Some(now)) => was.abs_diff(now) <= 2_000,
-        // The platform cannot say (macOS) or the process is not ours to look
-        // at: liveness is all there is.
-        _ => true,
-    }
-}
-
 /// Kill a registered process tree. The pid comes from the registry (the spawner
 /// reported it) or from a session's owner file, never from a caller's guess;
 /// its start time must still match. On Unix the registered child leads its own
@@ -660,6 +625,7 @@ pub fn session_dir(session: &str) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sys::proc::start_ms;
 
     fn new<'a>(parent: &'a str, session: &str) -> NewChild<'a> {
         NewChild {

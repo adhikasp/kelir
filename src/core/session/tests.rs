@@ -167,7 +167,7 @@ fn test_session(model: &str) -> Session {
         features: crate::core::features::Features {
             models: models::Models::new(1_000, "default", None, None, None, model),
             mcp: Some(crate::core::features::mcp::Mcp::new(
-                crate::features::mcp::broker::Broker::with_servers(
+                crate::features::mcp::broker::Broker::new(
                     Default::default(),
                     None,
                     std::env::temp_dir(),

@@ -360,7 +360,14 @@ async fn drive(args: crate::cli::args::ChannelArgs) -> u8 {
     let state = crate::paths::state_dir();
     let session_dir = state.join("channel");
     let _ = crate::paths::create_private_dir(&session_dir);
-    let broker = Broker::new(cwd, session_dir, "channel".to_string(), None);
+    let (servers, config_error) = crate::config::broker_servers(None, &cwd);
+    let broker = Broker::new(
+        servers,
+        config_error,
+        cwd,
+        session_dir,
+        "channel".to_string(),
+    );
     let configured: Vec<String> = broker.servers()["servers"]
         .as_array()
         .into_iter()

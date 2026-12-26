@@ -286,7 +286,7 @@ impl App {
         let title = if title.starts_with("[image: attachments/") && !title.contains(']') {
             "Image".to_string()
         } else {
-            crate::features::attachments::prompt_subject(&title)
+            crate::log::event::pointers::prompt_subject(&title)
                 .trim()
                 .to_owned()
         };

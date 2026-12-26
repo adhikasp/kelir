@@ -13,6 +13,8 @@
 #   6. no rust-version in Cargo.toml;
 #   7. CI's toolchain matches rust-toolchain.toml (unsuffixed; the whole pin
 #      lives in the file, not duplicated in the workflow).
+#   8. docs/reference/source-map.md has one row per src file;
+#   9. no import points up the layers (docs/reference/source-map.md).
 #
 # --self-test seeds each violation in isolation in a temporary copy of the
 # tree (copying only the files the checks read), asserts that the specific
@@ -153,6 +155,34 @@ check_source_map() {
   good "source map covers every src file"
 }
 
+# 9. Layers. A production line (above the inline test module) may name its own
+# layer and those below. The crate root (lib, main, docs) may name anything.
+check_layers() {
+  local hits
+  hits=$(find "$src_dir" -name '*.rs' -type f ! -name '*test*' ! -path '*/tests/*' -print | sort | xargs awk '
+    BEGIN {
+      split("util 0 envs 0 paths 0 sys 1 log 2 provider 3 ipc 3 tools 4 features 4 config 5 core 6 tui 7 cli 8", r, " ")
+      for (i = 1; i in r; i += 2) rank[r[i]] = r[i + 1]
+    }
+    FNR == 1 { split(FILENAME, p, "/"); own = p[2]; sub(/\.rs$/, "", own); skip = !(own in rank); held = 0 }
+    skip { next }
+    held && /^(pub(\([^)]*\))? )?mod / { skip = 1; next }
+    { held = /^#\[cfg\(test\)\]/ }
+    /^[[:space:]]*\/\// { next }
+    {
+      line = $0
+      while (match(line, /crate::[a-z_]+/)) {
+        to = substr(line, RSTART + 7, RLENGTH - 7)
+        if (to in rank && rank[to] > rank[own]) print FILENAME ":" FNR ": " own " uses " to
+        line = substr(line, RSTART + RLENGTH)
+      }
+    }' || true)
+  if [ -n "$hits" ]; then
+    bad "import up the layers: $hits"
+  fi
+  good "imports point down the layers"
+}
+
 check_all() {
   failures=0
   check_lengths
@@ -163,6 +193,7 @@ check_all() {
   check_rust_version
   check_ci_toolchain
   check_source_map
+  check_layers
   return "$failures"
 }
 
@@ -229,6 +260,9 @@ self_test() {
   seed_rust_version() { echo 'rust-version = "1.88"' >>"$tmp/Cargo.toml"; }
   seed_ci() { echo '          toolchain: stable' >>"$tmp/.github/workflows/ci.yml"; }
 
+  seed_layer() { sed -i.bak '1i use crate::tui::run;' "$tmp/src/sys/runner.rs"; }
+
+  seed_and_expect_fail layers seed_layer 'import up the layers'
   seed_and_expect_fail length seed_length 'lines before #[cfg(test)]'
   seed_and_expect_fail tags seed_tag 'milestone/review tags'
   seed_and_expect_fail session-fields seed_session 'has 31 fields'
@@ -243,7 +277,7 @@ self_test() {
     echo "self-test: ERROR — clean tree failed" >&2
     rc=1
   fi
-  [ "$rc" = 0 ] && echo "self-test: PASS (8 isolated seeds, each rule's own failure asserted; clean tree accepted)"
+  [ "$rc" = 0 ] && echo "self-test: PASS (one seed per rule, each rule's own failure asserted; clean tree accepted)"
   rm -rf "$tmp"
   trap - EXIT
   return "$rc"
@@ -252,6 +286,6 @@ self_test() {
 case "${1:-}" in
   --self-test) self_test ;;
   '') check_all ;;
-  -h|--help) sed -n '2,22p' "$0" ;;
+  -h|--help) sed -n '2,24p' "$0" ;;
   *) echo "shape: unknown argument: $1" >&2; exit 2 ;;
 esac

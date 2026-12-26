@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -321,8 +322,11 @@ impl GateInput {
 /// its own call, the log so far (read-only) and the session directory.
 pub struct GateCtx<'a> {
     pub client: &'a crate::provider::Client,
-    pub provider: &'a crate::config::ProviderConfig,
-    pub config: &'a crate::config::Config,
+    pub provider: &'a crate::provider::settings::ProviderConfig,
+    /// Every configured provider, for a gate that asks a model of its own.
+    pub providers: &'a BTreeMap<String, crate::provider::settings::ProviderConfig>,
+    /// The run's step budget, when it has one.
+    pub max_steps: Option<u32>,
     pub provider_name: &'a str,
     /// A line to record in the session log (a note from this built-in).
     pub note: &'a (dyn Fn(&str) + Sync),

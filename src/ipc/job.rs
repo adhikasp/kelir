@@ -1,13 +1,11 @@
-//! Background jobs: the shim, the status files, and the `kelir bg` CLI.
-//! A job is one `kelir bg-shim` process (the same binary) that spawns the command, hands it the
-//! output file directly and writes `bg/<id>.status` whenever its state changes.
-//! The shim owns the command's process tree: on Unix both are in the shim's process group
-//! (`setsid` for a job), on Windows the command is assigned to a named Job Object the shim keeps
+//! A job's record on disk and on the socket: the one shape the shim, the session, the CLI and the
+//! terminal UI all read. The shim writes `<job>/status`; everyone else only observes it.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::log::event::Payload;
 use crate::util::path_string;
@@ -422,4 +420,88 @@ pub fn settled_body(status: &Status) -> crate::log::event::EventBody {
             .state(&status.state)
             .out_path(&status.out),
     )
+}
+
+/// What a `kelir bg run` inside a call asks its session to do on Windows: start the shim **outside**
+/// the call's Job Object.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SpawnRequest {
+    pub dir: String,
+    /// The job id, when the caller already has one (a re-spawn).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub out: String,
+    pub cmd: String,
+    pub shell: Vec<String>,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sock: Option<String>,
+    /// The token the client holds; the session compares it with its own before
+    /// it starts anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+    /// The directory the client was in: a job started inside a call runs where
+    /// the call does, and the session is not there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// The client's environment: the job runs in it, not in the session's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub env: Vec<(String, String)>,
+}
+
+impl SpawnRequest {
+    pub fn pinned(mut self, sock: &str, token: &str, call_is_live: impl Fn(&str) -> bool) -> Self {
+        self.kind = KIND_JOB.to_string();
+        self.sock = Some(sock.to_string()).filter(|sock| !sock.trim().is_empty());
+        self.token = Some(token.to_string()).filter(|token| !token.is_empty());
+        self.job = None;
+        self.id = None;
+        self.call = self
+            .call
+            .take()
+            .map(|call| call.trim().to_string())
+            .filter(|call| !call.is_empty() && call_is_live(call));
+        self.env = filter_spawn_env(std::mem::take(&mut self.env));
+        self
+    }
+}
+
+/// How many variables, and how many bytes of them, a spawn request may bring.
+const SPAWN_ENV_MAX_VARS: usize = 4096;
+const SPAWN_ENV_MAX_BYTES: usize = 512 * 1024;
+
+/// The caller's environment as the session will pass it on: well-formed names
+/// only, bounded, and without the variables the session sets itself.
+fn filter_spawn_env(env: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut total = 0usize;
+    let mut out = Vec::new();
+    for (name, value) in env {
+        let sound = !name.is_empty()
+            && !name.contains(['=', '\0'])
+            && !value.contains('\0')
+            && !name.eq_ignore_ascii_case(crate::ipc::trust::TOKEN_ENV)
+            && !name.eq_ignore_ascii_case("KELIR_SOCK");
+        total += name.len() + value.len();
+        if !sound || out.len() >= SPAWN_ENV_MAX_VARS || total > SPAWN_ENV_MAX_BYTES {
+            continue;
+        }
+        out.push((name, value));
+    }
+    out
+}
+
+/// The job id of a `cancel` request: the argument itself, or `{"id": …}`.
+pub fn cancel_id(args: &Value) -> Result<String, String> {
+    let text = |key: &str| args.get(key).and_then(Value::as_str).map(str::to_string);
+    let id = text("id")
+        .or_else(|| text("job"))
+        .or_else(|| args.as_str().map(str::to_string))
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| "cancel: missing the job id".to_string())?;
+    Ok(id)
 }

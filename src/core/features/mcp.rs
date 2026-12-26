@@ -259,14 +259,10 @@ impl Mcp {
                 .and_then(Value::as_str)
                 .unwrap_or("unknown")
                 .to_string();
-            let _ = core.record(EventBody::Error {
-                location: "mcp".into(),
-                message: format!("channel server `{server}` is unavailable: {why}"),
-                retryable: false,
-                status: None,
-                attempt: None,
-                retry_in_ms: None,
-            });
+            let _ = core.record(EventBody::problem(
+                "mcp",
+                format!("channel server `{server}` is unavailable: {why}"),
+            ));
             core.sync();
             return;
         }
@@ -420,7 +416,7 @@ mod tests {
     }
 
     fn broker() -> crate::features::mcp::broker::Broker {
-        crate::features::mcp::broker::Broker::with_servers(
+        crate::features::mcp::broker::Broker::new(
             Default::default(),
             None,
             std::env::temp_dir(),

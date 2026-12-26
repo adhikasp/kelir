@@ -1,6 +1,5 @@
-//! The event log: serialisation, fold, resume and spill.
+//! The event log: serialisation, resume and spill.
 
 pub mod event;
-pub mod fold;
 pub mod resume;
 pub mod spill;

@@ -317,7 +317,7 @@ impl Ctl {
 /// the product (`process_alive`): `kill(pid, 0)` / owner watch, with Linux
 /// zombies counted as gone, instead of spawning `ps`/`tasklist` per poll.
 pub fn pid_alive(pid: u32) -> bool {
-    kelir::features::children::process_alive(pid, None)
+    kelir::sys::proc::process_alive(pid, None)
 }
 
 impl LiveSession {

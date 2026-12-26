@@ -25,7 +25,6 @@ impl BuiltinGate for TaskBudget {
     {
         Box::pin(async move {
             let steps = ctx
-                .config
                 .max_steps
                 .map_or_else(String::new, |cap| format!(", {cap} model steps"));
             let text = format!(

@@ -3,6 +3,7 @@
 //! Request: `{"verb": "say", "args": {"text": "hi"}, "from": "ctl", "token": "…"}`.
 //! Answer: one line, `{"ok": true, …}` or `{"ok": false, "error": "…"}`.
 
+pub mod job;
 pub mod tail;
 pub mod trust;
 
@@ -153,7 +154,7 @@ pub struct Incoming {
 #[derive(Debug)]
 pub enum Action {
     /// A status file in this session's `bg/` started or settled.
-    Note(crate::features::bg::Status),
+    Note(job::Status),
 }
 
 // The address: a path on Unix, a name on Windows.

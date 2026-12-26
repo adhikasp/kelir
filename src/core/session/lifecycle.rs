@@ -34,6 +34,8 @@ impl Session {
             ctx
         };
         let reopened = prepared.resume.is_some();
+        let (mcp_servers, mcp_error) =
+            crate::config::broker_servers(opts.common.config.as_deref(), &prepared.cwd);
         let mut session = Session {
             log: Log {
                 writer,
@@ -116,10 +118,11 @@ impl Session {
                 ),
                 mcp: Some(crate::core::features::mcp::Mcp::new(
                     crate::features::mcp::broker::Broker::new(
+                        mcp_servers,
+                        mcp_error,
                         prepared.cwd.clone(),
                         prepared.dir.clone(),
                         prepared.id.clone(),
-                        opts.common.config.as_deref(),
                     ),
                 )),
                 gates: Some(crate::core::features::gates::Gates::new()),
@@ -191,14 +194,7 @@ impl Session {
         // What the render had to say about its sources (a non-UTF-8 file read lossily, a truncation, a
         // malformed skill skipped): recorded once, so a file never vanishes without a trace.
         for warning in &prepared.system.warnings {
-            session.record(EventBody::Error {
-                location: "source".into(),
-                message: warning.clone(),
-                retryable: false,
-                status: None,
-                attempt: None,
-                retry_in_ms: None,
-            })?;
+            session.record(EventBody::problem("source", warning.clone()))?;
         }
         if session.run.has_task {
             session.record_plan_sources(false)?;
@@ -230,14 +226,7 @@ impl Session {
             if reported.contains(damage) {
                 continue;
             }
-            self.record(EventBody::Error {
-                location: "log".into(),
-                message: damage.clone(),
-                retryable: false,
-                status: None,
-                attempt: None,
-                retry_in_ms: None,
-            })?;
+            self.record(EventBody::problem("log", damage.clone()))?;
         }
         // Calls the log shows as requested or started but never settled get exactly one
         // synthetic result. Re-running them is what a naive replay does; it is how `rm -rf`

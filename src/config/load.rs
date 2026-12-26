@@ -2,8 +2,24 @@
 use crate::config::resolve::*;
 use crate::config::{raw::*, types::*};
 use crate::paths;
+use crate::provider::settings::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+/// The configured MCP servers for a broker. A config that cannot be read is no servers and the reason,
+/// not a failure: `kelir mcp` reports it when somebody asks for a server.
+pub fn broker_servers(
+    explicit: Option<&Path>,
+    cwd: &Path,
+) -> (
+    BTreeMap<String, crate::features::mcp::config::ServerConfig>,
+    Option<String>,
+) {
+    match load_for_cwd(explicit, cwd) {
+        Ok(cfg) => (cfg.mcp, None),
+        Err(error) => (BTreeMap::new(), Some(error.to_string())),
+    }
+}
 
 /// Load the config. `explicit` (CLI flag) or `KELIR_CONFIG` replace the search.
 pub fn load(explicit: Option<&Path>) -> Result<Config, ConfigError> {
@@ -168,7 +184,7 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
     let auto_compact_at = raw
         .compaction
         .auto_at
-        .unwrap_or(crate::core::compact::AUTO_FRACTION);
+        .unwrap_or(crate::config::defaults::AUTO_FRACTION);
     if !(0.0..=1.0).contains(&auto_compact_at) || auto_compact_at == 0.0 {
         return Err(ConfigError(format!(
             "compaction.auto_at must be between 0 and 1 (got {auto_compact_at})"
@@ -202,15 +218,15 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
         compact_at_tokens: raw
             .compaction
             .at_tokens
-            .unwrap_or(crate::core::compact::DEFAULT_SOFT_TARGET),
+            .unwrap_or(crate::config::defaults::DEFAULT_SOFT_TARGET),
         compact_at_bytes: raw
             .compaction
             .at_bytes
-            .unwrap_or(crate::core::compact::DEFAULT_AT_BYTES),
+            .unwrap_or(crate::config::defaults::DEFAULT_AT_BYTES),
         compact_background_at: raw
             .compaction
             .background_at
-            .unwrap_or(crate::core::compact::DEFAULT_BACKGROUND_AT),
+            .unwrap_or(crate::config::defaults::DEFAULT_BACKGROUND_AT),
         provider: match raw.provider {
             Some(name) if PROVIDERS.contains(&name.as_str()) => name,
             Some(other) => return Err(unknown_provider(&other)),
@@ -238,7 +254,7 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
         compact_keep: raw
             .compaction
             .keep
-            .unwrap_or(crate::core::compact::DEFAULT_KEEP),
+            .unwrap_or(crate::config::defaults::DEFAULT_KEEP),
         memory_dir: raw
             .memory_dir
             .filter(|path| !path.as_os_str().is_empty())

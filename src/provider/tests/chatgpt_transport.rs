@@ -41,7 +41,7 @@ async fn fixture(
         String::from_utf8(data).unwrap()
     });
     let mut cfg = config_template();
-    cfg.base_url = crate::config::CHATGPT_BASE_URL.into();
+    cfg.base_url = crate::provider::settings::CHATGPT_BASE_URL.into();
     let http = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -67,7 +67,7 @@ fn config_template() -> ProviderConfig {
     use std::collections::BTreeMap;
     ProviderConfig {
         kind: ProviderKind::ChatGpt,
-        base_url: crate::config::CHATGPT_BASE_URL.into(),
+        base_url: crate::provider::settings::CHATGPT_BASE_URL.into(),
         key_env: None,
         key: Some("never-used-other-credential".into()),
         key_cmd: None,

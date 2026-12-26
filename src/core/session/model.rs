@@ -66,7 +66,7 @@ impl Session {
 
     /// Build the request from the complete recorded conversation or surface the journal error.
     pub(crate) fn logged_step_request(&self) -> Result<provider::BuiltRequest, String> {
-        let folded = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
+        let folded = crate::core::fold::fold(&self.log.events, &self.log.dir)?;
         Ok(self.step_request(&folded.request_messages()))
     }
 

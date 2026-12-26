@@ -8,23 +8,22 @@ pub mod argv;
 pub mod cancel;
 pub mod launch;
 pub mod shim;
-pub mod status;
 pub mod text;
 pub mod warm;
 
+pub use crate::ipc::job::*;
 pub use argv::BgShimArgs;
 pub use cancel::cancel_in;
 pub use launch::*;
 pub use shim::*;
-pub use status::*;
 pub use text::*;
 pub use warm::*;
 
 #[cfg(test)]
 mod tests {
     use super::cancel::CancelMarker;
-    use super::status::pid_identity;
     use super::*;
+    use crate::ipc::job::pid_identity;
     use crate::util::path_string;
     use std::path::PathBuf;
     use std::time::Duration;

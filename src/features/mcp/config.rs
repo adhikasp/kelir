@@ -3,6 +3,7 @@
 //! `[mcp.servers.x]` replaces the machine's whole, never field by field.
 //! The shapes and validation live here; the parsing is in [`crate::config`].
 
+use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -35,11 +36,26 @@ pub fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// One MCP server. The name is the CLI word and a directory name, so it is
+/// validated at load time (see [`crate::features::mcp::config::valid_name`]).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RawMcpServer {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub description: String,
+    pub channel: bool,
+    pub timeout: Option<u64>,
+    pub reply_tool: Option<String>,
+    pub declare_capabilities: Vec<String>,
+}
+
 /// Validate and resolve the `[mcp.servers.*]` table into the shape the broker
 /// uses. Errors name the offending server, never its `env` values: the error
 /// text reaches the model and the log.
 pub fn from_raw(
-    servers: &BTreeMap<String, crate::config::RawMcpServer>,
+    servers: &BTreeMap<String, RawMcpServer>,
 ) -> Result<BTreeMap<String, ServerConfig>, String> {
     let mut out = BTreeMap::new();
     for (name, server) in servers {

@@ -9,6 +9,7 @@ pub mod children;
 pub mod ctl;
 pub mod doctor;
 pub mod ls_index;
+pub mod mcp;
 pub mod models;
 pub mod named_run;
 pub mod run;

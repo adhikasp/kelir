@@ -11,6 +11,7 @@ pub mod keys;
 pub mod models;
 mod responses;
 pub mod retry;
+pub mod settings;
 pub mod siwc;
 pub mod sse;
 pub mod stream;
@@ -20,9 +21,9 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::config::{ProviderConfig, ProviderKind};
 use crate::provider::body::{Body, Rope};
 use crate::provider::chat::ChatMessage;
+use crate::provider::settings::{ProviderConfig, ProviderKind};
 use crate::provider::stream::{Assembler, Delta};
 use crate::{VERSION, provider::sse::SseParser};
 
@@ -261,7 +262,7 @@ pub fn build_request(
     let headers = request_headers(cfg, session_id, Some("text/event-stream"));
     if cfg.kind == ProviderKind::ChatGpt {
         return BuiltRequest {
-            url: format!("{}/responses", crate::config::CHATGPT_BASE_URL),
+            url: format!("{}/responses", crate::provider::settings::CHATGPT_BASE_URL),
             headers,
             body: responses::build_request(
                 model,
@@ -368,7 +369,7 @@ impl Client {
             ));
         }
         let chatgpt_account = if cfg.kind == ProviderKind::ChatGpt {
-            if cfg.base_url != crate::config::CHATGPT_BASE_URL {
+            if cfg.base_url != crate::provider::settings::CHATGPT_BASE_URL {
                 return Err(ProviderError::new("invalid ChatGPT plan endpoint", false));
             }
             Some(siwc::account_id().map_err(|why| ProviderError::new(why, false))?)
@@ -551,7 +552,7 @@ impl Client {
         let is_chatgpt = self.cfg.kind == ProviderKind::ChatGpt;
         let url = if is_chatgpt {
             // Do not trust a caller-supplied BuiltRequest's destination or headers.
-            format!("{}/responses", crate::config::CHATGPT_BASE_URL)
+            format!("{}/responses", crate::provider::settings::CHATGPT_BASE_URL)
         } else {
             request.url.clone()
         };
@@ -732,8 +733,8 @@ impl std::fmt::Debug for ChatGptFixture {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::ProviderKind;
     use crate::provider::chat::ToolCall;
+    use crate::provider::settings::ProviderKind;
     use serde_json::json;
     use std::collections::BTreeMap;
 

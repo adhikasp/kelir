@@ -200,14 +200,7 @@ impl Gates {
             .await;
         self.record_runs(core, &chain.runs)?;
         for note in gates.take_notes() {
-            let _ = core.record(EventBody::Error {
-                location: "gate".into(),
-                message: note,
-                retryable: false,
-                status: None,
-                attempt: None,
-                retry_in_ms: None,
-            });
+            let _ = core.record(EventBody::problem("gate", note));
         }
         for usage in &chain.usages {
             let _ = core.record(EventBody::StepUsage(crate::log::event::Usage {
@@ -256,14 +249,7 @@ impl Gates {
     /// Problems found reading gate declarations: logged once, never fatal.
     pub(crate) fn flush_notes<C: GatesCore>(&mut self, core: &mut C) {
         for note in std::mem::take(&mut self.notes) {
-            let _ = core.record(EventBody::Error {
-                location: "gate".into(),
-                message: note,
-                retryable: false,
-                status: None,
-                attempt: None,
-                retry_in_ms: None,
-            });
+            let _ = core.record(EventBody::problem("gate", note));
         }
     }
 
@@ -443,17 +429,13 @@ pub(crate) fn apply_turn_verdict(
             // wants one veto cannot spend a timebox's blocks and vice versa.
             let Some(spent) = session.gates_do(|gates, _| gates.take_block(&gate, max_denies))
             else {
-                let _ = session.record(EventBody::Error {
-                    location: "gate".into(),
-                    message: format!(
+                let _ = session.record(EventBody::problem(
+                    "gate",
+                    format!(
                         "turn_end: the deny from gate {gate} was ignored (it already blocked \
                          this turn {max_denies} time(s))"
                     ),
-                    retryable: false,
-                    status: None,
-                    attempt: None,
-                    retry_in_ms: None,
-                });
+                ));
                 return Ok(false);
             };
             let reason = if reason.trim().is_empty() {

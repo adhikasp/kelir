@@ -74,14 +74,7 @@ impl Sources {
             ));
         }
         for note in notes {
-            cx.record(EventBody::Error {
-                location: "source".into(),
-                message: note,
-                retryable: false,
-                status: None,
-                attempt: None,
-                retry_in_ms: None,
-            })?;
+            cx.record(EventBody::problem("source", note))?;
         }
         let logged = match &resolved {
             Some(path) => crate::features::sources::source::SourcePath::File(path.clone()),
@@ -127,18 +120,14 @@ impl Sources {
         // A source whose file is gone is one note per disappearance, never a
         // silent hole .
         for removed in self.watch.removals() {
-            cx.record(EventBody::Error {
-                location: "source".into(),
-                message: format!(
+            cx.record(EventBody::problem(
+                "source",
+                format!(
                     "source: {} ({}) was deleted; the context still carries its last text",
                     crate::util::path_string(&removed.path),
                     removed.name
                 ),
-                retryable: false,
-                status: None,
-                attempt: None,
-                retry_in_ms: None,
-            })?;
+            ))?;
             cx.emit(View::Log(note_event(format!(
                 "» source deleted on disk: {}",
                 crate::util::path_string(&removed.path)
@@ -163,14 +152,7 @@ impl Sources {
         let count = changes.len();
         for change in changes {
             for note in change.notes {
-                cx.record(EventBody::Error {
-                    location: "source".into(),
-                    message: note,
-                    retryable: false,
-                    status: None,
-                    attempt: None,
-                    retry_in_ms: None,
-                })?;
+                cx.record(EventBody::problem("source", note))?;
             }
             let path = change.path.clone();
             self.record_source(

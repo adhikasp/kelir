@@ -330,19 +330,15 @@ impl Session {
                 ) {
                     self.provider.client = client;
                 }
-                let _ = self.record(EventBody::Error {
-                    location: "provider".into(),
-                    message: format!(
+                let _ = self.record(EventBody::problem(
+                    "provider",
+                    format!(
                         "the key from {} was about to expire ({}); re-read it, new expiry {}",
                         fresh.describe(),
                         keys::format_ms(expires),
                         fresh.expiry_text()
                     ),
-                    retryable: false,
-                    status: None,
-                    attempt: None,
-                    retry_in_ms: None,
-                });
+                ));
             }
             Err(message) => {
                 // Not fatal: the request goes out with the key we have.
@@ -384,7 +380,7 @@ impl Session {
         ) {
             self.provider.client = client;
         }
-        let messages = crate::log::fold::fold(&self.log.events, &self.log.dir)
+        let messages = crate::core::fold::fold(&self.log.events, &self.log.dir)
             .map(|folded| folded.request_messages())
             .unwrap_or_default();
         *request = self.step_request(&messages);

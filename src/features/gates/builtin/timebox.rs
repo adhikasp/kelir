@@ -424,10 +424,8 @@ impl Timebox {
     }
 
     async fn build_judge(&self, ctx: &GateCtx<'_>) -> Result<std::sync::Arc<dyn Judge>, String> {
-        let mut provider = ctx
-            .config
-            .provider(&self.provider_name)
-            .map_err(|error| error.to_string())?;
+        let mut provider = crate::provider::settings::lookup(ctx.providers, &self.provider_name)
+            .ok_or_else(|| format!("unknown provider `{}`", self.provider_name))?;
         if self.provider_name == ctx.provider_name {
             provider.key = ctx.provider.key.clone();
         } else {
@@ -446,7 +444,7 @@ impl Timebox {
                 return Err(format!("provider `{}` has no key ({why})", resolved.2));
             }
         }
-        if provider.kind == crate::config::ProviderKind::ChatGpt {
+        if provider.kind == crate::provider::settings::ProviderKind::ChatGpt {
             return Err("this gate needs its own Chat Completions/API-key provider; ChatGPT plan OAuth is only used by the session".into());
         }
         let base = self
@@ -493,7 +491,7 @@ pub fn turn_messages(events: &[LogEvent], dir: &Path) -> Vec<Message> {
     let mut out: Vec<Message> = events[after..]
         .iter()
         .filter_map(|event| match &event.body {
-            EventBody::User { text, from, .. } if crate::core::compact::human_typed(from) => {
+            EventBody::User { text, from, .. } if crate::log::event::human_typed(from) => {
                 Some(Message {
                     seq: event.seq,
                     ts: event.ts.clone(),

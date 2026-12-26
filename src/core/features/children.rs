@@ -247,7 +247,7 @@ impl Session {
     /// Settle the children whose process is gone (a crashed child must not keep
     pub fn reap_children(&mut self) {
         let reaped = self.kids.registry.reap(
-            &|entry| children::process_alive(entry.pid.unwrap_or(0), entry.started_ms),
+            &|entry| crate::sys::proc::process_alive(entry.pid.unwrap_or(0), entry.started_ms),
             DEAD_GRACE,
         );
         for entry in reaped {

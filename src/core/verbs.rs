@@ -6,6 +6,7 @@
 
 mod partition;
 
+use crate::ipc::job::cancel_id;
 use serde_json::{Value, json};
 
 use crate::tools;
@@ -374,17 +375,6 @@ pub fn spawn_log_args(args: &Value) -> Value {
         "cwd": text("cwd"),
         "env_vars": args.get("env").and_then(Value::as_array).map_or(0, Vec::len),
     })
-}
-
-/// The job id of a `cancel` request: the argument itself, or `{"id": …}`.
-pub fn cancel_id(args: &Value) -> Result<String, String> {
-    let id = string_arg(args, "id")
-        .or_else(|| string_arg(args, "job"))
-        .or_else(|| args.as_str().map(str::to_string))
-        .map(|id| id.trim().to_string())
-        .filter(|id| !id.is_empty())
-        .ok_or_else(|| "cancel: missing the job id".to_string())?;
-    Ok(id)
 }
 
 /// The flags `kelir ctl` accepts, whatever the verb. Each one becomes the

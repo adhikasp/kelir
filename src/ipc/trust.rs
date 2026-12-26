@@ -451,7 +451,7 @@ impl Trust {
     }
 
     /// The call root a spawn names must be this session's own, canonicalised.
-    fn check_spawn_dir(&self, spawn: &crate::features::bg::SpawnRequest) -> Result<(), String> {
+    fn check_spawn_dir(&self, spawn: &crate::ipc::job::SpawnRequest) -> Result<(), String> {
         let ours = self.bg_dir();
         let base = std::fs::canonicalize(&ours)
             .map_err(|error| format!("cannot resolve {}: {error}", ours.display()))?;
@@ -480,9 +480,8 @@ impl Trust {
     pub fn check_job(&self, request: &Request) -> Result<(), String> {
         match request.verb.as_str() {
             "bg" => {
-                let status: crate::features::bg::Status =
-                    serde_json::from_value(request.args.clone())
-                        .map_err(|error| format!("bg: not a job status: {error}"))?;
+                let status: crate::ipc::job::Status = serde_json::from_value(request.args.clone())
+                    .map_err(|error| format!("bg: not a job status: {error}"))?;
                 self.check_owned(&status.id, "bg")?;
                 if !status.out.trim().is_empty() {
                     self.check_job_path(&status.out, "out")?;
@@ -490,7 +489,7 @@ impl Trust {
                 if let Some(path) = &status.cmd_path {
                     self.check_job_path(path, "cmd_path")?;
                 }
-                if status.kind != crate::features::bg::KIND_JOB {
+                if status.kind != crate::ipc::job::KIND_JOB {
                     return Err(format!(
                         "bg: `{}` is not a job of this session (a call reports through its \
                          status file, never over the socket)",
@@ -500,7 +499,7 @@ impl Trust {
                 Ok(())
             }
             "cancel" => {
-                let id = crate::core::verbs::cancel_id(&request.args)?;
+                let id = crate::ipc::job::cancel_id(&request.args)?;
                 self.check_owned(&id, "cancel")
             }
             _ => Ok(()),
@@ -541,7 +540,7 @@ impl Trust {
     }
 }
 
-pub fn spawn_request(request: &Request) -> Result<crate::features::bg::SpawnRequest, String> {
+pub fn spawn_request(request: &Request) -> Result<crate::ipc::job::SpawnRequest, String> {
     serde_json::from_value(request.args.clone())
         .map_err(|error| format!("not a spawn request: {error}"))
 }
@@ -823,7 +822,7 @@ mod tests {
         };
         let ok = Request::new(
             "bg-spawn",
-            spawn(&bg, &crate::features::bg::out_path(&bg, &id), &id),
+            spawn(&bg, &crate::ipc::job::out_path(&bg, &id), &id),
             "job",
         );
         // A spawn may never name a job the session owns: a token holder must not
@@ -836,7 +835,7 @@ mod tests {
             "bg-spawn",
             spawn(
                 &bg,
-                &crate::features::bg::out_path(&bg, "bg_picked"),
+                &crate::ipc::job::out_path(&bg, "bg_picked"),
                 "bg_picked",
             ),
             "job",
@@ -844,7 +843,7 @@ mod tests {
         let error = trust.check_spawn(&made_up).unwrap_err();
         assert!(error.contains("cannot name a job id"), "{error}");
         // No id at all: the session mints one when it answers.
-        let mut args = spawn(&bg, &crate::features::bg::out_path(&bg, "bg_new"), &id);
+        let mut args = spawn(&bg, &crate::ipc::job::out_path(&bg, "bg_new"), &id);
         args.as_object_mut().unwrap().remove("id");
         assert!(
             trust
@@ -855,7 +854,7 @@ mod tests {
             "bg-spawn",
             spawn(
                 &crate::paths::calls_dir(&other),
-                &crate::features::bg::out_path(&crate::paths::calls_dir(&other), &id),
+                &crate::ipc::job::out_path(&crate::paths::calls_dir(&other), &id),
                 &id,
             ),
             "job",
@@ -872,7 +871,7 @@ mod tests {
         let calls = crate::paths::calls_dir(&dir);
         std::fs::create_dir_all(&calls).unwrap();
         let trust = Trust::new(dir.clone(), "t".into());
-        let out = crate::util::path_string(&crate::features::bg::out_path(&calls, "bg_1"));
+        let out = crate::util::path_string(&crate::ipc::job::out_path(&calls, "bg_1"));
         let report = json!({
             "id": "bg_1", "state": "running", "started": "2026-01-01T00:00:00Z",
             "out": out, "kind": "job"
@@ -883,7 +882,7 @@ mod tests {
 
         // The id is the session's own: the token is enough, since every tool child has it.
         let id = trust.mint("bg").unwrap();
-        let out = crate::util::path_string(&crate::features::bg::out_path(&calls, &id));
+        let out = crate::util::path_string(&crate::ipc::job::out_path(&calls, &id));
         let report = json!({
             "id": id, "state": "running", "started": "2026-01-01T00:00:00Z",
             "out": out.clone(), "kind": "job"
@@ -924,7 +923,7 @@ mod tests {
         let trust = Trust::new(dir.clone(), "t".into());
         let id = trust.mint("bg").unwrap();
         // A status file with the right id is still not evidence of ownership.
-        let path = crate::features::bg::status_path(&calls, &id);
+        let path = crate::ipc::job::status_path(&calls, &id);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, "{}").unwrap();
         let fresh = Trust::new(dir.clone(), "other".into());

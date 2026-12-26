@@ -71,8 +71,8 @@ impl Session {
         let Some(plan) = compact::plan(&self.log.events, self.cfg.compact_keep) else {
             return Ok(());
         };
-        let range = crate::log::fold::range_events(&self.log.events, plan.through_seq);
-        let live = crate::log::fold::fold(&range, &self.log.dir)?.request_messages();
+        let range = crate::core::fold::range_events(&self.log.events, plan.through_seq);
+        let live = crate::core::fold::fold(&range, &self.log.dir)?.request_messages();
         let request = self.capabilities(compact::summarise_request(
             &self.provider.client,
             &self.provider.model,
@@ -168,7 +168,7 @@ impl Session {
             return Ok(Collected::Dropped);
         }
         let plan = background.plan;
-        let whole = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
+        let whole = crate::core::fold::fold(&self.log.events, &self.log.dir)?;
         let tokens_before = compact::estimate_tokens(&whole.request_messages());
         let mut body = EventBody::Compacted {
             through_seq: plan.through_seq,

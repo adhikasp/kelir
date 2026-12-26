@@ -12,12 +12,12 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::args::{self, CallArgs, Command, Detail};
-use super::broker;
-use super::config::ServerConfig;
-use super::render::{EXIT_TIMEOUT, EXIT_UNAVAILABLE, EXIT_USAGE};
-use super::rpc::Client;
-use super::{CallOutput, run_call};
+use crate::features::mcp::args::{self, CallArgs, Command, Detail};
+use crate::features::mcp::broker;
+use crate::features::mcp::config::ServerConfig;
+use crate::features::mcp::render::{EXIT_TIMEOUT, EXIT_UNAVAILABLE, EXIT_USAGE};
+use crate::features::mcp::rpc::Client;
+use crate::features::mcp::{CallOutput, run_call};
 use crate::ipc::{self, Request};
 
 /// How long the CLI waits on the broker for the quick verbs (server list, tool
@@ -58,10 +58,7 @@ struct OneShot {
 impl OneShot {
     fn new() -> Self {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let (servers, config_error) = match crate::config::load_for_cwd(None, &cwd) {
-            Ok(cfg) => (cfg.mcp, None),
-            Err(error) => (BTreeMap::new(), Some(error.to_string())),
-        };
+        let (servers, config_error) = crate::config::broker_servers(None, &cwd);
         Self {
             servers,
             config_error,
@@ -105,7 +102,7 @@ impl OneShot {
         let client = Arc::new(client);
         let tools = match client.list_tools(config.timeout).await {
             Ok(tools) => tools,
-            Err(super::rpc::CallError::Rpc { .. }) => Vec::new(),
+            Err(crate::features::mcp::rpc::CallError::Rpc { .. }) => Vec::new(),
             Err(error) => {
                 client.kill();
                 return Err(Fail::new(

@@ -321,14 +321,7 @@ impl Session {
                     // A bad model must not kill the session: it is recorded and
                     // the old one keeps working.
                     if let Err(message) = self.swap_model(&target) {
-                        self.record(EventBody::Error {
-                            location: "verb".into(),
-                            message,
-                            retryable: false,
-                            status: None,
-                            attempt: None,
-                            retry_in_ms: None,
-                        })?;
+                        self.record(EventBody::problem("verb", message))?;
                     }
                 }
                 Verb::Tools { disable, enable } => {
@@ -348,14 +341,7 @@ impl Session {
                             self.sync();
                         }
                         Err(message) => {
-                            self.record(EventBody::Error {
-                                location: "view".into(),
-                                message,
-                                retryable: false,
-                                status: None,
-                                attempt: None,
-                                retry_in_ms: None,
-                            })?;
+                            self.record(EventBody::problem("view", message))?;
                             self.sync();
                         }
                     }
@@ -395,14 +381,10 @@ impl Session {
                     match crate::features::bg::cancel_in(&self.trust.bg_dir(), &id).await {
                         Ok(text) => self.ui_note(format!("· {text}")),
                         Err(text) => {
-                            self.record(EventBody::Error {
-                                location: "verb".into(),
-                                message: format!("cancel {id}: {text}"),
-                                retryable: false,
-                                status: None,
-                                attempt: None,
-                                retry_in_ms: None,
-                            })?;
+                            self.record(EventBody::problem(
+                                "verb",
+                                format!("cancel {id}: {text}"),
+                            ))?;
                         }
                     }
                 }
@@ -468,14 +450,7 @@ impl Session {
                         // A bad source must not kill the session: it is
                         // recorded and the turn continues.
                         Err(message) => {
-                            self.record(EventBody::Error {
-                                location: "verb".into(),
-                                message,
-                                retryable: false,
-                                status: None,
-                                attempt: None,
-                                retry_in_ms: None,
-                            })?;
+                            self.record(EventBody::problem("verb", message))?;
                         }
                     }
                 }

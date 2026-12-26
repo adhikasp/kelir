@@ -233,7 +233,7 @@ async fn run(cli: Cli) -> u8 {
         Some(Command::Attach(args)) => kelir::cli::attach::run(args).await,
         Some(Command::View(args)) => kelir::cli::run::view(args).await,
         Some(Command::Bg(args)) => kelir::cli::bg::cli(args.command).await,
-        Some(Command::Mcp(args)) => kelir::features::mcp::cli::run(args.words).await,
+        Some(Command::Mcp(args)) => kelir::cli::mcp::run(args.words).await,
         Some(Command::Ls(args)) => kelir::cli::children::ls(args).await,
         Some(Command::Kill(args)) => kelir::cli::children::kill(args).await,
         Some(Command::Channel(args)) => kelir::cli::channel::run(args).await,

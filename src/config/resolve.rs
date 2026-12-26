@@ -1,6 +1,7 @@
 //! Resolution of raw config into typed runtime values.
 use crate::config::{raw::*, types::*};
 use crate::paths;
+use crate::provider::settings::ProviderConfig;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -151,20 +152,8 @@ pub(super) fn promote_after(configured: Option<u64>) -> Result<std::time::Durati
 
 impl Config {
     pub fn provider(&self, name: &str) -> Result<ProviderConfig, ConfigError> {
-        let mut provider = self
-            .providers
-            .get(name)
-            .cloned()
-            .ok_or_else(|| unknown_provider(name))?;
-        // A stand-in for either provider (the mock server in tests, a proxy).
-        if provider.kind != ProviderKind::ChatGpt
-            && let Some(url) = crate::envs::var_os("KELIR_BASE_URL")
-                .map(|url| url.to_string_lossy().trim().to_string())
-                .filter(|url| !url.is_empty())
-        {
-            provider.base_url = url;
-        }
-        Ok(provider)
+        crate::provider::settings::lookup(&self.providers, name)
+            .ok_or_else(|| unknown_provider(name))
     }
 
     /// How much hidden reasoning to ask the current provider/model for: the configured `reasoning_effort`,
@@ -355,7 +344,7 @@ pub(super) fn load_compact_prompt(configured: Option<&str>) -> Result<String, Co
         return std::fs::read_to_string(&candidate)
             .map_err(|error| ConfigError(format!("cannot read {}: {error}", candidate.display())));
     }
-    Ok(crate::core::compact::DEFAULT_COMPACT_PROMPT.to_string())
+    Ok(crate::config::defaults::DEFAULT_COMPACT_PROMPT.to_string())
 }
 
 /// The shell used when the config names none.

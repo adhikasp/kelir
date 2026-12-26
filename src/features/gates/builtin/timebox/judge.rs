@@ -208,7 +208,7 @@ pub struct ProviderJudge {
 impl ProviderJudge {
     pub fn new(
         client: &crate::provider::Client,
-        provider: &crate::config::ProviderConfig,
+        provider: &crate::provider::settings::ProviderConfig,
         model: &str,
         url: String,
     ) -> ProviderJudge {

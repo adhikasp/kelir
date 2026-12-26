@@ -24,7 +24,7 @@ impl Session {
         if !continuing {
             return Ok(());
         }
-        let folded = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
+        let folded = crate::core::fold::fold(&self.log.events, &self.log.dir)?;
         if folded.messages.last().map(|message| message.role) != Some("assistant") {
             return Ok(());
         }
@@ -76,7 +76,8 @@ impl Session {
         crate::features::gates::GateCtx {
             client: &self.provider.client,
             provider: &self.provider.active_provider,
-            config: &self.cfg,
+            providers: &self.cfg.providers,
+            max_steps: self.cfg.max_steps,
             provider_name: &self.provider.provider_name,
             note: &|_message| {},
             events: &self.log.events,

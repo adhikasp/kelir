@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::config::{ProviderConfig, ProviderKind};
+use crate::provider::settings::{ProviderConfig, ProviderKind};
 
 /// How long a configured `key_cmd` may take before the whole process tree is killed.
 pub const AUTH_TIMEOUT: Duration = Duration::from_secs(5);

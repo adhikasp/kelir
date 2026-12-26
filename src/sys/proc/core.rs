@@ -501,7 +501,7 @@ pub fn is_same_process(pid: u32, started_ms: Option<u64>) -> bool {
         return false;
     }
     match started_ms {
-        Some(was) => match crate::features::children::start_ms(pid) {
+        Some(was) => match crate::sys::proc::start_ms(pid) {
             Some(now) => was.abs_diff(now) <= 2_000,
             None => false,
         },
@@ -546,7 +546,7 @@ pub fn wait_gone(pid: u32, started_ms: Option<u64>, grace: std::time::Duration) 
             == Some('Z');
         #[cfg(not(target_os = "linux"))]
         let zombie = false;
-        if zombie || !crate::features::children::process_alive(pid, started_ms) {
+        if zombie || !crate::sys::proc::process_alive(pid, started_ms) {
             return true;
         }
         if std::time::Instant::now() >= deadline {
@@ -563,7 +563,7 @@ pub fn wait_gone(pid: u32, started_ms: Option<u64>, grace: std::time::Duration) 
 /// Windows the OS's own tree walk (or the call's Job Object) is used.
 /// Returns whether the root was actually gone after the grace period.
 pub fn kill_tree(pid: u32, started_ms: Option<u64>) -> bool {
-    if !crate::features::children::process_alive(pid, started_ms) {
+    if !crate::sys::proc::process_alive(pid, started_ms) {
         return false;
     }
     #[cfg(target_os = "linux")]
@@ -648,11 +648,11 @@ fn tree_descendants(pid: u32) -> Vec<(u32, Option<u64>)> {
             children
                 .entry(parent)
                 .or_default()
-                .push((child, crate::features::children::start_ms(child)));
+                .push((child, crate::sys::proc::start_ms(child)));
         }
     }
     let me = std::process::id();
-    let mut order = vec![(pid, crate::features::children::start_ms(pid))];
+    let mut order = vec![(pid, crate::sys::proc::start_ms(pid))];
     let mut seen = std::collections::HashSet::from([pid]);
     let mut at = 0;
     while at < order.len() {

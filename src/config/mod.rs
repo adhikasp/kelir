@@ -2,6 +2,7 @@
 //! CLI flags override the file; the environment supplies the keys and can point the
 //! provider at a stand-in base URL (`KELIR_BASE_URL`).
 
+pub mod defaults;
 pub mod load;
 pub mod raw;
 pub mod resolve;
@@ -11,6 +12,11 @@ pub use load::*;
 pub use raw::*;
 pub use resolve::*;
 pub use types::*;
+
+pub use crate::provider::settings::{
+    CHATGPT_BASE_URL, PROVIDER_CHATGPT, PROVIDER_GO, PROVIDER_LOCAL, PROVIDER_OPENROUTER,
+    PROVIDERS, ProviderConfig, ProviderKind,
+};
 
 #[cfg(test)]
 mod tests {
