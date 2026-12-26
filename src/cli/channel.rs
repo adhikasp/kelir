@@ -556,6 +556,7 @@ async fn drive(args: crate::cli::args::ChannelArgs) -> u8 {
             });
         }
         if args.max_messages.is_some_and(|max| answered >= max) && shared.inflight.get() == 0 {
+            shared.broker.drain().await;
             return 0;
         }
     }

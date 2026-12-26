@@ -140,6 +140,10 @@ fn a_session_without_a_process_ended_or_crashed() {
     // A killed child wrote nothing; its parent did.
     let child = [started("c", Some("a")), open];
     assert_eq!(gone(&child, Some("killed")), (ENDED, some("killed")));
+    // One that finished is `done` once its parent has the answer, not before.
+    let finished = [started("c", Some("a")), user("x", "parent"), done];
+    assert_eq!(gone(&finished, None), (ENDED, None));
+    assert_eq!(gone(&finished, Some("done")), (ENDED, some("done")));
 }
 
 #[test]

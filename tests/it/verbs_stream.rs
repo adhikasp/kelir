@@ -98,6 +98,9 @@ async fn stop_call_on_an_already_settled_call_does_not_harm_the_others() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert!(done.exists(), "{}", session.dump());
+    // The file is the command's last act, not its settlement: the session still
+    // has to see the exit and look for leftovers, which no event reports.
+    tokio::time::sleep(Duration::from_secs(1)).await;
     let answer = session.ctl(&["stop", "--call", "call_fast"]).await;
     // Either a clean refusal (the call is done) or a no-op is acceptable.
     let _ = answer;

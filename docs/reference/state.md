@@ -36,7 +36,7 @@ kelir state [SESSION…] [--all] [--follow]
 | `title`, `task` | the last title it was given; the first line of its first message |
 | `started`, `updated` | time of the first and of the last event |
 | `state` | `running`, `idle`, `ended` or `crashed`, see below |
-| `outcome` | how it came out: a child's outcome from its parent, else that of the last turn; `null` while `running` or `crashed` |
+| `outcome` | how it came out: that of the last turn, or for a child that is gone what its parent recorded (`null` until the parent has its answer); `null` while `running` or `crashed` |
 | `pid` | its process, `null` when it has none |
 | `turn` | the turn under way: number, `origin` (the `from` of its message), text, start, steps; else `null` |
 | `last` | the last finished turn; `final_text` is a string, or `{path, preview}` when it was too long for the log |

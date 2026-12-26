@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
-use super::{CRASHED, Reading, Seen, Stamp, name_index};
+use super::{Reading, Seen, Stamp, name_index};
 use crate::paths::{session_dir, sessions_dir, sessions_newest_first};
 
 #[derive(Default)]
@@ -16,7 +16,8 @@ struct Row {
     reading: Option<Reading>,
     name: Option<String>,
     alive: bool,
-    crashed: bool,
+    /// A child that is gone and whose parent has not said yet how it ended.
+    unsettled: bool,
     /// A hash of the line last made.
     line: Option<u64>,
 }
@@ -67,10 +68,10 @@ impl Watch {
                 read.insert(id.clone());
             }
         }
-        // A killed child writes nothing; its parent's log says how it ended.
+        // How a child ended is in its parent's log, which gains it after the child is gone.
         for (id, row) in &self.rows {
             let parent = row.reading.as_ref().and_then(|it| it.fold.parent.as_ref());
-            if row.crashed && parent.is_some_and(|parent| read.contains(parent)) {
+            if row.unsettled && parent.is_some_and(|parent| read.contains(parent)) {
                 look.insert(id.clone());
             }
         }
@@ -134,7 +135,7 @@ impl Watch {
         let quiet = self.first && !self.all && !seen.alive();
         let row = self.rows.get_mut(id)?;
         row.alive = seen.alive();
-        row.crashed = seen.state() == CRASHED;
+        row.unsettled = !seen.alive() && seen.fold.parent.is_some() && seen.outcome().is_none();
         let hash = std::hash::BuildHasher::hash_one(&self.hasher, line.to_string());
         let news = row.line.replace(hash) != Some(hash);
         (news && !quiet).then_some(line)

@@ -260,10 +260,13 @@ impl Seen {
         }
     }
 
-    /// How the last thing the session did came out; `None` while it works, and after a crash.
+    /// How the last thing the session did came out; `None` while it works, and after a crash. A child
+    /// that is gone has no outcome until its parent recorded one: whoever polls for `done` may then
+    /// count on the parent having the answer.
     pub fn outcome(&self) -> Option<&str> {
         match self.state() {
             RUNNING | CRASHED => None,
+            ENDED if self.fold.parent.is_some() => self.settled.as_deref(),
             _ => self.settled.as_deref().or(self
                 .fold
                 .last

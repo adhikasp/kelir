@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -22,6 +23,8 @@ pub const VERB_SETTLE: &str = "mcp-settle";
 pub const VERB_NOTIFY: &str = "mcp-notify";
 /// The `from` of an internal request.
 pub const FROM_INTERNAL: &str = "mcp-internal";
+/// How long a server gets to confirm that it read everything, before it is killed.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Is this verb the broker's? (The session intercepts these before the normal
 /// verb path.)
@@ -353,6 +356,18 @@ impl Broker {
             message.push_str(&format!(" (configured: {})", known.join(", ")));
         }
         failure(EXIT_USAGE, &message)
+    }
+
+    /// Wait until every running server has read what was sent to it. A server reads its pipe in
+    /// order, so its answer to a `ping` says the notifications before it arrived; killing it
+    /// without this loses the last one.
+    pub async fn drain(&self) {
+        for entry in self.0.servers.values() {
+            let client = entry.slot.lock().await.client.clone();
+            if let Some(client) = client {
+                let _ = client.request("ping", json!({}), Some(DRAIN_TIMEOUT)).await;
+            }
+        }
     }
 
     /// Kill every server now (the session is ending).

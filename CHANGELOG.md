@@ -38,6 +38,7 @@ starts and stops every process. Logs of older versions resume as they are.
 - With `--json`, a program that stopped reading the output stopped the session too: it answered no verb
   until the reader went on. Told to end, it now leaves after 3 seconds of that instead of staying forever.
 - `kelir ctl <session> end` could say that the session was not running although it had just ended it.
+- `kelir channel --max-messages` could stop its server before that had read the last `turn_done`.
 
 ## [0.9.0] - 2026-12-25
 
