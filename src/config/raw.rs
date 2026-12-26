@@ -67,8 +67,8 @@ pub(super) struct RawMcp {
     pub(super) servers: BTreeMap<String, RawMcpServer>,
 }
 
-/// Every table is strict: an unknown key is the ordinary unknown-key error,
-/// with no "was removed" message for any name.
+/// The whole file. `keys::drop_unknown` has already taken out what is not in `keys::TABLES`, so an
+/// unknown field here means the two lists disagree: `deny_unknown_fields` is the check on that.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct RawConfig {
@@ -84,6 +84,7 @@ pub(super) struct RawConfig {
     pub(super) promote_after: Option<u64>,
     pub(super) warn_prompt_tokens: Option<u64>,
     pub(super) skills_dirs: Vec<PathBuf>,
+    pub(super) instructions: Vec<PathBuf>,
     pub(super) memory_dir: Option<PathBuf>,
     pub(super) trusted_projects: Vec<PathBuf>,
     pub(super) gates: Option<toml::Value>,
@@ -129,12 +130,6 @@ pub fn unknown_provider(name: &str) -> ConfigError {
     ConfigError(format!(
         "unknown provider `{name}`: kelir has exactly four, `{PROVIDER_OPENROUTER}`, `{PROVIDER_GO}`, `{PROVIDER_LOCAL}` and `{PROVIDER_CHATGPT}`"
     ))
-}
-
-/// An unknown `[providers.<name>]` table is the same error as an unknown
-/// `provider = "…"`: exactly four names exist, and none is special.
-pub fn unknown_provider_table(name: &str) -> ConfigError {
-    unknown_provider(name)
 }
 
 pub(super) fn builtin_provider(name: &str) -> Option<RawProvider> {

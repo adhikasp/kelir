@@ -152,7 +152,6 @@ mod tests {
     fn bad_servers_are_refused_with_the_server_named() {
         for (text, needle) in [
             ("[mcp.servers.a]\n", "command"),
-            ("[mcp.servers.a]\ncommand = 'x'\nbogus = 1\n", "bogus"),
             ("[mcp.servers.ls]\ncommand = 'x'\n", "ls"),
             ("[mcp.servers.\"a b\"]\ncommand = 'x'\n", "a b"),
             ("[mcp.servers.a]\ncommand = 'x'\ntimeout = 0\n", "timeout"),

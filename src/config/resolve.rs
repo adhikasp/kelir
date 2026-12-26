@@ -27,16 +27,6 @@ pub(super) fn notify(raw: &RawNotify) -> Result<crate::features::notify::Config,
     }
     let mut hooks = BTreeMap::new();
     for (kind, entry) in &raw.hooks {
-        if !crate::features::notify::KINDS.contains(&kind.as_str()) {
-            return Err(ConfigError(format!(
-                "unknown field `{kind}` in `[notify]`, expected one of {}",
-                crate::features::notify::KINDS
-                    .iter()
-                    .map(|name| format!("`{name}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
-        }
         let commands: Vec<String> = match entry {
             toml::Value::String(one) => vec![one.clone()],
             toml::Value::Array(list) => list

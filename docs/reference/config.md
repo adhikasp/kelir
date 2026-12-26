@@ -12,15 +12,13 @@ Two files merge, machine first, project second (the project wins per key):
    or `~/.config/kelir` on Linux, `~/Library/Application Support/kelir` on macOS),
    then the nearest `.kelir/config.toml` walking up from the cwd.
 
-Every typed table has `deny_unknown_fields`: a typo is the ordinary unknown-key
-error naming the field and its table. `[notify]` is the one exception: its hook
-names are dynamic keys (`turn_done`, `error`, `paused`, `bg_settled`,
-`child_settled`) captured in a flattened map, so serde cannot put
-`deny_unknown_fields` on the table. The reader validates those names itself and
-returns the same ordinary unknown-field wording. There are no tailored "this
-was removed" messages and no compatibility readers: a config written for
-another kelir format is rejected, not interpreted. A literal key is never read
-— keys come from the environment, `key_cmd` or opencode's store.
+A key nothing reads (a typo, a key of an older version, an unknown `[providers.<name>]`
+table, `[notify]` hook or `[gates]` event) is ignored, and the rest of the file counts. kelir
+names the key and its file, never the value: on stderr, as an `error` event with
+`where: "config"` in the log of a new session, and in `kelir doctor`. A known key with a
+value kelir cannot use is still an error, and so is a `provider` it does not know. A
+literal API key is never read: keys come from the environment, `key_cmd` or
+opencode's store.
 
 The feature tables are `compaction`, `retry`, `children`, `channel`, `notify`
 and `mcp`; their keys are nested, never flat aliases.
@@ -41,6 +39,7 @@ and `mcp`; their keys are nested, never flat aliases.
 | `promote_after` | integer (seconds) | `600`; `0` disables | `KELIR_PROMOTE_AFTER` | promote a still-running bash call to a background job | `src/config.rs:promote_after` |
 | `warn_prompt_tokens` | integer | `150000`; `0` turns it off | — | one `note{kind:"prompt_tokens"}` event and screen line when a prompt grows past it, never sent to the model | `src/config.rs:load` |
 | `skills_dirs` | array of paths | empty (the default directories are always searched) | — | extra read-only skill directories | `src/config.rs:load` |
+| `instructions` | array of paths | empty | — | instruction files every session on this machine reads, after `<config>/AGENTS.md` and before the project's; a machine setting, ignored in a project config | `src/config/load.rs` |
 | `memory_dir` | path | unset | — | directory of notes rendered into the frozen system; later edits arrive as `source` messages | `src/config.rs:load` |
 | `gates` | table | unset | — | gates at the six named points; see `docs/reference/gates.md` | `src/config/load.rs` |
 | `trusted_projects` | array of paths | empty | `KELIR_TRUST_PROJECT` | machine-only: projects whose own gates may run; a project layer's `gates` is ignored elsewhere | `src/config.rs:load` |

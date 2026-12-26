@@ -199,6 +199,57 @@ async fn a_memory_note_the_model_writes_arrives_as_a_tail_source_message() {
     assert!(sources.iter().any(|e| e["kind"] == "memory"), "{sources:?}");
 }
 
+/// `instructions` names files outside the project: they are in the first prompt, an edit arrives at the
+/// tail, and one that is missing is a note, not a failure.
+#[tokio::test]
+async fn configured_instruction_files_are_read_and_followed() {
+    let cwd = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    std::fs::write(cwd.path().join("AGENTS.md"), "PROJECT-RULES").unwrap();
+    // The same file name as the project's: both count.
+    let house = elsewhere.path().join("AGENTS.md");
+    std::fs::write(&house, "HOUSE-RULES").unwrap();
+    let missing = elsewhere.path().join("gone.md");
+    let mock = Mock::start(vec![
+        Reply::Sse(sse(&tool_turn(
+            "e1",
+            "edit",
+            &json!({"path": house.to_string_lossy(), "old": "HOUSE-RULES", "new": "NEW-HOUSE-RULES"}),
+        ))),
+        Reply::Sse(sse(&text_turn("done", 0))),
+    ])
+    .await;
+    let config = format!(
+        "instructions = [\"{}\", \"{}\"]\n",
+        toml_path(&house),
+        toml_path(&missing)
+    );
+    let dir = cwd.path().to_string_lossy().into_owned();
+    let run = run_task(
+        &mock,
+        &["run", "--json", "--cwd", &dir, "go"],
+        &[],
+        None,
+        &config,
+    )
+    .await;
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    let requests = mock.requests();
+    let system = requests[0].messages()[0]["content"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (at_house, at_project) = (system.find("HOUSE-RULES"), system.find("PROJECT-RULES"));
+    assert!(at_house.is_some() && at_house < at_project, "{system}");
+    assert_eq!(requests[1].messages()[0], requests[0].messages()[0]);
+    assert!(requests[1].body.to_string().contains("NEW-HOUSE-RULES"));
+    let noted = run
+        .events_of("error")
+        .iter()
+        .any(|e| e["message"].as_str().unwrap_or("").contains("gone.md"));
+    assert!(noted, "{:?}", run.events_of("error"));
+}
+
 #[tokio::test]
 async fn pdf_and_odd_media_names_are_handled_not_crashed() {
     let mock = Mock::start(vec![

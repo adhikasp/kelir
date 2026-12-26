@@ -133,6 +133,8 @@ async fn drive(opts: &mut Options) -> Result<u8, Failure> {
     // owner pid and refuse to start. The pid is still alive when one process
     // serves many turns (a `kelir channel` daemon), so killing liveness
     // detection is not enough: the marker itself has to go.
+    // What is still in the inbox gets no answer from the session, so its connection says so now.
+    drop(rx);
     served.close().await;
     crate::features::names::release_owner(&session.log.dir);
     // Last, because a slow reader decides how long this takes.
@@ -281,6 +283,9 @@ async fn prepare(opts: &Options) -> Result<Prepared, Failure> {
     let common = &opts.common;
     let mut cfg = config::load(common.config.as_deref())
         .map_err(|error| Failure::Usage(error.to_string()))?;
+    for warning in &cfg.warnings {
+        eprintln!("kelir: {warning}");
+    }
     // `--max-steps N` overrides the file, and `0` there means "no cap" as it does in
     // `config.toml`: a stopgap config must never be able to cap a turn at zero steps.
     if let Some(steps) = common.max_steps {

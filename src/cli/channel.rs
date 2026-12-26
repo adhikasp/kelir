@@ -337,6 +337,9 @@ async fn drive(args: crate::cli::args::ChannelArgs) -> u8 {
             return 1;
         }
     };
+    for warning in &cfg.warnings {
+        eprintln!("kelir channel: {warning}");
+    }
     let provider = args.common.provider.as_deref().unwrap_or(&cfg.provider);
     if provider == crate::config::PROVIDER_CHATGPT {
         eprintln!(

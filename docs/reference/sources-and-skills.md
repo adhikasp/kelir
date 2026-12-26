@@ -174,6 +174,15 @@ prompt is capped at 1 KB, and because a session that replaces the base prompt
 with its own still needs to know where its scratch is. The Herdr line, when
 there is one, follows the block.
 
+## Instruction files you name
+
+`instructions = ["~/notes/agent.md"]` in the machine's `config.toml` adds instruction files
+to every session there. They are read after `<config>/AGENTS.md` and before the project's
+own files, each named by its path, 64 KB at most. A later edit arrives as a `source`
+message like any other. A path that is not a file is named in a note. A project config
+cannot set this: a checkout has its `AGENTS.md`, and must not be able to have other files
+of the machine sent to a provider.
+
 ## Memory
 
 `memory_dir` names a directory of `.md`/`.txt` notes (at most 64 files, 16 KB each,

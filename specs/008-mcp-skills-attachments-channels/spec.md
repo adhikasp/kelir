@@ -133,7 +133,7 @@ Everything kelir starts for gates, hooks, credential helpers and MCP servers goe
 ### Edge Cases
 
 - A `config.toml` syntax or type error prints file, line, column and the parser's message, never the source line or value, because `env` holds secrets and error text reaches the model and the log. A bad file does not stop a session; `kelir mcp` prints the error and exits 2.
-- A server name must be letters, digits, `-` or `_`, and not `ls`. An unknown key in a server table, `timeout = 0`, or an empty `command` is an error that names the server.
+- A server name must be letters, digits, `-` or `_`, and not `ls`. `timeout = 0`, or an empty `command` is an error that names the server.
 - A project's `[mcp.servers.x]` replaces the machine's whole table, never field by field.
 - Editing `config.toml` does not affect a running session, which reads both layers once.
 - A request that fails after reaching the session is exit 4, not a retry. Only a failed connect falls back to starting the server in the CLI.
@@ -155,7 +155,7 @@ Everything kelir starts for gates, hooks, credential helpers and MCP servers goe
 **MCP configuration**
 
 - **FR-001**: System MUST read MCP servers from two `config.toml` layers (machine, then the nearest `.kelir/config.toml` walking up from the cwd) and merge them by server name, a project entry replacing the machine one whole. `KELIR_CONFIG` or `--config` replaces the machine path.
-- **FR-002**: System MUST support only the stdio transport and these per-server keys: `command` (required), `args`, `env`, `description` (first line only), `channel`, `timeout` (seconds, default 60, 0 refused), `reply_tool`, `declare_capabilities`. Unknown keys MUST be an error naming the file.
+- **FR-002**: System MUST support only the stdio transport and these per-server keys: `command` (required), `args`, `env`, `description` (first line only), `channel`, `timeout` (seconds, default 60, 0 refused), `reply_tool`, `declare_capabilities`. Unknown keys MUST be ignored with a warning naming them.
 - **FR-003**: System MUST NOT quote the config source in errors, and MUST NOT print, log or echo `env` values anywhere (errors, logs, command line).
 - **FR-004**: System MUST start a server with the scrubbed allow-list environment plus the server's own `env`, never the full parent environment.
 - **FR-005**: On Windows a bare command name MUST resolve to `.exe`, `.cmd` or `.bat` on `PATH`. On Unix a command not found on `PATH` MUST be reported as unavailable.

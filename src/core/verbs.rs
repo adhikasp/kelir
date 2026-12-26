@@ -916,7 +916,7 @@ mod log_args_tests {
     fn an_unknown_field_never_reaches_the_log_whatever_the_verb() {
         for name in [
             "say", "later", "stop", "model", "tools", "skills", "view", "compact", "cancel", "end",
-            "bg", "bg-spawn", "bg-claim", "nonsense",
+            "bg", "bg-spawn", "nonsense",
         ] {
             let args = json!({
                 "text": "t", "env": [["K", CANARY]], "token": CANARY, "key": CANARY,

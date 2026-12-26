@@ -447,7 +447,7 @@ async fn an_openrouter_key_cmd_supplies_the_key() {
 /// for the flag and for the config file alike.
 #[tokio::test]
 async fn an_unknown_provider_name_is_refused_naming_the_four() {
-    let mock = Mock::start(vec![]).await;
+    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
     for args in [
         vec!["run", "--json", "--provider", "kelir", "hi"],
         vec!["run", "--json", "--provider", "alt", "hi"],
@@ -466,11 +466,17 @@ async fn an_unknown_provider_name_is_refused_naming_the_four() {
         );
         assert!(run.events.is_empty(), "{:?} wrote a log", args);
     }
+    assert_eq!(mock.request_count(), 0);
+    // A table for a provider that does not exist is a key nothing reads: said, and ignored.
     let config = "[providers.kelir]\nbase_url = \"http://example.invalid/v1\"\n";
     let run = run_task(&mock, &["run", "--json", "hi"], &[], None, config).await;
-    assert_eq!(run.code, 2, "{}", run.stderr);
-    assert!(run.stderr.contains("exactly four"), "{}", run.stderr);
-    assert_eq!(mock.request_count(), 0);
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert!(
+        run.stderr.contains("unknown key `kelir` in [providers]"),
+        "{}",
+        run.stderr
+    );
+    assert_eq!(mock.request_count(), 1);
 }
 
 /// `local` is a self-hosted server: with no `key_env`/`key_cmd` it sends no

@@ -70,6 +70,19 @@ pub fn new_session_id() -> String {
     format!("ses_{}", ulid::Ulid::generate().to_string().to_lowercase())
 }
 
+/// Where this session's sources come from.
+fn places(cfg: &Config, cwd: &Path) -> crate::features::sources::source::Places {
+    let resolve = |path: &PathBuf| crate::features::memory::resolve(path, cwd);
+    let mut places = crate::features::sources::source::places(
+        cwd,
+        &cfg.skills_dirs,
+        Some(crate::paths::config_dir()),
+    );
+    places.instructions = cfg.instructions.iter().map(resolve).collect();
+    places.memory_dir = cfg.memory_dir.as_ref().map(resolve);
+    places
+}
+
 /// Render the system prompt once, from the config and the cwd's sources.
 pub fn render_system(
     cfg: &Config,
@@ -77,15 +90,7 @@ pub fn render_system(
     herdr: Option<&str>,
     id: &str,
 ) -> crate::features::sources::source::Rendered {
-    let mut places = crate::features::sources::source::places(
-        cwd,
-        &cfg.skills_dirs,
-        Some(crate::paths::config_dir()),
-    );
-    places.memory_dir = cfg
-        .memory_dir
-        .as_deref()
-        .map(|dir| crate::features::memory::resolve(dir, cwd));
+    let places = places(cfg, cwd);
     let date = today();
     crate::features::sources::source::render_system(&crate::features::sources::source::Inputs {
         herdr,
@@ -151,15 +156,7 @@ pub fn model_catalogue(
 /// The skills a `/skill` picker offers, resolved exactly as the system prompt
 /// resolved them.
 pub fn skill_catalogue(cfg: &Config, cwd: &Path) -> Vec<crate::core::ui::SkillInfo> {
-    let mut places = crate::features::sources::source::places(
-        cwd,
-        &cfg.skills_dirs,
-        Some(crate::paths::config_dir()),
-    );
-    places.memory_dir = cfg
-        .memory_dir
-        .as_deref()
-        .map(|dir| crate::features::memory::resolve(dir, cwd));
+    let places = places(cfg, cwd);
     crate::features::sources::source::skills_available(&places)
         .into_iter()
         .map(|skill| crate::core::ui::SkillInfo {

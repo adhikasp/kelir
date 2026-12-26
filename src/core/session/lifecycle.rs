@@ -194,6 +194,9 @@ impl Session {
             // Where the key came from, never the key.
             key_origin: prepared.key_origin.clone(),
         })?;
+        for warning in std::mem::take(&mut session.cfg.warnings) {
+            session.record(EventBody::problem("config", warning))?;
+        }
         // What the render had to say about its sources (a non-UTF-8 file read lossily, a truncation, a
         // malformed skill skipped): recorded once, so a file never vanishes without a trace.
         for warning in &prepared.system.warnings {

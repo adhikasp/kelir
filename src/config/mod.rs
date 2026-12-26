@@ -3,11 +3,13 @@
 //! provider at a stand-in base URL (`KELIR_BASE_URL`).
 
 pub mod defaults;
+pub mod keys;
 pub mod load;
 pub mod raw;
 pub mod resolve;
 pub mod types;
 
+pub use keys::TABLES;
 pub use load::*;
 pub use raw::*;
 pub use resolve::*;
@@ -64,30 +66,41 @@ extra_headers = { "x-extra" = "yes" }
     }
 
     #[test]
-    fn removed_keys_get_the_ordinary_unknown_key_treatment() {
-        let key = format!("warn_{}", ['c', 'o', 's', 't'].iter().collect::<String>());
-        let table = ['p', 'r', 'i', 'c', 'e', 's'].iter().collect::<String>();
-        for removed in [
-            format!("{key} = 0.5\n"),
-            format!("[{table}]\n"),
-            format!("[{table}.\"a/b\"]\ninput = 1.0\noutput = 2.0\n"),
-        ] {
-            let error = load(Some(&temp_config(&removed))).unwrap_err().to_string();
-            assert!(error.contains("unknown field"), "{error}");
-            assert!(!error.contains("no longer used"), "{error}");
-            assert!(!error.contains("removed"), "{error}");
-            // No tailored "this was removed" message: a dead key gets the
-            // ordinary unknown-key treatment.
+    fn an_unknown_key_is_a_warning_and_the_rest_of_the_file_still_counts() {
+        let path = temp_config(
+            "model = \"a/b\"\nwarn_cost = 0.5\nkey = \"sk-literal-not-used\"\n[prices]\n[providers.openrouter]\nkey = \"sk-also-not-used\"\n[retry]\nmax_atempts = 3\n",
+        );
+        let cfg = load(Some(&path)).unwrap();
+        assert_eq!(cfg.model, "a/b");
+        let said = cfg.warnings.join("\n");
+        for key in ["`warn_cost`", "`key`", "`prices`", "`max_atempts`"] {
+            assert!(said.contains(key), "{key}: {said}");
         }
-        // A literal key is refused too: it goes stale, shadows a live store and puts a secret
-        // in a file that gets copied.
-        let error = load(Some(&temp_config(
-            "key = \"sk-literal-not-used\"\n[providers.openrouter]\nkey = \"sk-also-not-used\"\n",
-        )))
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("unknown field"), "{error}");
-        assert!(!error.contains("literal"), "{error}");
+        // A key in the file is a mistake about to be corrected, not something to repeat aloud.
+        assert!(!said.contains("sk-"), "{said}");
+        assert_eq!(cfg.warnings.len(), 5, "{said}");
+    }
+
+    #[test]
+    fn a_file_with_no_mistakes_says_nothing() {
+        let cfg = load(Some(&temp_config("model = \"a/b\"\n[retry]\n"))).unwrap();
+        assert!(cfg.warnings.is_empty(), "{:?}", cfg.warnings);
+    }
+
+    #[test]
+    fn a_project_cannot_name_instruction_files() {
+        let project = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(project.path().join(".kelir")).unwrap();
+        std::fs::write(
+            project.path().join(".kelir/config.toml"),
+            "instructions = [\"/etc/hosts\"]\n",
+        )
+        .unwrap();
+        let machine = temp_config("instructions = [\"/srv/house-rules.md\"]\n");
+        let cfg = load_for_cwd(Some(&machine), project.path()).unwrap();
+        assert_eq!(cfg.instructions, [PathBuf::from("/srv/house-rules.md")]);
+        assert_eq!(cfg.warnings.len(), 1, "{:?}", cfg.warnings);
+        assert!(cfg.warnings[0].contains("`instructions` is ignored"));
     }
 
     #[test]

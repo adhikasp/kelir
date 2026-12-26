@@ -124,11 +124,12 @@ Assembles each feature's typed settings, so it sits above them.
 | file | owns |
 |---|---|
 | `src/config/defaults.rs` | the compaction defaults a config overrides |
+| `src/config/keys.rs` | the keys each table accepts; an unknown one is dropped with a warning |
 | `src/config/load.rs` | config discovery, file loading and merge |
 | `src/config/mod.rs` | machine and project configuration |
 | `src/config/raw.rs` | raw TOML shapes, defaults and provider constants |
 | `src/config/resolve.rs` | typed configuration resolution |
-| `src/config/types.rs` | public config types and the accepted-key list |
+| `src/config/types.rs` | public config types |
 
 ## 4. Features and tools
 
@@ -180,6 +181,7 @@ What a session can do. None of them knows the core.
 
 | file | owns |
 |---|---|
+| `src/ipc/address.rs` | where a session's socket is: a path, or a pipe name on Windows |
 | `src/ipc/job.rs` | reading and writing bg status files |
 | `src/ipc/mod.rs` | the session socket: newline-delimited JSON (a named pipe on Windows) |
 | `src/ipc/tail.rs` | bounded tail reader for `kelir attach` |

@@ -16,10 +16,10 @@ core.
 `config.toml` is the only config file: the machine layer, then the nearest project
 `.kelir/config.toml`, with the project winning per key. Keys are grouped by feature
 (`[compaction]`, `[retry]`, `[children]`, `[channel]`, `[notify]`, `[mcp.servers.<name>]`,
-`[providers.<name>]`). Every typed table has `deny_unknown_fields`; an unread key is an
-ordinary unknown-key error, and there is no compatibility reader for another format.
-`[notify]` is the one exception: its dynamic hook names are validated by the reader
-with the same ordinary error wording.
+`[providers.<name>]`). A key nothing reads is
+ignored with a warning naming the key and its file, never its value: a typo or a leftover from
+an older version must not stop every session on the machine. The warning goes to stderr, to the
+log of a new session and to `kelir doctor`. A known key with a bad value is still an error.
 MCP servers live in `[mcp.servers.<name>]`, and test-only environment switches use
 one `KELIR_TEST_*` prefix. See `docs/reference/config.md` and `docs/reference/env.md`.
 
@@ -597,7 +597,7 @@ resume both override the log's target for this process only; the next `step_star
   the read fails with a clear message. The dev box measures the read at
   ~0.33–0.39 s (worst cold ~1.7 s), so session start pays it once, before the first request.
 
-A literal `key = "…"` in a config file is refused with a warning (it goes stale, shadows a live
+A literal `key = "…"` in a config file is ignored with a warning (it goes stale, shadows a live
 store and copies a secret around) and is never used. A key is read once at session start, held in
 memory only, and never written to the log, a status file, an error message or the
 process command line; `session_started.key_origin` records only the *source* (`env

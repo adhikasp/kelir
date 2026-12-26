@@ -165,6 +165,8 @@ pub struct Places {
     /// Where the walk up stops (the repository root): a directory holding
     /// `.git`. Set by the caller that knows the session's cwd.
     pub repo_root: Option<PathBuf>,
+    /// The files `instructions` names, already resolved against the cwd.
+    pub instructions: Vec<PathBuf>,
     /// The configured memory directory (`memory_dir`), already resolved against
     /// the cwd; `None` is memory off.
     pub memory_dir: Option<PathBuf>,
@@ -180,6 +182,7 @@ pub fn places(cwd: &Path, skills_dirs: &[PathBuf], config_dir: Option<PathBuf>) 
         cwd: cwd.to_path_buf(),
         home: Some(home),
         repo_root: repo_root_above(cwd),
+        instructions: Vec::new(),
         memory_dir: None,
     }
 }

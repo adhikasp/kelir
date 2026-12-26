@@ -575,8 +575,7 @@ this differs from the spec text, or needed a call the brief left open:
   `bg-spawn` for an existing id answered any token holder with them; both let a tool child sign
   records the session believed. Now the session starts every job's shim itself (`bg-spawn`, with
   the client's environment, cwd and command), gives it the key and capability on its stdin pipe
-  and answers with the id only; `bg-spawn` naming an id is refused, `bg-claim` returns an
-  acknowledgement, and `out` must be inside this session's own `calls/` directory. Costs: a job started by `kelir bg run` is
+  and answers with the id only; `bg-spawn` naming an id is refused, and `out` must be inside this session's own `calls/` directory. Costs: a job started by `kelir bg run` is
   parented to the session (not the tool child), and the shim reports itself (it holds the
   capability). Signed records carry a monotonic sequence number and a final copy in
   `calls/<id>/<id>.final`, which beats a replayed older record. The Windows shim also closes its process to
@@ -596,8 +595,7 @@ this differs from the spec text, or needed a call the brief left open:
   kernel debuggers, and rewriting `events.jsonl`. Tool children no longer inherit
   `OPENROUTER_API_KEY`/`KELIR_GO_API_KEY` (so a nested `kelir run` started from a bash call needs
   the key given on its command line; git, cargo and `kelir bg/ctl/view` are unaffected); a custom
-  `key_env` variable is not scrubbed. `bg-claim` stays as a retired acknowledgement with its own
-  budget (16) so it cannot starve `bg-spawn`. Deviation from the committed test
+  `key_env` variable is not scrubbed. Deviation from the committed test
   `a_spawn_cannot_send_the_jobs_capability_to_an_address_the_caller_chose`: its "something must
   connect to the caller's listener" guard could only hold on the unfixed code, so it now asks
   that the spawned job really started and that nothing leaked.

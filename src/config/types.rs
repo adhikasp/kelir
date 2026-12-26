@@ -1,4 +1,4 @@
-//! Public config types and the accepted-key list.
+//! Public config types.
 use crate::provider::settings::*;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -42,6 +42,8 @@ pub struct Config {
     pub skills_dirs: Vec<PathBuf>,
     /// Messages kept verbatim after a compaction.
     pub compact_keep: usize,
+    /// Instruction files every session on this machine reads (`instructions`).
+    pub instructions: Vec<PathBuf>,
     /// The memory directory (`memory_dir`): its files are loaded as sources.
     /// `None` is memory off.
     pub memory_dir: Option<PathBuf>,
@@ -71,86 +73,9 @@ pub struct Config {
     pub notify: crate::features::notify::Config,
     /// `[mcp.servers.*]`: the MCP servers this machine/project configures.
     pub mcp: BTreeMap<String, crate::features::mcp::config::ServerConfig>,
+    /// What the files said that nothing reads: named, ignored, and shown to the owner.
+    pub warnings: Vec<String>,
 }
-
-/// Every top-level and per-table key the config reader accepts, for the docs
-/// drift test. The test below checks it against the serde structs.
-pub const KEYS: &[&str] = &[
-    "provider",
-    "model",
-    "shell",
-    "spill_limit",
-    "max_steps",
-    "cache_ttl",
-    "prompt",
-    "window",
-    "model_windows",
-    "promote_after",
-    "warn_prompt_tokens",
-    "skills_dirs",
-    "memory_dir",
-    "gates",
-    "trusted_projects",
-    "providers",
-    "compaction",
-    "retry",
-    "children",
-    "channel",
-    "notify",
-    "mcp",
-    // compaction
-    "auto_at",
-    "at_tokens",
-    "at_bytes",
-    "background_at",
-    "prompt",
-    "keep",
-    // retry
-    "base_ms",
-    "cap_ms",
-    "max_wait",
-    "max_attempts",
-    // children
-    "max_depth",
-    "max_per_agent",
-    "max_live_descendants",
-    // channel
-    "max_active",
-    "per_conversation_rpm",
-    "global_rpm",
-    "fallback",
-    "spool_limit",
-    // notify
-    "hooks",
-    "terminal",
-    "terminal_kind",
-    "rate_limit",
-    "title",
-    // mcp
-    "servers",
-    "command",
-    "args",
-    "env",
-    "description",
-    "reply_tool",
-    "declare_capabilities",
-    "channel",
-    "timeout",
-    // provider table
-    "base_url",
-    "key_env",
-    "key_header",
-    "key_prefix",
-    "key_cmd",
-    "refresh_cmd",
-    "extra_headers",
-    "reasoning_field",
-    "reasoning_effort",
-    "send_reasoning",
-    "include_stream_usage",
-    "session_header",
-    "max_concurrent_requests",
-];
 
 #[derive(Debug)]
 pub struct ConfigError(pub String);

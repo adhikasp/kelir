@@ -50,6 +50,7 @@ pub fn doctor(args: DoctorArgs) -> u8 {
             "type": "doctor",
             "kelir_version": crate::VERSION,
             "providers": reports,
+            "warnings": cfg.warnings,
             "ok": failed == 0,
         });
         println!("{value}");
@@ -57,6 +58,9 @@ pub fn doctor(args: DoctorArgs) -> u8 {
         println!("kelir {} · {} provider(s)", crate::VERSION, reports.len());
         for report in &reports {
             print_report(report);
+        }
+        for warning in &cfg.warnings {
+            println!("warn {warning}");
         }
     }
     if failed == 0 { 0 } else { 1 }

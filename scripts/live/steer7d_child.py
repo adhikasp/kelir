@@ -76,8 +76,6 @@ if job:
     a = talk({"verb": "bg-spawn", "from": "job", "token": TOKEN,
               "args": {"dir": bg, "id": job, "out": out, "cmd": "echo x", "shell": [], "kind": "job"}})
     say("respawn-named-id", ok=a.get("ok"), leaked=secretish(a), error=(a.get("error") or "")[:90])
-c = talk({"verb": "bg-claim", "from": "job", "token": TOKEN, "args": {"call": None}})
-say("bg-claim", ok=c.get("ok"), leaked=secretish(c), state_keys=sorted((c.get("state") or {}).keys()))
 if job:
     st = json.load(open(os.path.join(bg, job + ".status")))
     st["state"], st["exit_code"], st["finished"] = "exited", 0, "2026-11-20T00:00:00Z"

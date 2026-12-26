@@ -415,14 +415,14 @@ async fn a_bad_mcp_toml_is_a_usage_error_naming_the_file() {
     let files = Files::new();
     let out = one_shot(
         &files,
-        "[mcp.servers.x]\ncommand = 'a'\nbogus = 1\n",
+        "[mcp.servers.x]\ncommand = 'a'\nargs = 'not a list'\n",
         &["x", "t"],
         &[],
     )
     .await;
     assert_eq!(out.code, 2, "{out:?}");
     assert!(
-        out.stderr.contains("bogus") && out.stderr.contains("config.toml"),
+        out.stderr.contains("args") && out.stderr.contains("config.toml"),
         "{}",
         out.stderr
     );

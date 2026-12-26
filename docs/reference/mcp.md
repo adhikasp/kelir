@@ -32,7 +32,7 @@ channel = false                         # true: connected when the session start
 ```
 
 A server name is letters, digits, `-` and `_`, and not `ls`. Unknown keys are
-an error that names the file (a typo must not silently do nothing). Only the
+ignored with a warning that names them (see `config.md`). Only the
 stdio transport exists. A bad file does not stop a session: `kelir mcp` prints
 the error and exits 2.
 

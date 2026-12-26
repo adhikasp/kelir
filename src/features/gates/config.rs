@@ -112,6 +112,9 @@ fn tool_matches(pattern: &str, tool: &str) -> bool {
 
 // ------------------------------------------------------------------- config
 
+/// The keys of one gate's table.
+pub const GATE_KEYS: [&str; 5] = ["command", "name", "tool", "tools", "env"];
+
 /// Read the `[gates]` table: each key an event name, each value a command string, a table, or
 /// a list of those.
 pub fn from_toml(value: &toml::Value) -> Result<Vec<GateDef>, String> {
@@ -156,13 +159,6 @@ fn one_from_toml(event: Event, item: &toml::Value) -> Result<GateDef, String> {
             })
         }
         toml::Value::Table(table) => {
-            for key in table.keys() {
-                if !["command", "name", "tool", "tools", "env"].contains(&key.as_str()) {
-                    return Err(format!(
-                        "[gates].{at}: unknown key `{key}` (command, name, tools, env)"
-                    ));
-                }
-            }
             let command = table
                 .get("command")
                 .and_then(toml::Value::as_str)

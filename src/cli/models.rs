@@ -42,6 +42,9 @@ pub async fn models(args: ModelsArgs) -> u8 {
             return 2;
         }
     };
+    for warning in &cfg.warnings {
+        eprintln!("kelir: {warning}");
+    }
     let wanted = match wanted_providers(&args) {
         Ok(wanted) => wanted,
         Err(message) => {

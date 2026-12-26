@@ -101,8 +101,10 @@ fn reference_mentions_everything() {
     for name in crate::core::verbs::Verb::NAMES {
         check("verbs", name, "verb");
     }
-    for name in crate::config::KEYS {
-        check("config", name, "config key");
+    for (table, keys) in crate::config::TABLES {
+        for name in *keys {
+            check("config", name, &format!("config key of [{table}]"));
+        }
     }
     for name in crate::log::event::EventBody::NAMES {
         check("events", name, "event");
