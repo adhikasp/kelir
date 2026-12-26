@@ -125,9 +125,6 @@ impl crate::core::features::gates::GatesCore for Session {
     fn task_from(&self) -> &'static str {
         Session::task_from(self)
     }
-    fn gate_ctx(&self) -> crate::features::gates::GateCtx<'_> {
-        Session::gate_ctx(self)
-    }
     fn gates_config(&self) -> crate::core::features::gates::GatesConfig<'_> {
         crate::core::features::gates::GatesConfig {
             gates: &self.cfg.gates,

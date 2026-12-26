@@ -210,15 +210,9 @@ impl Mcp {
             serde_json::from_value::<Vec<crate::features::gates::Run>>(value).ok()
         }) {
             for run in runs {
-                let _ = core.record(EventBody::Gate {
-                    gate: run.gate.clone(),
-                    event: run.event.clone(),
-                    decision: run.decision.clone(),
-                    reason: run.reason.clone(),
-                    ms: run.ms,
-                    rewritten: run.rewritten,
-                    error: run.error.clone(),
-                });
+                if let Some(event) = run.event() {
+                    let _ = core.record(event);
+                }
             }
         }
         let recorded = core.record(crate::log::event::call_settle(
@@ -330,7 +324,7 @@ async fn gated_mcp_call(
     if let Some(gates) = gates.filter(|gates| gates.has(Event::BeforeTool, Some(&name))) {
         let payload = json!({"tool": name, "call_id": mcp_id, "input": arguments});
         let chain = gates
-            .run_event(Event::BeforeTool, Some(&name), turn, payload, None)
+            .run_event(Event::BeforeTool, Some(&name), turn, payload)
             .await;
         runs.extend(chain.runs);
         match chain.verdict {
@@ -361,7 +355,7 @@ async fn gated_mcp_call(
             "exit_code": output.exit_code,
         });
         let chain = gates
-            .run_event(Event::AfterTool, Some(&name), turn, payload, None)
+            .run_event(Event::AfterTool, Some(&name), turn, payload)
             .await;
         runs.extend(chain.runs);
         if let Verdict::Rewrite(value) = chain.verdict

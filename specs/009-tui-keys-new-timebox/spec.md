@@ -4,7 +4,8 @@
 
 **Created**: 2026-11-28
 
-**Status**: Draft
+**Status**: Shipped. The timebox of user story 3 (FR-009 to FR-016) is now the example gate
+`examples/gates/timebox.py`; kelir compiles no gate in.
 
 **Input**: User description: "ctrl-backspace should delete a word; ctrl left/right arrow move word by
 word. `/new` starts a new session and clears the existing one. A built-in gate for timeboxed work: a

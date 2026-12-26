@@ -4,7 +4,7 @@
 Records what it was given (`<dir>/<event>.jsonl`: the stdin document, one per
 line; `<dir>/env-<event>.json`: its environment) and then does what
 `<dir>/plan.json` says for the event: {"<event>": {"mode": ..., ...}}.
-Modes: allow (default), deny{reason}, rewrite{input}, crash, garbage, empty,
+Modes: allow{usage} (default), deny{reason}, rewrite{input}, crash, garbage, empty,
 context{text,kind}, hang{flag}: sleep for a minute after starting a child that would write `flag`
 after 2.5 s (so a surviving child is visible).
 """
@@ -52,4 +52,4 @@ elif mode == "hang":
     subprocess.Popen([sys.executable, "-c", code])
     time.sleep(60)
 else:
-    print(json.dumps({"decision": "allow"}))
+    print(json.dumps({"decision": "allow", "usage": step.get("usage")}))

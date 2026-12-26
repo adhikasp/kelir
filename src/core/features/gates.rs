@@ -22,7 +22,6 @@ pub(crate) trait GatesCore {
     fn turn(&self) -> u32;
     fn tui(&self) -> bool;
     fn task_from(&self) -> &'static str;
-    fn gate_ctx(&self) -> crate::features::gates::GateCtx<'_>;
     fn gates_config(&self) -> GatesConfig<'_>;
     fn events(&self) -> &[LogEvent];
 }
@@ -167,20 +166,14 @@ impl Gates {
         runs: &[crate::features::gates::Run],
     ) -> Result<(), String> {
         for run in runs {
-            core.record(EventBody::Gate {
-                gate: run.gate.clone(),
-                event: run.event.clone(),
-                decision: run.decision.clone(),
-                reason: run.reason.clone(),
-                ms: run.ms,
-                rewritten: run.rewritten,
-                error: run.error.clone(),
-            })?;
+            if let Some(event) = run.event() {
+                core.record(event)?;
+            }
         }
         Ok(())
     }
 
-    /// Run the gates of one event and log every run. A session without gates
+    /// Run the gates of one event and log the ones that did something. A session without gates
     /// answers `Allow` without looking at the payload.
     pub(crate) async fn gate<C: GatesCore>(
         &mut self,
@@ -195,13 +188,8 @@ impl Gates {
         if !gates.has(event, tool) {
             return Ok(crate::features::gates::Verdict::Allow);
         }
-        let chain = gates
-            .run_event(event, tool, core.turn(), payload, Some(&core.gate_ctx()))
-            .await;
+        let chain = gates.run_event(event, tool, core.turn(), payload).await;
         self.record_runs(core, &chain.runs)?;
-        for note in gates.take_notes() {
-            let _ = core.record(EventBody::problem("gate", note));
-        }
         for usage in &chain.usages {
             let _ = core.record(EventBody::StepUsage(crate::log::event::Usage {
                 prompt_tokens: usage.1.prompt_tokens,
@@ -222,8 +210,7 @@ impl Gates {
         Ok(chain.verdict)
     }
 
-    /// The one place a gate's `context` becomes a `source` event, shared by
-    /// external and built-in gates.
+    /// The one place a gate's `context` becomes a `source` event.
     fn record_context<C: GatesCore>(
         &mut self,
         core: &mut C,
@@ -379,7 +366,6 @@ impl Gates {
 
     /// The `status` verb's gate fields, folded from the log.
     pub(crate) fn status(&self, core: &dyn GatesCore) -> Value {
-        let mut runs = 0u64;
         let mut denied = 0u64;
         let mut rewritten = 0u64;
         let mut failed_open = 0u64;
@@ -394,7 +380,6 @@ impl Gates {
                 ..
             } = &event.body
             {
-                runs += 1;
                 denied += u64::from(decision == "deny");
                 rewritten += u64::from(*rewrote);
                 failed_open += u64::from(error.is_some());
@@ -403,7 +388,6 @@ impl Gates {
         }
         json!({
             "declared": self.runner.as_ref().map_or(0, |g| g.defs().len()),
-            "runs": runs,
             "denied": denied,
             "rewritten": rewritten,
             "failed_open": failed_open,

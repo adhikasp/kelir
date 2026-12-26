@@ -30,7 +30,7 @@ else has to move with it.
 | `jobs` | named sessions, `kelir run --name --single-flight`, the name lock, STATUS, scheduler recipes |
 | `children` | `kelir run --child`, `ls`, `kill`: children, caps, the tree, the trust model |
 | `providers` | the three providers: key sources, retries, limits, model metadata |
-| `sources-and-skills` | instruction files, skills, hints, memory, attachments |
+| `sources-and-skills` | instruction files, skills, memory, attachments |
 | `files` | the state dir, a session dir, the event log, blobs, bg, locks, config search |
 | `events` | every event type in `events.jsonl` and the fields to count on |
 | `tui` | the interactive session: rows, keys, `/` commands, status states |

@@ -211,7 +211,7 @@ diagnostic notes are `note`.
 |---|---|---|
 | `session_started` | `format: 1`, `id`, `parent?`, `depth`, `cwd`, `os`, `kelir_version`, `provider`, `model`, `system` (rendered text + hash), `sources[]` (name, path, hash), `tools[]`, `reasoning_effort?`, `key_origin?` | the frozen request prefix is recorded here. `key_origin` names the key's *source* (`env OPENROUTER_API_KEY`, `key_cmd getkey`, `opencode auth export opencode`), never the key |
 | `user` | `text`, `from` (`tui`, `ctl`, `channel`, `job`, `gate`), `delivery` (`now`, `next`, `later`), `attachments[]` | a human message; also what compaction pins |
-| `source` | `kind` (`hint`, `skill`, `instruction`, `memory`, `attachment`, `channel`), `name`, `text` or `path` | context that arrived after the start; rendered as a message at the tail |
+| `source` | `kind` (`skill`, `instruction`, `memory`, `attachment`, `channel`), `name`, `text` or `path` | context that arrived after the start; rendered as a message at the tail |
 | `step_started` | `step`, `provider`, `model`, `request_hash` | one per provider request |
 | `assistant` | `step`, `text`, `reasoning?`, `tool_calls[]` (`id`, `name`, `args`), `finish_reason`, `usage?` | the model's answer; `usage` carries the final stream chunk's token counts and optional provider-reported `cost_usd` |
 | `step_usage` | `step`, `prompt_tokens`, `completion_tokens`, `cached_tokens`, `cache_write_tokens`, `cost_usd?`, `allowance?`, `kind?` | a provider request with no assistant event (compaction, gate scoring) |
@@ -332,7 +332,7 @@ for the session and serves the CLI over `KELIR_SOCK` (exported to every bash chi
 session, `kelir mcp` spawns the server one-shot. Each call is a `call_started`/`call_settled`
 pair with `kind: "mcp"`, and gates see it as tool `mcp:<server>.<tool>`. Channel servers (`tg-bridge`) are connected
 from the start because inbound messages arrive on that connection. Servers are configured in
-`config.toml`, each with an optional `description` for the hint.
+`config.toml`, each with an optional `description`.
 
 ## Channel mode (M10)
 
@@ -367,12 +367,8 @@ backlog and reply/fallback counts. See `docs/reference/channels.md`.
   somewhere to put a throwaway script: the working tree is what it was asked to change.
 - **Skills** use the [Agent Skills](https://agentskills.io/specification) format; the
   `description` is the "when". **Pull:** the model reads a skill with bash; the base prompt names
-  the skills directories and `kelir mcp ls`, and carries no listing. **Pushed hint:** the built-in
-  `hint` gate (off unless declared in `[gates]`) makes one scoring call per user prompt over
-discovered skills (not MCP servers: those are named in the base prompt and pulled by the model);
-  kelir appends "might be relevant: name — description" (never a body) as a
-  `source` message through the gates' shared `context` path. It fails open on a missing key or a
-  timeout.
+  the skills directories and `kelir mcp ls`, and carries no listing. Nothing pushes a skill; a gate
+  can, with `context`.
 - **Herdr awareness (source, M5)**: herdr-core sets `HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET` and `HC_SCOPE` in every
   pane it creates (`TERM_PROGRAM` is `ghostty` there and unusable). If `HC_TERMINAL_ID` is set, kelir renders
   **one line** at `session_start` into the frozen system sources: the pane's address, space, tab and `where` label,
@@ -399,7 +395,7 @@ caught at review. `src/envs.rs` holds the runtime accessor and the one list of e
 The same text is embedded in the binary (`include_str!`) and readable by the agent, which is how a session with no
 checkout on disk learns to operate itself: `kelir docs [topic]`, `kelir docs --list`, `kelir docs --search <words>`.
 A builtin skill `kelir` ("operate or configure kelir itself", `src/docs/skill-kelir.md`, no file on disk) is discovered
-like any other skill, so the pushed hint and steering rules can inject it. The base prompt carries one line that names
+like any other skill. The base prompt carries one line that names
 `kelir docs`. Every milestone's definition of done includes updating `docs/reference/`; the drift test is what enforces it.
 
 ## Compaction
@@ -447,17 +443,15 @@ as an inline command string.
 | `prompt_submit` | the prompt is dropped with a reason | the prompt text |
 | `before_tool` | the call returns `denied by gate <name>: <reason>` | the call's input |
 | `after_tool` | — | the result (or appends a note to it) |
-| `turn_end` | the turn continues with the reason as a message; **blocks at most once per turn** unless the gate raised its own budget (`max_denies`, as `timebox` does) | the final text |
+| `turn_end` | the turn continues with the reason as a message; **blocks at most once per turn** unless the gate raised its own budget (`max_denies`, as the example `timebox.py` needs) | the final text |
 | `session_end` | nothing (side effects only, e.g. commit and push) | — |
 
 The event goes to the gate as JSON on stdin (with the session dir and log path); the gate answers
 `{"decision":"allow|deny|rewrite","reason":"…","input":{…},"context":"…","kind":"…"}` on stdout.
 A gate's `context` is appended as a `source` event at the tail (`prompt_submit`: after the user
-message), the same path for external and built-in gates. A built-in gate is declared as
-`[gates.<name>] builtin = "<name>"` in the same table and runs in Rust with the gate interface;
-`hint`, `task_budget` and `timebox` are the built-ins. **Timeout 30 s.** A gate
-that crashes, times out or prints garbage is logged and treated as `allow` (fail open). Every run
-is a `gate` event.
+message). A gate is always a program of its own; none is compiled in. **Timeout 30 s.** A gate
+that crashes, times out or prints garbage is logged and treated as `allow` (fail open). A run that
+denied, rewrote or failed is a `gate` event; one that allowed leaves nothing in the log.
 
 As built (M8, details in `docs/reference/gates.md` and `docs/DEVIATIONS.md`): `rewrite`'s `input` is `{"text"}` for
 `prompt_submit`/`turn_end`, the tool input for `before_tool`, `{"result"}`/`{"note"}` for `after_tool`; the gate's
@@ -672,7 +666,7 @@ fold). Deps: tokio, serde, one HTTP client (reqwest + rustls), ratatui/crossterm
 | M2 | inline ratatui TUI in the session process, plus the OSC 7501 writer | every TUI action is also a `ctl` verb; a kelir pane in the Herdr app shows working / idle / done |
 | M3 | durability (fsync, unsettled detection, `resume`) and compaction (tool, `/compact`, auto at 80 %) | `kill -9` at five random points, resume never re-runs a completed command; after a compaction the task and every human message are verbatim in the next request |
 | M4 | `bg` + shim + status files + 10-minute promotion + wake | a 15-minute command is promoted, kelir exits, `kelir bg out` still reads it, `resume` shows it settled |
-| M5 | sources (machine + project, incl. the Herdr line), skills, the pushed hint, memory, attachments | with `HC_TERMINAL_ID` set the frozen system holds one Herdr line (pane, space, tab, where, plus a start-of-session snapshot of agent counts by state / other spaces / connected machines from `hc ls`) and without it none, `hc` missing fails open; `observe` matches what the provider received byte for byte; the hint names the right skill for 10 held-out prompts; the cache hit ratio holds across a hint |
+| M5 | sources (machine + project, incl. the Herdr line), skills, memory, attachments | with `HC_TERMINAL_ID` set the frozen system holds one Herdr line (pane, space, tab, where, plus a start-of-session snapshot of agent counts by state / other spaces / connected machines from `hc ls`) and without it none, `hc` missing fails open; `observe` matches what the provider received byte for byte |
 | — | **dogfood 1:** kelir is the default for the maintainer's own terminal side tasks | a week of real use; the scorecard reads kelir's logs |
 | M6 | `kelir mcp` (socket broker, `call_started`/`call_settled` with `kind: "mcp"`) | `kelir mcp <server> <tool> … \| jq` works in a bash call; the call shows in `observe`; a >10 KB result spills |
 | M7 | children as CLI (`kelir run --child`, root-registered via `KELIR_ROOT`/`KELIR_PARENT`/`KELIR_DEPTH`), caps, `kelir ls` and kill | a child of a child finishes; killing the parent leaves no orphan (Linux and Windows); the 17th live descendant is refused; `brief` hits the parent's cache |

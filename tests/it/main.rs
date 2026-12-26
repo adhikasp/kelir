@@ -20,7 +20,7 @@ mod cli;
 
 mod gates;
 
-mod hint;
+mod context;
 
 mod jobs;
 

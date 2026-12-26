@@ -23,7 +23,6 @@ mod wire;
 use std::time::Duration;
 
 pub use client::Client;
-pub(crate) use completions::{chat_completions_url, provider_redirects, request_headers};
 pub(crate) use error::refused_for_size;
 pub use error::{ProviderError, names_field};
 pub use wire::BuiltRequest;

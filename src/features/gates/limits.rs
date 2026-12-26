@@ -71,8 +71,6 @@ mod tests {
             name: name_from_command(command),
             event,
             command: command.to_string(),
-            builtin: None,
-            options: toml::Table::new(),
             tools: Vec::new(),
             env: BTreeMap::new(),
             origin: "test".into(),

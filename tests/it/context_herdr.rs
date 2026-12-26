@@ -4,7 +4,7 @@
 use crate::support::*;
 use serde_json::Value;
 
-use super::hint_core::*;
+use super::context_core::*;
 
 #[tokio::test]
 async fn in_a_pane_the_frozen_system_carries_one_herdr_line() {

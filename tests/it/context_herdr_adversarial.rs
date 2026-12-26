@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::support::*;
 
-use super::hint_adversarial::*;
+use super::context_wire::*;
 
 #[tokio::test]
 async fn hc_hanging_is_bounded_near_one_second_and_leaves_no_process() {

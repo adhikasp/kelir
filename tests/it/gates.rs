@@ -1,7 +1,7 @@
 //! Integration tests filed by feature: `gates`.
 
 #[path = "gates_core.rs"]
-mod gates_core;
+pub(crate) mod gates_core;
 
 #[path = "gates_examples.rs"]
 mod gates_examples;

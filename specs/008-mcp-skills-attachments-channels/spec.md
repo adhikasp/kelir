@@ -195,7 +195,7 @@ Everything kelir starts for gates, hooks, credential helpers and MCP servers goe
 - **FR-027**: System MUST support `source` kinds `hint`, `skill`/`instruction`, `memory`, `attachment`, `attachment-note` and `channel`.
 - **FR-028**: When `HC_TERMINAL_ID` is set, System MUST add one `herdr:` line to the frozen environment block from `hc get`, bounded to 1 s, labels one line of at most 80 characters.
 - **FR-029**: `memory_dir` notes (`.md`/`.txt`, at most 64 files, 16 KB each, 64 KB total) MUST be rendered into `# Memory` and watched like other sources.
-- **FR-030**: The hint gate MUST be off unless `[gates.hint].model` is set. It MUST make one scoring call per human prompt, fail open, drop names outside the catalogue, send the key only to the provider's own origin, and log spend as `usage` of `kind: "hint"`.
+- **FR-030**: Nothing in kelir pushes a skill. A gate MAY, with `context` (spec 004).
 - **FR-031**: `kelir observe <session> [--raw]` MUST print what the model will see next. `--raw` MUST print only the exact JSON body.
 
 **Attachments**

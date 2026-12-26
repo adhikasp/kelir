@@ -4,7 +4,7 @@
 use crate::support::*;
 use serde_json::json;
 
-use super::hint_adversarial::*;
+use super::context_wire::*;
 
 /// Mid-session: a file deleted, a file renamed, a huge file, a non-UTF-8 file, then a model write.
 #[tokio::test]

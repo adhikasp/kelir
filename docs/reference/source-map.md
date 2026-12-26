@@ -149,11 +149,6 @@ What a session can do. None of them knows the core.
 | `src/features/channel/mod.rs` | channel mode: chat bridges through MCP |
 | `src/features/channel/queue.rs` | the channel's durable message queue |
 | `src/features/children/mod.rs` | children: registry, caps and the hand-off to a child process |
-| `src/features/gates/builtin/hint.rs` | `builtin = "hint"`: "might be relevant: name - description" |
-| `src/features/gates/builtin/mod.rs` | built-in gates behind the external gate interface |
-| `src/features/gates/builtin/task_budget.rs` | opt-in guidance for a bounded task |
-| `src/features/gates/builtin/timebox.rs` | `builtin = "timebox"`: a turn with a clock does not end before it runs out, and the steering it sends |
-| `src/features/gates/builtin/timebox/judge.rs` | the timebox's one Decisions API call: the questions, reading an answer, and the provider request |
 | `src/features/gates/config.rs` | gate declarations and `[gates]` configuration |
 | `src/features/gates/decision.rs` | gate decision parsing |
 | `src/features/gates/limits.rs` | the cap on gates running at once |

@@ -1,4 +1,4 @@
-//! Adversarial tests for the Herdr line, the pushed hint, memory, media notes, and the log as
+//! Adversarial tests for the Herdr line, memory, media notes, and the log as
 //! the only source of the request body.
 
 // Test crates target behaviour, not pedantic style (#23).
@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crate::gates::gates_core::Probe;
 use crate::support::*;
 use serde_json::{Value, json};
 
@@ -29,27 +30,6 @@ pub(super) fn text_of(value: &Value) -> String {
         .unwrap_or_default()
         .to_string()
 }
-
-pub(super) fn write_skill(root: &Path) {
-    let skill = root.join(".claude").join("skills").join("sift");
-    std::fs::create_dir_all(&skill).unwrap();
-    std::fs::write(
-        skill.join("SKILL.md"),
-        "---\nname: sift\ndescription: use when a log is too long to read\n---\n\nBODY-SECRET\n",
-    )
-    .unwrap();
-}
-
-pub(super) fn scorer_reply(names: &[&str]) -> Reply {
-    let content = serde_json::to_string(names).unwrap();
-    Reply::Sse(
-        json!({"choices": [{"message": {"role": "assistant", "content": content}}],
-               "usage": {"prompt_tokens": 50, "completion_tokens": 7}})
-        .to_string(),
-    )
-}
-
-const HINT: &str = "[gates.hint]\nbuiltin = 'hint'\nmodel = 'scorer/model'\n";
 
 /// A directory holding a fake `hc` of the given flavour, and the PATH that finds it first.
 pub(super) struct FakeHc {
@@ -148,144 +128,6 @@ pub(super) fn processes_with(needle: &str) -> usize {
 // ------------------------------------------------------------- (1) Herdr line
 // --------------------------------------------------------------- (2) the hint
 
-/// Hint call: a slow scorer is cut at the 2 s default, one error note, the turn still runs.
-#[tokio::test]
-async fn a_slow_scorer_costs_about_two_seconds_and_no_hint() {
-    let sandbox_cwd = tempfile::tempdir().unwrap();
-    write_skill(sandbox_cwd.path());
-    let mock = Mock::start(vec![
-        Reply::SseAfter(
-            Duration::from_secs(8),
-            json!({"choices": [{"message": {"content": "[\"sift\"]"}}]}).to_string(),
-        ),
-        Reply::Sse(sse(&text_turn("ok", 0))),
-    ])
-    .await;
-    let started = Instant::now();
-    let run = run_task(
-        &mock,
-        &[
-            "run",
-            "--json",
-            "--cwd",
-            &sandbox_cwd.path().to_string_lossy(),
-            "this log is too long",
-        ],
-        &[],
-        None,
-        HINT,
-    )
-    .await;
-    let took = started.elapsed();
-    assert_eq!(run.code, 0, "{}", run.stderr);
-    assert!(
-        took < Duration::from_secs(7),
-        "waited for the scorer: {took:?}"
-    );
-    assert!(
-        took >= Duration::from_millis(1800),
-        "gave up early: {took:?}"
-    );
-    assert!(run.events_of("source").is_empty());
-    let notes: Vec<_> = run
-        .events_of("error")
-        .into_iter()
-        .filter(|e| e["where"] == "gate")
-        .collect();
-    assert_eq!(notes.len(), 1, "{notes:?}");
-}
-
-/// The configured `endpoint` is a different host from the provider: the session provider's key must
-/// not be sent to it (a leak of the OpenRouter key to whatever URL `[hint] endpoint` names).
-#[tokio::test]
-async fn the_session_key_is_not_sent_to_a_different_hint_endpoint() {
-    let cwd = tempfile::tempdir().unwrap();
-    write_skill(cwd.path());
-    let other = Mock::start(vec![scorer_reply(&["sift"])]).await;
-    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
-    let config = format!(
-        "[gates.hint]\nbuiltin = 'hint'\nmodel = 'scorer/model'\nendpoint = \"{}\"\n",
-        other.base_url()
-    );
-    let run = run_task(
-        &mock,
-        &[
-            "run",
-            "--json",
-            "--cwd",
-            &cwd.path().to_string_lossy(),
-            "this log is too long",
-        ],
-        &[],
-        None,
-        &config,
-    )
-    .await;
-    assert_eq!(run.code, 0, "{}", run.stderr);
-    let seen = other.requests();
-    assert_eq!(seen.len(), 1, "the other endpoint was called once");
-    assert_eq!(
-        seen[0].header("authorization"),
-        None,
-        "the session's OpenRouter key was sent to a different host: {:?}",
-        seen[0].header("authorization")
-    );
-}
-
-/// One scoring call per human prompt, however many steps the turn takes; a resumed process does not
-/// re-score the prompts already in the log.
-#[tokio::test]
-async fn one_scoring_call_per_prompt_across_steps_and_none_on_resume() {
-    let cwd = tempfile::tempdir().unwrap();
-    write_skill(cwd.path());
-    let mock = Mock::start(vec![
-        scorer_reply(&["sift"]),
-        Reply::Sse(sse(&tool_turn(
-            "c1",
-            "bash",
-            &json!({"command": "echo hi"}),
-        ))),
-        Reply::Sse(sse(&tool_turn(
-            "c2",
-            "bash",
-            &json!({"command": "echo hi"}),
-        ))),
-        Reply::Sse(sse(&text_turn("done", 0))),
-        // The resume + one new prompt: a second scoring call, then its step.
-        scorer_reply(&["sift"]),
-        Reply::Sse(sse(&text_turn("again", 0))),
-    ])
-    .await;
-    let mut live = LiveSession::start(
-        &mock,
-        &[
-            "run",
-            "--keep",
-            "--json",
-            "--cwd",
-            &cwd.path().to_string_lossy(),
-            "this log is too long",
-        ],
-        HINT,
-    )
-    .await;
-    live.wait_for("turn_ended").await;
-    let requests = mock.requests();
-    let scoring = requests
-        .iter()
-        .filter(|r| r.body["stream"] == false)
-        .count();
-    assert_eq!(scoring, 1, "3 steps, 1 prompt: one scoring call");
-    let hints: Vec<_> = live
-        .log()
-        .into_iter()
-        .filter(|e| e["type"] == "source" && e["kind"] == "hint")
-        .collect();
-    assert_eq!(hints.len(), 1);
-    let (code, stderr) = live.end().await;
-    assert_eq!(code, 0, "{stderr}");
-}
-
 // ------------------------------------------------------------------ (3) memory
 // --------------------------------------------------------------- (4) attachments
 // ------------------------------------------- (5) the log rebuilds the wire body
@@ -346,27 +188,32 @@ async fn the_log_rebuilds_the_wire_after_a_source_change() {
 }
 
 #[tokio::test]
-async fn the_log_rebuilds_the_wire_after_a_hint() {
+async fn the_log_rebuilds_the_wire_after_a_gates_context() {
     let mock = Mock::start(vec![
-        scorer_reply(&[]),
         Reply::Sse(sse(&text_turn("first", 0))),
-        scorer_reply(&["sift"]),
         Reply::Sse(sse(&text_turn("second", 0))),
         Reply::Sse(sse(&text_turn("resumed", 0))),
     ])
     .await;
-    let mut live = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], HINT).await;
+    let probe = Probe::new(json!({}));
+    let config = probe.config(&[("prompt_submit", None)]);
+    let mut live = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], &config).await;
     live.wait_for("turn_ended").await;
-    write_skill(&live.cwd);
+    probe.plan(json!({"prompt_submit": {"mode": "context", "text": "read the sift skill"}}));
     let sandbox = Sandbox::from_live(&live);
     let id = live.id.clone();
     live.ctl(&["say", "this log is too long"]).await;
     live.wait_for("turn_ended").await;
-    let body = mock.requests()[3].body.to_string();
-    assert!(body.contains("might be relevant: sift"), "{body}");
+    probe.plan(json!({}));
+    let requests = mock.requests();
+    assert!(requests[1].raw_body.contains("read the sift skill"));
+    assert!(
+        message_bytes(&requests[1].raw_body).starts_with(message_bytes(&requests[0].raw_body)),
+        "a gate's context changed the prefix"
+    );
     let (code, stderr) = live.end().await;
     assert_eq!(code, 0, "{stderr}");
-    resume_extends_the_wire(&mock, &sandbox, &id, 3, &[], "hint").await;
+    resume_extends_the_wire(&mock, &sandbox, &id, 1, &[], "gate context").await;
 }
 
 #[tokio::test]

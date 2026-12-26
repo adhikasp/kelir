@@ -71,23 +71,6 @@ impl Session {
         Some((crate::util::path_string(&out), partial.bytes, partial.lines))
     }
 
-    /// The gate's read-only view of this session, borrowed from the core.
-    pub(crate) fn gate_ctx(&self) -> crate::features::gates::GateCtx<'_> {
-        crate::features::gates::GateCtx {
-            client: &self.provider.client,
-            provider: &self.provider.active_provider,
-            providers: &self.cfg.providers,
-            max_steps: self.cfg.max_steps,
-            provider_name: &self.provider.provider_name,
-            note: &|_message| {},
-            events: &self.log.events,
-            dir: &self.log.dir,
-            skills_dirs: &self.cfg.skills_dirs,
-            config_dir: Some(&self.log.config_dir),
-            cwd: &self.ctx.cwd,
-        }
-    }
-
     /// Append one event and show it. The first prompt also names the session.
     pub(crate) fn record(&mut self, body: EventBody) -> Result<LogEvent, String> {
         let title = if !self.log.titled

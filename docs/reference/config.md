@@ -42,7 +42,7 @@ and `mcp`; their keys are nested, never flat aliases.
 | `warn_prompt_tokens` | integer | `150000`; `0` turns it off | — | one `note{kind:"prompt_tokens"}` event and screen line when a prompt grows past it, never sent to the model | `src/config.rs:load` |
 | `skills_dirs` | array of paths | empty (the default directories are always searched) | — | extra read-only skill directories | `src/config.rs:load` |
 | `memory_dir` | path | unset | — | directory of notes rendered into the frozen system; later edits arrive as `source` messages | `src/config.rs:load` |
-| `gates` | table | unset | — | external and built-in gates at the six named points; see `docs/reference/gates.md` | `src/config.rs:load` |
+| `gates` | table | unset | — | gates at the six named points; see `docs/reference/gates.md` | `src/config/load.rs` |
 | `trusted_projects` | array of paths | empty | `KELIR_TRUST_PROJECT` | machine-only: projects whose own gates may run; a project layer's `gates` is ignored elsewhere | `src/config.rs:load` |
 | `providers` | table keyed by provider name | built-in provider defaults | — | per-provider settings for `openrouter`, `opencode-go`, `local` and `chatgpt`; see [providers](providers.md) | `src/config/load.rs` |
 

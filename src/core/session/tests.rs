@@ -13,25 +13,6 @@ fn split_model_target<'a>(
     crate::core::models::split_target(target, providers)
 }
 
-/// Regression: the ported hint must see the same skill layers as the old
-/// core hint, including `<config>/skills` (issue #13 review).
-#[test]
-fn gate_ctx_offers_the_machine_config_dir() {
-    let session = test_session("test/model");
-    let ctx = session.gate_ctx();
-    assert_eq!(ctx.config_dir, Some(crate::paths::config_dir().as_path()));
-    let places = crate::features::sources::source::places(
-        ctx.cwd,
-        ctx.skills_dirs,
-        ctx.config_dir.map(PathBuf::from),
-    );
-    assert!(
-        places
-            .skills_directories()
-            .contains(&crate::paths::config_dir().join("skills"))
-    );
-}
-
 #[test]
 fn a_step_request_is_built_from_the_current_model() {
     let session = test_session("second/model");

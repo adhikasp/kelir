@@ -228,7 +228,7 @@ fn the_builtin_skill_is_a_valid_agent_skill_that_points_at_the_reference() {
     let skill = crate::features::sources::parse_skill(SKILL).expect("the builtin skill parses");
     assert_eq!(skill.name, crate::features::sources::BUILTIN_SKILL_NAME);
     // The description is the "when": it has to say what the skill is for, and
-    // name the surface, because it is all a pushed hint would show.
+    // name the surface, because it is all a listing shows.
     let description = skill.description.to_ascii_lowercase();
     for word in ["operate", "configure", "kelir"] {
         assert!(

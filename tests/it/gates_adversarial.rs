@@ -222,20 +222,24 @@ async fn a_gate_that_never_reads_stdin_does_not_wedge_the_session() {
     let started = Instant::now();
     let (out, log, _sb) = one_turn(&rev_cmd("noread", work.path()), "session_start", &[]).await;
     assert_eq!(out.code, 0, "{}", out.stderr);
-    assert_eq!(gate_events(&log, "session_start").len(), 1);
+    // A failed gate would be in the log; this one was read and allowed.
+    assert!(gate_events(&log, "session_start").is_empty(), "{log:?}");
     assert!(started.elapsed() < Duration::from_secs(30));
 }
 
 /// A gate that starts itself (two children per level, depth capped at 3 by the
-/// script): one `gate` event, and at most 1+2+4+8 processes ever started.
+/// script): it ran, did not fail, and at most 1+2+4+8 processes ever started.
 #[tokio::test]
 async fn a_self_spawning_gate_is_bounded_and_gone_after_the_run() {
     let work = tempfile::tempdir().unwrap();
     let (out, log, _sb) = one_turn(&rev_cmd("selfspawn", work.path()), "session_start", &[]).await;
     assert_eq!(out.code, 0, "{}", out.stderr);
-    assert_eq!(gate_events(&log, "session_start").len(), 1);
+    assert!(gate_events(&log, "session_start").is_empty(), "{log:?}");
     let marks = std::fs::read_dir(work.path()).unwrap().count();
-    assert!(marks <= 15, "{marks} processes started (15 at most)");
+    assert!(
+        (1..=15).contains(&marks),
+        "{marks} processes started (1 to 15)"
+    );
 }
 
 // -------------------------------------------- many runs, one event stream
