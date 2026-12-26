@@ -33,7 +33,8 @@ impl Session {
             let _ = reply.send(self.status_answer());
             return None;
         }
-        let (request, reply) = match crate::features::early_feature_verb(self, request, reply) {
+        let (request, reply) = match crate::core::features::early_feature_verb(self, request, reply)
+        {
             Ok(()) => return None,
             Err(parts) => parts,
         };
@@ -104,7 +105,8 @@ impl Session {
             let _ = reply.send(self.status_answer());
             return AtOnce::Rejected;
         }
-        let (request, reply) = match crate::features::early_feature_verb(self, request, reply) {
+        let (request, reply) = match crate::core::features::early_feature_verb(self, request, reply)
+        {
             Ok(()) => return AtOnce::Rejected,
             Err(parts) => parts,
         };
@@ -172,7 +174,7 @@ impl Session {
         // Only `cmd`, `shell`, `cwd` and a filtered `env` are the caller's; the kind, the socket,
         // the token, the job name and the call are the session's own.
         let call_is_live = |call: &str| self.tools.live_calls.iter().any(|live| live == call);
-        match crate::sys::trust::spawn_request(request).and_then(|spawn| {
+        match crate::ipc::trust::spawn_request(request).and_then(|spawn| {
             let spawn = spawn.pinned(&self.ctx.sock, &self.ctx.token, call_is_live);
             crate::features::bg::spawn_shim_for_client(&self.trust, &spawn)
         }) {
@@ -255,7 +257,7 @@ impl Session {
 
     /// Apply the verbs due at `boundary`.
     pub(crate) async fn apply(&mut self, boundary: Boundary) -> Result<Applied, String> {
-        crate::features::flush_features(self);
+        crate::core::features::flush_features(self);
         let mut applied = Applied::default();
         for pending in self.scheduler.due(boundary) {
             self.apply_pending(pending, &mut applied).await?;

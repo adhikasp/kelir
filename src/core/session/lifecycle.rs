@@ -6,10 +6,11 @@ use super::*;
 
 impl Session {
     pub(crate) fn open(
-        prepared: Prepared,
-        trust: std::sync::Arc<crate::sys::trust::Trust>,
+        mut prepared: Prepared,
+        opts: &Options,
+        sock: String,
+        trust: Arc<crate::ipc::trust::Trust>,
     ) -> Result<Self, String> {
-        let mut prepared = prepared;
         let events_path = prepared.dir.join("events.jsonl");
         let plan = prepared.resume.as_mut().and_then(|read| read.append.take());
         let writer = match plan {
@@ -23,7 +24,7 @@ impl Session {
                 prepared.cwd.clone(),
                 prepared.cfg.shell.clone(),
                 prepared.cfg.spill_limit,
-                prepared.sock.clone(),
+                sock,
             );
             ctx.session_id = prepared.id.clone();
             ctx.promote_after = prepared.cfg.promote_after;
@@ -57,10 +58,10 @@ impl Session {
                 governor: prepared.governor,
             },
             out: Out {
-                json: prepared.json,
-                echo_assistant: !prepared.ask && !prepared.tui,
-                keep: prepared.keep,
-                tui: prepared.tui,
+                json: opts.json,
+                echo_assistant: !opts.ask && opts.front.is_none(),
+                keep: opts.keep,
+                tui: opts.front.is_some(),
                 ui: None,
                 herdr: prepared.herdr,
             },
@@ -88,9 +89,9 @@ impl Session {
                 turn_steps: 0,
                 has_task: !prepared.task.trim().is_empty(),
                 final_text: String::new(),
-                run_sources: prepared.run_sources.clone(),
-                task_from: prepared.task_from,
-                step_cap: prepared.step_cap,
+                run_sources: opts.sources.clone(),
+                task_from: opts.task_from,
+                step_cap: opts.step_cap,
                 resumed: reopened,
                 in_flight: prepared
                     .resume
@@ -104,7 +105,7 @@ impl Session {
             ctx,
             inbox: None,
             scheduler: Scheduler::default(),
-            features: crate::features::Features {
+            features: crate::core::features::Features {
                 models: models::Models::new(
                     prepared.window,
                     prepared.window_source,
@@ -113,25 +114,25 @@ impl Session {
                     prepared.models_fetch.take(),
                     &prepared.model,
                 ),
-                mcp: Some(crate::features::mcp::Mcp::new(
+                mcp: Some(crate::core::features::mcp::Mcp::new(
                     crate::features::mcp::broker::Broker::new(
                         prepared.cwd.clone(),
                         prepared.dir.clone(),
                         prepared.id.clone(),
-                        prepared.config_path.as_deref(),
+                        opts.common.config.as_deref(),
                     ),
                 )),
-                gates: Some(crate::features::gates::Gates::new()),
-                sources: crate::features::sources::Sources::new(
+                gates: Some(crate::core::features::gates::Gates::new()),
+                sources: crate::core::features::sources::Sources::new(
                     crate::features::sources::source::Watch::default(),
                 ),
             },
             trust,
             tally: crate::provider::usage::Tally::default(),
-            kids: crate::features::children::Kids::new(
+            kids: crate::core::features::children::Kids::new(
                 &prepared.id,
                 prepared.cfg.children,
-                prepared.child.as_ref(),
+                opts.child.as_ref(),
             ),
             retry_wait: std::cell::Cell::new(None),
         };
@@ -150,7 +151,7 @@ impl Session {
         // The watcher re-checks the sources the frozen system was rendered from; on a resume it is rebuilt
         // from the log's `sources[]` *and* the `source` events it already carries, so a source the verb added
         if let Some(read) = prepared.resume {
-            session.features.sources = crate::features::sources::Sources::new(
+            session.features.sources = crate::core::features::sources::Sources::new(
                 crate::features::sources::source::Watch::rebuild(
                     &session.log.events,
                     &session.log.dir,
@@ -162,14 +163,14 @@ impl Session {
             session.settle_lost_children();
             return Ok(session);
         }
-        session.features.sources = crate::features::sources::Sources::new(
+        session.features.sources = crate::core::features::sources::Sources::new(
             crate::features::sources::source::Watch::from_rendered(&prepared.system),
         );
         session.record(EventBody::SessionStarted {
             id: prepared.id.clone(),
             format: 1,
-            parent: prepared.child.as_ref().map(|child| child.parent.clone()),
-            depth: prepared.child.as_ref().map_or(0, |child| child.depth),
+            parent: opts.child.as_ref().map(|child| child.parent.clone()),
+            depth: opts.child.as_ref().map_or(0, |child| child.depth),
             cwd: crate::util::path_string(&prepared.cwd),
             os: std::env::consts::OS.to_string(),
             kelir_version: VERSION.to_string(),

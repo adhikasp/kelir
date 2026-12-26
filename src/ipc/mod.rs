@@ -3,11 +3,8 @@
 //! Request: `{"verb": "say", "args": {"text": "hi"}, "from": "ctl", "token": "…"}`.
 //! Answer: one line, `{"ok": true, …}` or `{"ok": false, "error": "…"}`.
 
-pub mod attach;
-pub mod ctl;
-pub mod doctor;
-pub mod models;
 pub mod tail;
+pub mod trust;
 
 use std::path::Path;
 #[cfg(unix)]
@@ -67,7 +64,7 @@ pub struct Request {
     /// Who sent it: `ctl`, `tui`, `gate`…
     #[serde(default = "default_from")]
     pub from: String,
-    /// The session's token ([`crate::sys::trust::TOKEN_ENV`]).
+    /// The session's token ([`crate::ipc::trust::TOKEN_ENV`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
 }
@@ -386,7 +383,7 @@ pub fn serve(
     dir: &Path,
     id: &str,
     listener: LocalListener,
-    trust: Arc<crate::sys::trust::Trust>,
+    trust: Arc<crate::ipc::trust::Trust>,
     tx: mpsc::UnboundedSender<Incoming>,
 ) -> Served {
     let (stop, mut stopped) = oneshot::channel::<oneshot::Sender<()>>();
@@ -428,7 +425,7 @@ pub fn serve(
 
 async fn connection(
     stream: LocalStream,
-    trust: Arc<crate::sys::trust::Trust>,
+    trust: Arc<crate::ipc::trust::Trust>,
     tx: mpsc::UnboundedSender<Incoming>,
 ) {
     let (read, mut write) = tokio::io::split(stream);
@@ -603,7 +600,7 @@ pub async fn request_with_token_file(
         Some(_) => request.clone(),
         None => request
             .clone()
-            .with_token(crate::sys::trust::read_token(dir)),
+            .with_token(crate::ipc::trust::read_token(dir)),
     };
     connect_and_send(dir, id, &sent).await
 }
@@ -620,7 +617,7 @@ pub async fn request_with_token_file_within(
         Some(_) => request.clone(),
         None => request
             .clone()
-            .with_token(crate::sys::trust::read_token(dir)),
+            .with_token(crate::ipc::trust::read_token(dir)),
     };
     let stream = connect(dir, id).await?;
     round_trip(stream, &sent, wait).await
@@ -640,7 +637,7 @@ pub async fn request_value(address: &str, request: &Request) -> Result<Response,
         Some(_) => request.clone(),
         None => request
             .clone()
-            .with_token(crate::sys::trust::token_from_env()),
+            .with_token(crate::ipc::trust::token_from_env()),
     };
     request_value_within(address, &sent, io_timeout())
         .await
@@ -680,7 +677,7 @@ pub async fn request_value_within(
         Some(_) => request.clone(),
         None => request
             .clone()
-            .with_token(crate::sys::trust::token_from_env()),
+            .with_token(crate::ipc::trust::token_from_env()),
     };
     let stream = connect_value(address)
         .await
@@ -701,7 +698,7 @@ pub async fn request_value_unbounded(
         Some(_) => request.clone(),
         None => request
             .clone()
-            .with_token(crate::sys::trust::token_from_env()),
+            .with_token(crate::ipc::trust::token_from_env()),
     };
     let stream = connect_value(address)
         .await
@@ -1000,7 +997,7 @@ mod tests {
     /// Bind, answer one request, and return the answer.
     #[cfg(unix)]
     async fn round_trip(dir: &Path, id: &str) -> Response {
-        let trust = Arc::new(crate::sys::trust::Trust::create(dir.to_path_buf()).unwrap());
+        let trust = Arc::new(crate::ipc::trust::Trust::create(dir.to_path_buf()).unwrap());
         let token = trust.token().to_string();
         let listener = bind(dir, id).unwrap();
         let (tx, mut rx) = mpsc::unbounded_channel::<Incoming>();
@@ -1017,7 +1014,7 @@ mod tests {
             .await
             .unwrap_or_else(|_| {
                 assert_eq!(
-                    crate::sys::trust::read_token(dir).as_deref(),
+                    crate::ipc::trust::read_token(dir).as_deref(),
                     Some(token.as_str())
                 );
                 panic!("round trip failed")
@@ -1055,7 +1052,7 @@ mod tests {
         let id = "ses_ipc_token";
         let dir = temp_dir("token").join(id);
         std::fs::create_dir_all(&dir).unwrap();
-        let trust = Arc::new(crate::sys::trust::Trust::create(dir.clone()).unwrap());
+        let trust = Arc::new(crate::ipc::trust::Trust::create(dir.clone()).unwrap());
         let listener = bind(&dir, id).unwrap();
         let (tx, mut rx) = mpsc::unbounded_channel::<Incoming>();
         let _served = serve(&dir, id, listener, trust, tx);

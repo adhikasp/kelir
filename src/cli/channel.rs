@@ -1,19 +1,15 @@
-//! Channel mode: chat bridges through MCP, a durable spool, fallback replies.
-//! A *channel server* is an MCP server with `channel = true`.
-//! It sends inbound chat messages as `notifications/claude/channel`; kelir answers on the same
-//! server with a configurable reply tool and tells it when a turn ends.
-//! This module is the generic mechanism — a concrete bridge (Telegram or anything else) is
+//! `kelir channel`: the driver that turns chat messages into turns of named sessions.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::main_cli::RunArgs as RunCliArgs;
+use crate::core::session::{Options, start};
 
 use crate::features::mcp::broker::Broker;
 
-use super::*;
+use crate::features::channel::*;
 
 // ------------------------------------------------------------- channel run
 
@@ -40,7 +36,7 @@ fn reply_tool(broker: &Broker, server: &str) -> String {
 /// Start a turn in the conversation's named session. A fresh session takes the envelope as
 /// its task; a resumed one takes it as a new message.
 async fn start_turn(
-    common: &crate::main_cli::CommonArgs,
+    common: &crate::cli::args::CommonArgs,
     message: Message,
 ) -> Result<Option<Active>, String> {
     let name = message.session_name();
@@ -85,23 +81,13 @@ async fn start_turn(
     }
     let started = session.clone();
     let code = {
-        let task = RunCliArgs {
-            common: common.clone(),
+        let options = Options {
+            common: common.clone().into(),
             task: vec![text],
-            ask: false,
-            json: false,
-            keep: false,
             resume: resume.then(|| session.clone()),
-            child: false,
-            background: false,
-            // The id travels in the turn's own task-local slot.
-            name: None,
-            fresh: false,
-            single_flight: false,
-            timeout: None,
-            task_file: None,
+            ..Options::default()
         };
-        crate::features::channel::with_next_id(started, crate::core::session::run(task)).await
+        crate::features::channel::with_next_id(started, start(options)).await
     };
     if code != 0 {
         return Err(format!("session {session} exited {code}"));
@@ -172,141 +158,6 @@ async fn steer_running(shared: &Shared, message: &Message) -> bool {
     true
 }
 
-/// Rate limiter: a fixed window per conversation and one globally. Bursts of a thousand
-/// messages stay bounded; excess messages are queued, not answered in parallel.
-#[derive(Debug)]
-pub struct RateLimits {
-    per_conversation: u32,
-    global: u32,
-    window: Duration,
-    pub(crate) started: Instant,
-    conversation: HashMap<String, u32>,
-    total: u32,
-}
-
-impl RateLimits {
-    pub fn new(per_conversation: u32, global: u32, window: Duration) -> RateLimits {
-        RateLimits {
-            per_conversation,
-            global,
-            window,
-            started: Instant::now(),
-            conversation: HashMap::new(),
-            total: 0,
-        }
-    }
-
-    fn tick(&mut self) {
-        if self.started.elapsed() >= self.window {
-            self.started = Instant::now();
-            self.conversation.clear();
-            self.total = 0;
-        }
-    }
-
-    /// Whether one message may start a turn now (and consumes a token).
-    pub fn allow(&mut self, conversation: &str) -> bool {
-        self.tick();
-        let used = self
-            .conversation
-            .entry(conversation.to_string())
-            .or_insert(0);
-        if *used >= self.per_conversation || self.total >= self.global {
-            return false;
-        }
-        *used += 1;
-        self.total += 1;
-        true
-    }
-
-    pub fn remaining(&self) -> u32 {
-        self.global.saturating_sub(self.total)
-    }
-}
-
-/// One conversation's work. A second message while a turn runs waits here; a
-/// single-flight flag keeps two turns for one conversation from ever running.
-#[derive(Debug, Default)]
-pub struct Conversation {
-    pub queue: VecDeque<Message>,
-    pub running: bool,
-    /// Messages whose final turn was logged but whose reply could not be sent
-    /// yet (server unavailable): the fallback is retried once on the next turn.
-    pub unsettled: VecDeque<String>,
-}
-
-/// The bounded set of conversations. `max_active` turns may run at once; the rest stay
-/// queued.
-#[derive(Debug, Default)]
-pub struct Dispatcher {
-    pub conversations: BTreeMap<String, Conversation>,
-    active: usize,
-    max_active: usize,
-}
-
-impl Dispatcher {
-    pub fn new(max_active: usize) -> Dispatcher {
-        Dispatcher {
-            conversations: BTreeMap::new(),
-            active: 0,
-            max_active: max_active.max(1),
-        }
-    }
-
-    /// Queue a message. Returns `false` when this conversation already has one
-    /// running and the message has to wait (delivery `later`).
-    pub fn push(&mut self, message: Message) -> bool {
-        let entry = self
-            .conversations
-            .entry(message.conversation.clone())
-            .or_default();
-        let idle = !entry.running && entry.queue.is_empty();
-        entry.queue.push_back(message);
-        idle
-    }
-
-    /// Take the next message to run, respecting `max_active` and single flight.
-    pub fn take_next(&mut self) -> Option<Message> {
-        if self.active >= self.max_active {
-            return None;
-        }
-        for entry in self.conversations.values_mut() {
-            if !entry.running
-                && let Some(message) = entry.queue.pop_front()
-            {
-                entry.running = true;
-                self.active += 1;
-                return Some(message);
-            }
-        }
-        None
-    }
-
-    /// A turn ended: free its conversation and its slot.
-    pub fn finish(&mut self, conversation: &str) {
-        if let Some(entry) = self.conversations.get_mut(conversation) {
-            entry.running = false;
-        }
-        self.active = self.active.saturating_sub(1);
-    }
-
-    pub fn active(&self) -> usize {
-        self.active
-    }
-
-    /// Total queued messages, for `ctl status`'s queue depth.
-    pub fn queued(&self) -> usize {
-        self.conversations
-            .values()
-            .map(|entry| entry.queue.len())
-            .sum()
-    }
-
-    pub fn size(&self) -> usize {
-        self.conversations.len()
-    }
-}
-
 // ------------------------------------------------------------------ run
 
 /// Live counters for the driver's `Status` snapshot.
@@ -331,7 +182,7 @@ fn write_status(state: &Path, key: &str, status: &Status) {
 /// Everything the concurrent turns share. One thread (a `LocalSet`), so plain
 /// `RefCell`s; no borrow is ever held across an `.await`.
 struct Shared {
-    common: crate::main_cli::CommonArgs,
+    common: crate::cli::args::CommonArgs,
     broker: Broker,
     cfg: Config,
     state: PathBuf,
@@ -369,31 +220,6 @@ impl Shared {
         if let Some(writer) = self.herdr.borrow_mut().as_mut() {
             writer.report(state);
         }
-    }
-}
-
-/// The one line a chat gets when the model's own reply did not reach it. A failure that recorded
-/// a cause says it: "try again" is the one instruction a chat user cannot follow when the same
-/// message meets the same refusal.
-pub fn fallback_text(cfg: &Config, outcome: &Outcome) -> String {
-    if cfg.fallback != DEFAULT_FALLBACK {
-        return cfg.fallback.clone();
-    }
-    match outcome {
-        Outcome::Gated(_) => GATED_FALLBACK.into(),
-        // A failure that recorded a cause says it: "try again" is the one instruction a chat user
-        // cannot follow when the same message meets the same refusal.
-        Outcome::Failed(reason) => {
-            let cause = reason
-                .split_once(" — ")
-                .map(|(_, cause)| cause.trim())
-                .filter(|cause| !cause.is_empty());
-            match cause {
-                Some(cause) => format!("{FAILED_FALLBACK} ({cause})"),
-                None => DEFAULT_FALLBACK.into(),
-            }
-        }
-        Outcome::Done(_) => DEFAULT_FALLBACK.into(),
     }
 }
 
@@ -473,7 +299,7 @@ async fn process_turn(message: Message, shared: &Shared) {
 }
 
 /// `kelir channel`: run all configured channel servers until interrupted.
-pub async fn run(args: crate::main_cli::ChannelArgs) -> u8 {
+pub async fn run(args: crate::cli::args::ChannelArgs) -> u8 {
     // Turns run concurrently on one thread (their futures are not `Send`), hence a `LocalSet`.
     let (tx, rx) = tokio::sync::oneshot::channel();
     let spawned = std::thread::Builder::new()
@@ -502,7 +328,7 @@ pub async fn run(args: crate::main_cli::ChannelArgs) -> u8 {
     rx.await.unwrap_or(1)
 }
 
-async fn drive(args: crate::main_cli::ChannelArgs) -> u8 {
+async fn drive(args: crate::cli::args::ChannelArgs) -> u8 {
     crate::sys::signals::install();
     let cfg = match crate::config::load(args.common.config.as_deref()) {
         Ok(cfg) => cfg,

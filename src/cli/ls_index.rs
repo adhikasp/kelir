@@ -9,7 +9,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::features::children::cli::{Node, node_from};
+use crate::cli::children::{Node, node_from};
 use crate::log::event::{EventBody, LogEvent};
 
 const FILE: &str = "ls-summary.json";

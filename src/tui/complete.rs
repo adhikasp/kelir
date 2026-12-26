@@ -10,6 +10,7 @@
 //! has instead of an id a person has to remember. The row list is recomputed on
 //! each keystroke; only the first argument of `/skill` and `/model` opens one.
 
+pub use crate::core::ui::{ModelRow, SkillInfo};
 use crate::tui::commands::COMMANDS;
 use crate::tui::view::PROMPT_WIDTH;
 
@@ -24,40 +25,7 @@ pub enum Kind {
     Model,
 }
 
-/// One skill this session can load (`/skill <name>`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct SkillInfo {
-    pub name: String,
-    pub about: String,
-    /// Where the `SKILL.md` is; empty for a skill compiled into the binary.
-    pub path: String,
-}
-
-/// One model a configured provider lists, with the metadata the popup shows.
-/// Built from the provider's `GET /models` answer as cached on disk, so a
-/// `/model` swap can be picked without remembering an id.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ModelRow {
-    /// The configured provider name (`openrouter`).
-    pub provider: String,
-    /// The id the provider publishes (`anthropic/claude-sonnet-4.5`).
-    pub id: String,
-    /// Context window in tokens, when the provider states one.
-    pub context: Option<u64>,
-    /// Whether the model takes images.
-    pub vision: Option<bool>,
-    /// Whether the model takes tool calls.
-    pub tools: Option<bool>,
-    /// Whether the model takes `reasoning_effort`.
-    pub reasoning: Option<bool>,
-}
-
 impl ModelRow {
-    /// What `/model` takes: `provider/model`.
-    pub fn target(&self) -> String {
-        format!("{}/{}", self.provider, self.id)
-    }
-
     /// One dim phrase of metadata: `1M ctx · vision · tools`.
     pub fn about(&self) -> String {
         let mut parts = Vec::new();

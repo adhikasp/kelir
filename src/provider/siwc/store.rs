@@ -96,7 +96,7 @@ impl Store {
         let tmp = crate::sys::atomic::temp_beside(&path);
         let mut file = Self::open_secure(&tmp, true).map_err(|e| io_error(&e))?;
         let result = (|| {
-            crate::sys::trust::restrict_to_owner(&tmp)?;
+            crate::ipc::trust::restrict_to_owner(&tmp)?;
             serde_json::to_writer(&mut file, vault)
                 .map_err(|_| "cannot encode ChatGPT credentials".to_string())?;
             file.flush()

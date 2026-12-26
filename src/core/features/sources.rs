@@ -3,8 +3,8 @@
 //! calls the boundary at `before_step`.
 
 use crate::core::boundary::{Cx, Feature};
+use crate::core::ui::{View, note_event};
 use crate::log::event::{EventBody, Payload};
-use crate::tui::{View, note_event};
 
 pub struct Sources {
     watch: crate::features::sources::source::Watch,

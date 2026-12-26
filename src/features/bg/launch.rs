@@ -115,7 +115,7 @@ pub(super) fn kelir_command(
     // The token goes through the environment, never the argv: a command line is world-readable on Linux
     // (`/proc/<pid>/cmdline`) and a token in it would be a token anyone could read.
     if let Some(token) = token {
-        command.env(crate::sys::trust::TOKEN_ENV, token);
+        command.env(crate::ipc::trust::TOKEN_ENV, token);
     }
     // Where this session sits in the family of sessions: a command that
     // runs `kelir ls` or `kelir run --child` knows its root, parent and depth.
@@ -265,7 +265,7 @@ fn filter_spawn_env(env: Vec<(String, String)>) -> Vec<(String, String)> {
         let sound = !name.is_empty()
             && !name.contains(['=', '\0'])
             && !value.contains('\0')
-            && !name.eq_ignore_ascii_case(crate::sys::trust::TOKEN_ENV)
+            && !name.eq_ignore_ascii_case(crate::ipc::trust::TOKEN_ENV)
             && !name.eq_ignore_ascii_case("KELIR_SOCK");
         total += name.len() + value.len();
         if !sound || out.len() >= SPAWN_ENV_MAX_VARS || total > SPAWN_ENV_MAX_BYTES {
@@ -344,7 +344,7 @@ pub struct Spawned {
 /// The session's half of [`SpawnRequest`]: start the shim for a client and answer at once
 /// (`kelir bg run` waits for the status file; the session must not block on a job).
 pub fn spawn_shim_for_client(
-    trust: &crate::sys::trust::Trust,
+    trust: &crate::ipc::trust::Trust,
     spawn: &SpawnRequest,
 ) -> Result<Spawned, String> {
     if spawn.id.as_deref().is_some_and(|id| !id.trim().is_empty()) {

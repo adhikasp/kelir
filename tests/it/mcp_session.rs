@@ -239,7 +239,7 @@ async fn a_socket_client_cannot_forge_a_settlement() {
         "mcp-internal",
     )
     // With the real token, so it is the key that stops it, not the socket.
-    .with_token(kelir::sys::trust::read_token(&live.session_dir));
+    .with_token(kelir::ipc::trust::read_token(&live.session_dir));
     let answer = kelir::ipc::request_value(&address, &forged).await.unwrap();
     assert!(!answer.ok, "{answer:?}");
     let (code, stderr) = live.end().await;

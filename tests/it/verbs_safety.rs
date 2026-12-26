@@ -28,7 +28,7 @@ async fn a_canary_in_any_argument_of_any_verb_is_never_logged_or_echoed() {
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
     let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
     session.wait_for("turn_ended").await;
-    let token = kelir::sys::trust::read_token(&session.session_dir).unwrap();
+    let token = kelir::ipc::trust::read_token(&session.session_dir).unwrap();
     let canary = "CANARY-VERB-SECRET-7e-91c2d";
     let bg = kelir::util::path_string(&job_root(&session.session_dir));
     let mut answers = Vec::new();

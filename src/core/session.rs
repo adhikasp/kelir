@@ -6,7 +6,6 @@
 #![allow(clippy::redundant_pub_crate)]
 
 use std::collections::BTreeSet;
-use std::io::IsTerminal as _;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,20 +20,19 @@ use crate::VERSION;
 use crate::config::{self, Config};
 use crate::core::boundary::Cx;
 use crate::core::compact;
+use crate::core::features::models::{self, Fetch, begin_models};
+use crate::core::ui::{Live, View};
 use crate::core::verbs::{self, Boundary, Pending, Scheduler, Verb};
 use crate::features::herdr::{Herdr, State as HerdrState};
-use crate::features::models::{self, Fetch, begin_models};
 use crate::ipc::{self, Incoming, Request, Response};
 use crate::log::event::{
     Blobs, EventBody, EventLog, LogEvent, LoggedToolCall, Payload, SystemInfo, spill_payloads,
 };
 use crate::log::resume::{self, UnsettledCall};
-use crate::main_cli::{CommonArgs, RunArgs};
 use crate::provider::chat::ToolCall;
 use crate::provider::keys;
 use crate::provider::{self, Client};
 use crate::tools::{self, Ctx, ToolOutcome};
-use crate::tui::{self};
 
 /// How long a stopped call may take to report back before the session settles it on the
 /// user's behalf. The kill is immediate; this is for the process tree to unwind.
@@ -67,6 +65,7 @@ mod compactloop;
 mod lifecycle;
 mod mainloop;
 mod model;
+pub mod options;
 mod report;
 mod toolloop;
 mod turnloop;
@@ -75,178 +74,15 @@ pub(crate) mod util;
 mod verbloop;
 mod view;
 
-use self::boot::drive;
 pub(crate) use self::boot::provider_base;
+pub use self::boot::start;
+pub use self::options::{Common, Deadline, Front, FrontStart, Options};
 use self::types::*;
 pub(crate) use self::util::*;
 
 type Inbox = mpsc::UnboundedReceiver<Incoming>;
 
-pub async fn run(args: RunArgs) -> u8 {
-    // `--child` starts the task as a child of the session this tool call runs in. Outside any
-    // session it is just a run (and `--background` has nothing to wake).
-    if args.child {
-        if crate::envs::var_os("KELIR_SOCK").is_some() {
-            return crate::features::children::cli::run(args).await;
-        }
-        if args.background {
-            eprintln!(
-                "kelir: --background needs a session to wake (KELIR_SOCK is not set); \
-                 use `kelir bg run` for a detached job"
-            );
-            return 2;
-        }
-    }
-    let single = args.single_flight || args.timeout.is_some() || args.fresh;
-    if single {
-        return crate::features::names::namedrun::run(args).await;
-    }
-    let mut resume = args.resume;
-    let mut bound_id = None;
-    if let Some(name) = &args.name {
-        match crate::features::names::resolve_for_run(name) {
-            Ok(crate::features::names::Target::Resume(id)) => resume = Some(id),
-            Ok(crate::features::names::Target::New(id)) => bound_id = Some(id),
-            Err(message) => {
-                eprintln!("kelir: {message}");
-                return 1;
-            }
-        }
-    }
-    drive(Options {
-        json: args.json,
-        ask: args.ask,
-        keep: args.keep,
-        tui: false,
-        common: args.common,
-        task: args.task,
-        resume,
-        id: bound_id,
-        child: None,
-        run_options: None,
-    })
-    .await
-}
-
-pub struct RunRequest {
-    pub common: CommonArgs,
-    pub json: bool,
-    pub keep: bool,
-    pub ask: bool,
-    pub task: Vec<String>,
-}
-
-/// Run one turn of a session with the scheduled-run options passed in
-/// explicitly (no process-wide plan or mutable static).
-pub async fn run_with_options(
-    request: RunRequest,
-    options: crate::features::names::namedrun::RunOptions,
-    resume: Option<String>,
-    sources: Vec<(String, EventBody)>,
-) -> u8 {
-    drive(Options {
-        json: request.json,
-        ask: request.ask,
-        keep: request.keep,
-        tui: false,
-        common: request.common,
-        task: request.task,
-        resume,
-        id: options.planned_id.clone(),
-        child: None,
-        run_options: Some((options, sources)),
-    })
-    .await
-}
-
-/// `kelir` with no subcommand, or `kelir tui`: the interactive session.
-pub async fn tui(args: crate::main_cli::TuiArgs) -> u8 {
-    if !std::io::stdout().is_terminal() {
-        eprintln!(
-            "kelir: no terminal: `kelir` is the interactive session and needs a TTY \
-             (use `kelir run <task>` or `kelir run --ask <question>` in a script)"
-        );
-        return 2;
-    }
-    drive(Options {
-        json: false,
-        ask: false,
-        // The TUI stays up between turns, like `run --keep`, and a failed turn
-        // never ends it.
-        keep: true,
-        tui: true,
-        common: args.common,
-        // The TUI has no task: the first turn starts when a human sends a
-        // message. `TuiArgs` has no positional, so there is none to reject.
-        task: Vec::new(),
-        resume: args.resume,
-        id: None,
-        child: None,
-        run_options: None,
-    })
-    .await
-}
-
-/// `kelir child-host`: a child session's process.
-pub async fn child_host() -> u8 {
-    let handoff = match crate::features::children::read_handoff() {
-        Ok(handoff) => handoff,
-        Err(message) => {
-            eprintln!("kelir: {message}");
-            return 2;
-        }
-    };
-    drive(Options {
-        json: false,
-        // The parent wants the answer on stdout, nothing else.
-        ask: true,
-        keep: false,
-        tui: false,
-        common: CommonArgs {
-            model: handoff.model.clone(),
-            provider: handoff.provider.clone(),
-            cwd: Some(PathBuf::from(&handoff.cwd)),
-            config: None,
-            max_steps: None,
-        },
-        task: vec![handoff.task.clone()],
-        resume: None,
-        id: None,
-        child: Some(handoff),
-        run_options: None,
-    })
-    .await
-}
-
-/// `kelir view <path>`: queue an image for the model's next message.
-pub async fn view(args: crate::main_cli::ViewArgs) -> u8 {
-    let Some(address) =
-        crate::envs::var_os("KELIR_SOCK").map(|value| value.to_string_lossy().into_owned())
-    else {
-        eprintln!("kelir: view: no session: run it from a kelir tool call (KELIR_SOCK is not set)");
-        return 1;
-    };
-    let request = Request::new("view", json!({"path": args.path}), "tool");
-    let response = match ipc::request_value(&address, &request).await {
-        Ok(response) => response,
-        Err(error) => {
-            eprintln!("kelir: view: cannot reach the session: {error}");
-            return 1;
-        }
-    };
-    if response.ok {
-        println!("image queued: appears in your next message");
-        0
-    } else {
-        let message = response
-            .error
-            .unwrap_or_else(|| "the session refused the image".into());
-        eprintln!("kelir: {message}");
-        1
-    }
-}
-
-impl crate::features::mcp::McpCore for Session {
+impl crate::core::features::mcp::McpCore for Session {
     fn record(&mut self, body: EventBody) -> Result<LogEvent, String> {
         Session::record(self, body)
     }
@@ -270,14 +106,14 @@ impl crate::features::mcp::McpCore for Session {
     }
 }
 
-impl crate::features::gates::GatesCore for Session {
+impl crate::core::features::gates::GatesCore for Session {
     fn record(&mut self, body: EventBody) -> Result<LogEvent, String> {
         Session::record(self, body)
     }
     fn sync(&mut self) {
         Session::sync(self);
     }
-    fn emit(&self, event: crate::tui::View) {
+    fn emit(&self, event: crate::core::ui::View) {
         Session::emit(self, event);
     }
     fn turn(&self) -> u32 {
@@ -292,8 +128,8 @@ impl crate::features::gates::GatesCore for Session {
     fn gate_ctx(&self) -> crate::features::gates::GateCtx<'_> {
         Session::gate_ctx(self)
     }
-    fn gates_config(&self) -> crate::features::gates::GatesConfig<'_> {
-        crate::features::gates::GatesConfig {
+    fn gates_config(&self) -> crate::core::features::gates::GatesConfig<'_> {
+        crate::core::features::gates::GatesConfig {
             gates: &self.cfg.gates,
             project_gates: &self.cfg.project_gates,
             skills_dirs: &self.cfg.skills_dirs,
@@ -316,7 +152,7 @@ impl Session {
     /// borrows: the feature is moved out for the duration and put straight back.
     pub(crate) fn mcp_do<R>(
         &mut self,
-        f: impl FnOnce(&mut crate::features::mcp::Mcp, &mut Session) -> R,
+        f: impl FnOnce(&mut crate::core::features::mcp::Mcp, &mut Session) -> R,
     ) -> R {
         let mut mcp = self.features.mcp.take().expect("mcp feature");
         let result = f(&mut mcp, self);
@@ -327,7 +163,7 @@ impl Session {
     /// Same borrow split for the gates feature as [`Session::mcp_do`].
     pub(crate) fn gates_do<R>(
         &mut self,
-        f: impl FnOnce(&mut crate::features::gates::Gates, &mut Session) -> R,
+        f: impl FnOnce(&mut crate::core::features::gates::Gates, &mut Session) -> R,
     ) -> R {
         let mut gates = self.features.gates.take().expect("gates feature");
         let result = f(&mut gates, self);
@@ -406,7 +242,7 @@ impl Session {
         let mut sources: Vec<EventBody> = Vec::new();
         if resumed
             && self.kids.root.is_none()
-            && let Some(clock) = crate::features::names::namedrun::clock_source_from(
+            && let Some(clock) = crate::cli::named_run::clock_source_from(
                 &self.log.events,
                 &today(),
                 self.rendered_date().as_deref(),
@@ -478,7 +314,7 @@ impl Session {
             self.provider.refused_fields.clear();
         }
         if result.is_ok() {
-            self.emit(tui::View::Live(tui::Live::ModelChanged {
+            self.emit(View::Live(Live::ModelChanged {
                 provider: self.provider.provider_name.clone(),
                 model: self.provider.model.clone(),
             }));

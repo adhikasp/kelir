@@ -3,7 +3,7 @@
 
 use super::types::*;
 use super::*;
-use crate::features::models::ModelList;
+use crate::core::features::models::ModelList;
 
 /// Test-facing alias: the parser lives in `core::models` now.
 fn split_model_target<'a>(
@@ -164,9 +164,9 @@ fn test_session(model: &str) -> Session {
         ctx: Ctx::new(dir, std::env::temp_dir(), vec![], 0, String::new()),
         inbox: None,
         scheduler: Scheduler::default(),
-        features: crate::features::Features {
+        features: crate::core::features::Features {
             models: models::Models::new(1_000, "default", None, None, None, model),
-            mcp: Some(crate::features::mcp::Mcp::new(
+            mcp: Some(crate::core::features::mcp::Mcp::new(
                 crate::features::mcp::broker::Broker::with_servers(
                     Default::default(),
                     None,
@@ -175,20 +175,20 @@ fn test_session(model: &str) -> Session {
                     "ses_1".into(),
                 ),
             )),
-            gates: Some(crate::features::gates::Gates::new()),
-            sources: crate::features::sources::Sources::new(
+            gates: Some(crate::core::features::gates::Gates::new()),
+            sources: crate::core::features::sources::Sources::new(
                 crate::features::sources::source::Watch::default(),
             ),
         },
         // A throwaway trust state in the same temp dir: no socket here, and
         // nothing in these tests sends a `bg` or `cancel` verb.
-        trust: std::sync::Arc::new(crate::sys::trust::Trust::new(
+        trust: std::sync::Arc::new(crate::ipc::trust::Trust::new(
             dir_for_trust(),
             String::new(),
         )),
         tally: Default::default(),
         retry_wait: Default::default(),
-        kids: crate::features::children::Kids::new("ses_1", Default::default(), None),
+        kids: crate::core::features::children::Kids::new("ses_1", Default::default(), None),
     }
 }
 
@@ -433,7 +433,7 @@ fn a_window_that_changes_after_a_swap_is_announced_once() {
     );
     let announced: Vec<String> = std::iter::from_fn(|| rx.try_recv().ok())
         .filter_map(|event| match event {
-            crate::tui::View::Log(event) => match event.body {
+            crate::core::ui::View::Log(event) => match event.body {
                 crate::log::event::EventBody::Note(note) => Some(note.text),
                 _ => None,
             },
@@ -505,7 +505,7 @@ fn a_window_that_changes_after_a_swap_is_announced_once() {
     // check is that no *log* line was written for the same window.
     let lines: Vec<String> = std::iter::from_fn(|| rx.try_recv().ok())
         .filter_map(|event| match event {
-            crate::tui::View::Log(event) => match event.body {
+            crate::core::ui::View::Log(event) => match event.body {
                 crate::log::event::EventBody::Note(note) => Some(note.text),
                 _ => None,
             },

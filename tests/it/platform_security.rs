@@ -51,7 +51,7 @@ async fn raw(session: &LiveSession, request: Value) -> Value {
 
 /// The session's token, read the way `kelir ctl` reads it.
 fn token_of(session: &LiveSession) -> String {
-    kelir::sys::trust::read_token(&session.session_dir).expect("the session wrote a token file")
+    kelir::ipc::trust::read_token(&session.session_dir).expect("the session wrote a token file")
 }
 
 /// The `verb` events in the session's log, as strings for a readable assertion.

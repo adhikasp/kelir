@@ -247,7 +247,7 @@ impl Session {
                     let verdict = self
                         .gates_call(crate::features::gates::Event::TurnEnd, None, payload)
                         .await?;
-                    if crate::features::gates::apply_turn_verdict(self, verdict)? {
+                    if crate::core::features::gates::apply_turn_verdict(self, verdict)? {
                         continue;
                     }
                 }
@@ -596,7 +596,9 @@ impl Session {
                 Waited::Timeout => {}
                 // `model`/`say --now`: a *new* request, sent now, with a fresh slot and a fresh budget.
                 Waited::Retry => {
-                    self.emit(crate::tui::View::Live(crate::tui::Live::RetryingDone));
+                    self.emit(crate::core::ui::View::Live(
+                        crate::core::ui::Live::RetryingDone,
+                    ));
                     budget = crate::provider::retry::Budget::new(budget_wait, policy.max_attempts);
                     attempt = 1;
                     rebuild = true;
@@ -605,11 +607,15 @@ impl Session {
                 // A verb ended the turn during the wait: the wait's note is cleared here too, so no
                 // swap/`end` race can leave a stale countdown behind.
                 Waited::End(end) => {
-                    self.emit(crate::tui::View::Live(crate::tui::Live::RetryingDone));
+                    self.emit(crate::core::ui::View::Live(
+                        crate::core::ui::Live::RetryingDone,
+                    ));
                     return Ok(*end);
                 }
             }
-            self.emit(crate::tui::View::Live(crate::tui::Live::RetryingDone));
+            self.emit(crate::core::ui::View::Live(
+                crate::core::ui::Live::RetryingDone,
+            ));
             attempt = attempt.saturating_add(1);
         }
     }
@@ -645,7 +651,9 @@ impl Session {
                     crash_now("mid_stream");
                 }
                 if let Some(ui) = &ui {
-                    let _ = ui.send(crate::tui::View::Live(crate::tui::Live::Delta(text)));
+                    let _ = ui.send(crate::core::ui::View::Live(crate::core::ui::Live::Delta(
+                        text,
+                    )));
                 }
             }
         };

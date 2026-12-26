@@ -4,8 +4,8 @@
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
 
+use crate::cli::args::ModelsArgs;
 use crate::config::{self, Config, PROVIDERS};
-use crate::main_cli::ModelsArgs;
 use crate::provider::models::{Cache, FETCH_TIMEOUT, ModelInfo};
 use crate::provider::{Client, keys};
 

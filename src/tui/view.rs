@@ -2,7 +2,6 @@
 //! The transcript is owned by [`super::app::App`]; nothing here writes to the
 //! terminal's own scrollback.
 
-use std::io::{Read as _, Seek as _, SeekFrom};
 use std::time::{Duration, Instant};
 
 use ratatui::Frame;
@@ -156,33 +155,6 @@ pub fn call_label(name: &str, input: &Value) -> String {
     } else {
         format!("{name}: {}", crate::util::truncate_chars(&detail, 60))
     }
-}
-
-/// The last `max` bytes of a call's output, as whole text lines.
-pub fn tail_of(bytes: &[u8], max: usize) -> String {
-    let start = crate::util::bounds::tail_start(bytes, max);
-    String::from_utf8_lossy(&bytes[start..]).into_owned()
-}
-
-/// Read only the end of a call's output file: a 200 MB log costs one `seek`
-/// and `max` bytes, not a 200 MB allocation.
-pub fn read_tail(path: &std::path::Path, max: usize) -> std::io::Result<String> {
-    let mut file = std::fs::File::open(path)?;
-    let len = file.metadata()?.len();
-    let window = (max as u64).saturating_add(1);
-    let start = len.saturating_sub(window);
-    file.seek(SeekFrom::Start(start))?;
-    let mut bytes = Vec::with_capacity((len - start) as usize);
-    file.take(window).read_to_end(&mut bytes)?;
-    Ok(tail_of(&bytes, max))
-}
-
-pub fn last_line(text: &str) -> String {
-    text.lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .map(|line| crate::util::truncate_chars(line.trim(), 200))
-        .unwrap_or_default()
 }
 
 /// The colour a transcript entry's plain text gets.
@@ -607,6 +579,6 @@ pub fn plain_text(rows: &[Line<'static>]) -> String {
 mod verification_regressions {
     #[test]
     fn verus_hunt_tail_keeps_a_whole_first_line_at_the_boundary() {
-        assert_eq!(super::tail_of(b"skip\none\ntwo", 7), "one\ntwo");
+        assert_eq!(crate::core::ui::tail_of(b"skip\none\ntwo", 7), "one\ntwo");
     }
 }

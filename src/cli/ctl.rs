@@ -4,9 +4,9 @@
 //! session by accident).
 //! The verb is validated locally, and the answer is printed as one JSON line.
 
+use crate::cli::args::CtlArgs;
 use crate::core::verbs;
 use crate::ipc::{self, Request};
-use crate::main_cli::CtlArgs;
 use crate::paths;
 
 pub async fn ctl(args: CtlArgs) -> u8 {

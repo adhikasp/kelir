@@ -4,8 +4,8 @@
 use tokio::sync::oneshot;
 
 use crate::core::boundary::{Cx, Feature};
+use crate::core::ui::note_event;
 use crate::provider::Client;
-use crate::tui::note_event;
 
 /// The provider's model list and how this process came by it.
 pub struct ModelList {
@@ -279,7 +279,7 @@ impl Models {
                 line.push_str(" · ");
                 line.push_str(note);
             }
-            cx.emit(crate::tui::View::Log(note_event(&line)));
+            cx.emit(crate::core::ui::View::Log(note_event(&line)));
         }
         self.window = window;
         self.window_source = source;
@@ -331,7 +331,7 @@ impl Models {
         // not a fact about the next.
         *cx.governor = governor_for(cx.active_provider);
         if let Some(note) = note {
-            cx.emit(crate::tui::View::Log(note_event(note)));
+            cx.emit(crate::core::ui::View::Log(note_event(note)));
         }
         // Another model, possibly another provider: resolve from that endpoint's cache (never the network mid-
         // turn) and start a fetch beside the session when it is stale.
@@ -343,7 +343,7 @@ impl Models {
             crate::provider::models::resolve(over, self.models.as_ref(), false, &model);
         // A swap is the one moment a person must be told the window changed.
         if window != self.window || source != self.window_source {
-            cx.emit(crate::tui::View::Log(note_event(format!(
+            cx.emit(crate::core::ui::View::Log(note_event(format!(
                 "» window {window} tokens ({source})"
             ))));
         }
@@ -370,7 +370,7 @@ impl Models {
     /// what `/model` can complete to, so the rows are sent whenever the list
     /// moves; the TUI replaces only the model rows of its catalogue.
     pub fn emit_catalogue(&self, cx: &Cx<'_>) {
-        cx.emit(crate::tui::View::Live(crate::tui::Live::Models(
+        cx.emit(crate::core::ui::View::Live(crate::core::ui::Live::Models(
             crate::core::session::util::model_catalogue(cx.cfg, self.models.as_ref()),
         )));
     }

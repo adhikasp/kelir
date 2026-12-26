@@ -11,8 +11,8 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::core::boundary::Feature;
+use crate::core::ui::{View, note_event};
 use crate::log::event::{EventBody, LogEvent, Payload};
-use crate::tui::{View, note_event};
 
 /// The core operations the gates feature needs. `Session` implements this.
 pub(crate) trait GatesCore {

@@ -6,7 +6,6 @@
 
 pub mod config;
 pub mod decision;
-pub mod feature;
 pub mod limits;
 pub mod runner;
 
@@ -14,6 +13,5 @@ pub mod builtin;
 
 pub use config::*;
 pub use decision::*;
-pub(crate) use feature::*;
 pub use limits::*;
 pub use runner::*;

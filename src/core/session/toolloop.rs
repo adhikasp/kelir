@@ -29,7 +29,7 @@ impl Session {
             {
                 continue;
             }
-            let (args, veto) = crate::features::gates::apply_tool_verdict(
+            let (args, veto) = crate::core::features::gates::apply_tool_verdict(
                 self,
                 &name,
                 &calls[index].id,
@@ -442,7 +442,9 @@ impl Session {
         loop {
             if let Some(slot) = governor.try_acquire() {
                 if announced {
-                    self.emit(crate::tui::View::Live(crate::tui::Live::RetryingDone));
+                    self.emit(crate::core::ui::View::Live(
+                        crate::core::ui::Live::RetryingDone,
+                    ));
                 }
                 return Ok(SlotWait::Taken(Some(slot)));
             }
@@ -450,21 +452,25 @@ impl Session {
                 announced = true;
                 let line = format!("waiting for a provider slot ({})", governor.slots());
                 self.ui_note(format!("» {line} …"));
-                self.emit(crate::tui::View::Live(crate::tui::Live::Retrying {
-                    line,
-                    until: Instant::now() + Duration::from_secs(86_400),
-                    // A slot wait is not a provider retry: no status, no attempt,
-                    // so the state row keeps saying what it was doing.
-                    status: None,
-                    attempt: 0,
-                }));
+                self.emit(crate::core::ui::View::Live(
+                    crate::core::ui::Live::Retrying {
+                        line,
+                        until: Instant::now() + Duration::from_secs(86_400),
+                        // A slot wait is not a provider retry: no status, no attempt,
+                        // so the state row keeps saying what it was doing.
+                        status: None,
+                        attempt: 0,
+                    },
+                ));
             }
             match self.wait_for(rx, SLOT_POLL, inbox_open).await? {
                 // The slot poll is a poll: a verb that ends the *wait* just means "look again", and the next
                 // look takes the slot if it is free. The verb itself was already applied or queued.
                 Waited::Timeout | Waited::Retry => {}
                 Waited::End(end) => {
-                    self.emit(crate::tui::View::Live(crate::tui::Live::RetryingDone));
+                    self.emit(crate::core::ui::View::Live(
+                        crate::core::ui::Live::RetryingDone,
+                    ));
                     return Ok(SlotWait::Interrupted(*end));
                 }
             }
@@ -479,12 +485,14 @@ impl Session {
         if !self.out.json && !self.out.tui {
             eprintln!("kelir: {line}");
         }
-        self.emit(crate::tui::View::Live(crate::tui::Live::Retrying {
-            line,
-            until: Instant::now() + wait,
-            status,
-            attempt,
-        }));
+        self.emit(crate::core::ui::View::Live(
+            crate::core::ui::Live::Retrying {
+                line,
+                until: Instant::now() + wait,
+                status,
+                attempt,
+            },
+        ));
     }
 }
 

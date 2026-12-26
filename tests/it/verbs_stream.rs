@@ -146,7 +146,7 @@ async fn a_malformed_socket_line_is_answered_and_the_session_survives() {
 
     // A raw socket client, as a script would be: it reads the session's token
     // file (STEER-7) once, and every request it sends carries it.
-    let token = kelir::sys::trust::read_token(&session.session_dir).expect("a token file");
+    let token = kelir::ipc::trust::read_token(&session.session_dir).expect("a token file");
     let stream = kelir::ipc::connect(&session.session_dir, &session.id)
         .await
         .expect("connect");

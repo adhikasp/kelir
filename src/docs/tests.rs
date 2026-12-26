@@ -368,7 +368,7 @@ fn commands_in(text: &str) -> Vec<(String, Vec<String>, Vec<String>)> {
 #[test]
 fn builtin_skills_name_only_subcommands_and_flags_kelir_help_lists() {
     use clap::CommandFactory as _;
-    let root = crate::main_cli::Cli::command();
+    let root = crate::cli::args::Cli::command();
     let mut checked = 0;
     for (name, text) in crate::features::sources::BUILTIN_SKILLS {
         for (line, path, flags) in commands_in(text) {
@@ -424,7 +424,7 @@ and `kelir run --warp`
 ",
     );
     assert_eq!(found.len(), 3);
-    let root = crate::main_cli::Cli::command();
+    let root = crate::cli::args::Cli::command();
     // The real ones resolve ...
     let run = root.find_subcommand("run").unwrap();
     assert!(

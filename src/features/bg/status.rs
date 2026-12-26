@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::log::event::Payload;
 use crate::util::path_string;
 
 /// How often the shim looks at its command, its markers and its owner.
@@ -387,4 +388,38 @@ pub fn find(id: &str) -> Option<(PathBuf, Status)> {
 pub fn mark_promoted(dir: &Path, id: &str) -> std::io::Result<()> {
     std::fs::create_dir_all(job_dir(dir, id))?;
     std::fs::write(promote_path(dir, id), b"promoted\n")
+}
+
+/// Tell the session about the job. Best effort: a session that does not hear it finds the status
+/// file on its next poll.
+pub(crate) async fn notify(status: &Status, sock: &str) {
+    let args = match serde_json::to_value(status) {
+        Ok(args) => args,
+        Err(_) => return,
+    };
+    // `request_value` adds `KELIR_TOKEN` when the request has none: a report without it is refused by the
+    // session's socket.
+    let request = crate::ipc::Request::new("bg", args, "job");
+    let _ = crate::ipc::request_value(sock.trim(), &request).await;
+}
+
+/// The `call_started`/`call_settled` payloads for a background job, from a status file.
+pub fn started_body(status: &Status) -> crate::log::event::EventBody {
+    crate::log::event::call_start(
+        &status.id,
+        "bg",
+        crate::log::event::CallInfo::bg(Payload::text(status.cmd.clone())),
+    )
+}
+
+pub fn settled_body(status: &Status) -> crate::log::event::EventBody {
+    crate::log::event::call_settle(
+        &status.id,
+        "bg",
+        "exited",
+        crate::log::event::CallSettle::default()
+            .exit_code(status.exit_code)
+            .state(&status.state)
+            .out_path(&status.out),
+    )
 }

@@ -7,10 +7,11 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::features::children::{self, EXIT_REFUSED, FOREGROUND_WAIT, ls_index};
+use crate::cli::args::{KillArgs, LsArgs, RunArgs};
+use crate::cli::ls_index;
+use crate::features::children::{self, EXIT_REFUSED, FOREGROUND_WAIT};
 use crate::ipc::{self, Request, Response};
 use crate::log::event::{EventBody, LogEvent};
-use crate::main_cli::{KillArgs, LsArgs, RunArgs};
 
 fn session_address() -> Option<String> {
     crate::envs::var_os("KELIR_SOCK").map(|value| value.to_string_lossy().into_owned())

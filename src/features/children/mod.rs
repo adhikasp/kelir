@@ -4,13 +4,6 @@
 //! A child is a `kelir` process the **session** starts on behalf of a `bash` call, so it lands in
 //! the session's process group (Unix) or Job Object (Windows) and dies with it.
 
-pub mod cli;
-mod feature;
-mod ls_index;
-pub mod ops;
-
-pub(crate) use feature::*;
-
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -241,7 +234,7 @@ impl Registry {
                 cap: self.caps.live,
             });
         }
-        let child_id = format!("chd_{}", crate::sys::trust::random_hex(16));
+        let child_id = format!("chd_{}", crate::ipc::trust::random_hex(16));
         self.entries.push(Entry {
             child_id: child_id.clone(),
             session: new.session.clone(),

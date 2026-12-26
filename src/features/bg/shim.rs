@@ -7,10 +7,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use crate::main_cli::BgShimArgs;
 use crate::util::path_string;
 
-use super::cli::notify;
 use super::*;
 
 /// The stdout and stderr handles handed to the child. Truncate once, then open

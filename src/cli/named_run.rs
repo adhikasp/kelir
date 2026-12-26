@@ -3,6 +3,7 @@
 //! session and records the outcome. kelir has no scheduler, no job file and no history.
 
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,9 +11,10 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::cli::args::RunArgs;
+use crate::core::session::{Deadline, Options, start};
 use crate::features::names::Target;
 use crate::log::event::{EventBody, LogEvent};
-use crate::main_cli::RunArgs;
 use crate::sys::joblock::{self, Guard, Outcome};
 
 /// Exit codes a scheduled run uses.
@@ -20,9 +22,6 @@ pub const EXIT_ERROR: u8 = 1;
 pub const EXIT_USAGE: u8 = 2;
 pub const EXIT_SKIPPED: u8 = 75;
 pub const EXIT_TIMEOUT: u8 = 124;
-
-/// How long after the deadline's `stop` the process is forced out.
-pub const FORCE_AFTER: Duration = Duration::from_secs(20);
 
 pub const STATUS_JSON: &str = "status.json";
 pub const LOCK: &str = "lock";
@@ -179,18 +178,6 @@ pub fn carry_text(events: &[LogEvent], dir: &Path) -> Option<String> {
 
 // ---------------------------------------------------------------- the run
 
-/// What the loop needs for one run. Passed down instead of a global plan:
-/// each process owns exactly one run, and nothing else reads this.
-#[derive(Debug, Default)]
-pub struct RunOptions {
-    pub planned_id: Option<String>,
-    pub task_from: Option<&'static str>,
-    pub deadline: Option<Duration>,
-    pub step_cap: Option<u32>,
-    /// This run's mutable state, shared only with its deadline watcher.
-    pub state: Option<Arc<RunState>>,
-}
-
 /// The deadline watcher and the finalize path share this run's timeout flag.
 /// One process owns one run; nothing is global.
 #[derive(Debug)]
@@ -207,10 +194,6 @@ impl RunState {
         })
     }
 
-    pub fn note_timeout(&self) {
-        self.timed_out.store(true, Ordering::SeqCst);
-    }
-
     fn take(&self) -> Option<Run> {
         self.run
             .lock()
@@ -220,6 +203,20 @@ impl RunState {
 
     fn took_timeout(&self) -> bool {
         self.timed_out.swap(false, Ordering::SeqCst)
+    }
+}
+
+impl Deadline for RunState {
+    fn passed(&self) {
+        self.timed_out.store(true, Ordering::SeqCst);
+    }
+
+    /// Record the timeout, release the lock and leave. Tool-call trees follow their owner.
+    fn force(self: Arc<Self>) -> Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(async move {
+            let code = finalize(Some(self), None, None).await;
+            std::process::exit(i32::from(if code == 0 { EXIT_TIMEOUT } else { code }))
+        })
     }
 }
 
@@ -397,20 +394,17 @@ pub async fn run(args: RunArgs) -> u8 {
         .map(|id| last_seq(&session_events(id)))
         .unwrap_or(0);
 
-    let mut sources: Vec<(String, EventBody)> = Vec::new();
-    if let Some(text) = carry {
-        sources.push((
-            "carry".into(),
-            EventBody::Source {
-                kind: "carry".into(),
-                name: name.clone(),
-                text: Some(
-                    format!("[kelir] this session replaces the previous one for `{name}`. What it left behind:\n{text}").into(),
-                ),
-                path: None,
-            },
-        ));
-    }
+    let sources = carry
+        .map(|text| EventBody::Source {
+            kind: "carry".into(),
+            name: name.clone(),
+            text: Some(
+                format!("[kelir] this session replaces the previous one for `{name}`. What it left behind:\n{text}").into(),
+            ),
+            path: None,
+        })
+        .into_iter()
+        .collect();
     if run.guard.is_some() {
         let status = base_status(&name, "running", run.session_id.clone(), started.clone());
         if let Err(message) = write_status(&status) {
@@ -418,25 +412,19 @@ pub async fn run(args: RunArgs) -> u8 {
         }
     }
     let state = RunState::new(run);
-    let options = RunOptions {
-        planned_id,
-        task_from: if resume.is_some() { Some("job") } else { None },
-        deadline: timeout,
+    let code = start(Options {
+        json: args.json,
+        ask: !args.json,
+        task_from: if resume.is_some() { "job" } else { "cli" },
         step_cap: args.common.max_steps.filter(|value| *value > 0),
-        state: Some(state.clone()),
-    };
-    let code = crate::core::session::run_with_options(
-        crate::core::session::RunRequest {
-            common: args.common,
-            json: args.json,
-            keep: false,
-            ask: !args.json,
-            task: vec![task],
-        },
-        options,
+        common: args.common.into(),
+        task: vec![task],
         resume,
+        id: planned_id,
         sources,
-    )
+        deadline: timeout.map(|after| (after, state.clone() as Arc<dyn Deadline>)),
+        ..Options::default()
+    })
     .await;
     finalize(Some(state), Some(code), None).await
 }
@@ -563,11 +551,4 @@ pub async fn finalize(
         guard.release();
     }
     exit
-}
-
-/// The deadline's last resort: the loop did not end by itself. Record the
-/// timeout, release the lock and leave. Tool-call trees follow their owner.
-pub async fn force_timeout(state: Arc<RunState>) -> ! {
-    let code = finalize(Some(state), None, None).await;
-    std::process::exit(i32::from(if code == 0 { EXIT_TIMEOUT } else { code }))
 }

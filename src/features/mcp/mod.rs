@@ -3,9 +3,6 @@
 //! It runs `kelir mcp <server> <tool> k=v` in a bash call; inside a session that call reaches the
 //! **broker** in the session process over `KELIR_SOCK`, which keeps each server alive for the
 
-mod feature;
-pub(crate) use feature::*;
-
 pub mod args;
 pub mod broker;
 pub mod cli;

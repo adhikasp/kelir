@@ -228,7 +228,7 @@ pub fn search(query: &str) -> Vec<Hit> {
 }
 
 /// `kelir docs [topic]`, `--list`, `--search <words>`, `--skill <name>`.
-pub fn cli(args: &crate::main_cli::DocsArgs) -> u8 {
+pub fn cli(args: &crate::cli::args::DocsArgs) -> u8 {
     if let Some(name) = &args.skill {
         return print_skill(name);
     }

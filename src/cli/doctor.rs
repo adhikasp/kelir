@@ -6,8 +6,8 @@
 
 use serde_json::{Value, json};
 
+use crate::cli::args::DoctorArgs;
 use crate::config::{self, Config, PROVIDERS};
-use crate::main_cli::DoctorArgs;
 use crate::provider::keys;
 
 /// `kelir doctor [--json] [--provider <name>]`.

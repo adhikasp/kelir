@@ -86,6 +86,7 @@
 //! One session is one OS process plus one append-only event log; every request is rebuilt
 //! from `fold(events.jsonl)` so the loop is the same live and on resume.
 
+pub mod cli;
 pub mod config;
 pub mod core;
 pub mod docs;
@@ -93,7 +94,6 @@ pub mod envs;
 pub mod features;
 pub mod ipc;
 pub mod log;
-pub mod main_cli;
 pub mod paths;
 pub mod provider;
 pub mod sys;

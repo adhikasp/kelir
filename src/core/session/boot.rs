@@ -5,95 +5,60 @@
 use super::types::*;
 use super::*;
 
-pub(crate) async fn drive(opts: Options) -> u8 {
+/// Run one session to its end and return the process's exit code.
+pub async fn start(mut opts: Options) -> u8 {
     // One interrupt listener for the process, installed before *anything* observable: before `prepare`
     // (which records `session_started`) and so before any client can see the session and signal it.
     crate::sys::signals::install();
-    let mut prepared = match prepare(&opts).await {
-        Ok(prepared) => prepared,
+    match drive(&mut opts).await {
+        Ok(code) => code,
         Err(failure) => {
             eprintln!("kelir: {}", failure.message());
-            if let Some((_, sources)) = &opts.run_options {
-                let _ = sources;
-            }
             // A scripted caller reads the result line, even for a usage error.
             if opts.json {
-                print_result_event(
-                    "error",
-                    failure.code(),
-                    "",
-                    0,
-                    None,
-                    Some(failure.message()),
-                );
+                let (code, message) = (failure.code(), Some(failure.message()));
+                print_result_event("error", code, "", 0, None, message);
             }
-            return failure.code();
+            failure.code()
         }
-    };
+    }
+}
+
+/// `Err` is a session that never started; how a started one ended is its exit code.
+async fn drive(opts: &mut Options) -> Result<u8, Failure> {
+    let prepared = prepare(opts).await?;
 
     // One session is one writer.
-    let _lock = match ipc::lock(&prepared.dir) {
-        Ok(lock) => lock,
-        Err(message) => {
-            let message = format!("session {} is already running ({message})", prepared.id);
-            eprintln!("kelir: {message}");
-            if opts.json {
-                print_result_event("error", 1, "", 0, None, Some(&message));
-            }
-            return 1;
-        }
-    };
-
+    let _lock = ipc::lock(&prepared.dir).map_err(|message| {
+        Failure::Run(format!(
+            "session {} is already running ({message})",
+            prepared.id
+        ))
+    })?;
     crate::features::names::write_owner(&prepared.dir);
 
     // Bind before `session_started` is written, so a client that sees the event
     // can connect.
-    let listener = match ipc::bind(&prepared.dir, &prepared.id) {
-        Ok(listener) => listener,
-        Err(message) => {
-            eprintln!("kelir: {message}");
-            if opts.json {
-                print_result_event("error", 1, "", 0, None, Some(&message));
-            }
-            return 1;
-        }
-    };
+    let listener = ipc::bind(&prepared.dir, &prepared.id).map_err(Failure::Run)?;
     // On Unix a session dir whose path does not fit in `sun_path` binds a shorter socket and
     // records it; take the address that was really bound for `KELIR_SOCK`.
-    prepared.sock = ipc::value(&prepared.dir, &prepared.id);
+    let sock = ipc::value(&prepared.dir, &prepared.id);
 
     // The trust boundary: a token for this session, and the registry of the jobs it may be told about.
     if let Err(error) = crate::features::bg::harden_process() {
         eprintln!("kelir: warning: {error}");
     }
-    let trust = match crate::sys::trust::Trust::create(prepared.dir.clone()) {
-        Ok(trust) => std::sync::Arc::new(trust),
-        Err(message) => {
-            eprintln!("kelir: {message}");
-            if opts.json {
-                print_result_event("error", 1, "", 0, None, Some(&message));
-            }
-            return 1;
-        }
-    };
-
-    let mut session = match Session::open(prepared, trust.clone()) {
-        Ok(session) => session,
-        Err(message) => {
-            eprintln!("kelir: {message}");
-            if opts.json {
-                print_result_event("error", 1, "", 0, None, Some(&message));
-            }
-            return 1;
-        }
-    };
+    let trust = crate::ipc::trust::Trust::create(prepared.dir.clone())
+        .map(Arc::new)
+        .map_err(Failure::Run)?;
+    let mut session = Session::open(prepared, opts, sock, trust.clone()).map_err(Failure::Run)?;
 
     let (tx, mut rx) = mpsc::unbounded_channel::<Incoming>();
     // Held until this function returns: dropping it stops the accept loop and
     // removes the socket file, so a session that has ended is resumable in the
     // same process (one `kelir channel` runs every turn of a conversation) and
     // leaves no bound socket for a later resume to trip over.
-    let served = ipc::serve(
+    let mut served = ipc::serve(
         &session.log.dir,
         &session.log.id,
         listener,
@@ -115,128 +80,32 @@ pub(crate) async fn drive(opts: Options) -> u8 {
     // The root looks for children whose process is gone once a second, so a
     // crashed one frees its slot and a killed subtree is recorded.
     if session.kids.is_root() {
-        crate::features::children::watch_children(tx.clone(), session.kids.key().to_string());
+        crate::core::features::children::watch_children(tx.clone(), session.kids.key().to_string());
     }
     // A child leaves with its parent: a hard-killed parent cannot signal it.
     if let Some(handoff) = opts.child.clone() {
-        crate::features::children::watch_parent(handoff, tx.clone(), trust.token().to_string());
-    }
-
-    // A job's wall clock: at the deadline the turn is told to stop; if the loop
-    // is still there after a grace period, the process is forced out.
-    if let Some((options, _)) = &opts.run_options
-        && let Some(deadline) = options.deadline
-        && let Some(state) = options.state.clone()
-    {
-        watch_deadline(deadline, tx.clone(), trust.token().to_string(), state);
-    }
-
-    // The interactive session: the TUI runs as a task beside the loop, and all
-    // it can do is send verbs into the same channel the socket feeds.
-    let mut tui = None;
-    if opts.tui {
-        let (to_tui, from_session) = mpsc::unbounded_channel::<crate::tui::View>();
-        let mut banner = vec![tui::BannerLine::dim(format!(
-            "Workspace: {}",
-            crate::util::path_string(&session.ctx.cwd)
-        ))];
-        // The window is not ambient: the number is for `state`, not the banner.
-        if let Some(line) = session.features.models.banner_line() {
-            banner.push(tui::BannerLine::dim(line));
-        }
-        // The cap is worth a banner line only when one is set: the status line
-        // carries the count ("step 3/5") while a turn runs.
-        if let Some(cap) = session.cfg.max_steps {
-            banner.push(tui::BannerLine::plain(format!(
-                "step cap {cap} per turn · reaching it pauses the turn (say continue)"
-            )));
-        }
-        if session.run.resumed {
-            banner.push(tui::BannerLine::plain(format!(
-                "resumed from the event log · {} turn(s) recorded{}",
-                session.run.turn,
-                if session.run.in_flight {
-                    " · continuing the turn that was cut off"
-                } else {
-                    ""
-                }
-            )));
-        }
-        banner.push(tui::BannerLine::plain(String::new()));
-        let token = session.ctx.token.clone();
-        match tui::start(
-            from_session,
-            to_tui.clone(),
+        crate::core::features::children::watch_parent(
+            handoff,
             tx.clone(),
-            &banner,
-            session.cfg.max_steps,
-            token.clone(),
-            crate::tui::theme::Theme::from_env(),
-            skill_catalogue(&session.cfg, &session.ctx.cwd),
-        ) {
-            Ok(mut handle) => {
-                // The session dir is where a pasted image is saved, and where
-                // `attachments/…` in a prompt resolves.
-                handle.app.set_session_dir(session.log.dir.clone());
-                handle.app.set_session_id(session.log.id.clone());
-                handle.app.status.provider = session.provider.provider_name.clone();
-                handle.app.status.model = session.provider.model.clone();
-                // `/model` completes to what the providers already listed on
-                // disk: the cache is the list before the fetch lands, and the
-                // session sends it again when the fetch does.
-                handle.app.set_models(model_catalogue(
-                    &session.cfg,
-                    session.features.models.list(),
-                ));
-                // A resumed session's title was written when its first prompt arrived; show it from the
-                // first frame instead of waiting for a new prompt (which may never come).
-                if let Some(title) = session
-                    .log
-                    .events
-                    .iter()
-                    .rev()
-                    .find_map(|event| match &event.body {
-                        crate::log::event::EventBody::SessionTitle { title } => Some(title.clone()),
-                        _ => None,
-                    })
-                {
-                    handle.app.set_title(title);
-                }
-                session.out.ui = Some(to_tui.clone());
-                // `/new` ends this session and asks for a fresh process; the
-                // flag comes back out of the TUI task once it has restored the
-                // terminal, so nothing restarts while the screen is half-owned.
-                let restart = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-                let flag = restart.clone();
-                let task = tokio::spawn(async move {
-                    let ended = handle.run().await;
-                    flag.store(ended.unwrap_or(false), Ordering::SeqCst);
-                });
-                // If the UI dies (a panic, a terminal error) the session ends the same way `/quit` ends it,
-                // instead of running forever with nobody watching.
-                let verbs = tx.clone();
-                let watchdog = tokio::spawn(async move {
-                    let _ = task.await;
-                    let (reply, _answer) = oneshot::channel();
-                    let _ = verbs.send(Incoming {
-                        // The UI runs inside the session, so its verb carries
-                        // the token from memory like the TUI's own dispatch.
-                        request: Request::new("end", json!({}), "tui")
-                            .with_token(Some(token.clone())),
-                        reply,
-                        action: None,
-                    });
-                });
-                tui = Some((watchdog, to_tui, restart));
-            }
-            Err(error) => {
-                // Raw mode may already be on; leave the terminal usable.
-                let _ = ratatui::try_restore();
-                eprintln!("kelir: cannot start the terminal UI: {error}");
-                return 1;
-            }
-        }
+            trust.token().to_string(),
+        );
     }
+    // The session's wall clock: at the deadline the turn is told to stop; if the loop
+    // is still there after a grace period, the process is forced out.
+    if let Some((after, owner)) = opts.deadline.take() {
+        watch_deadline(after, tx.clone(), trust.token().to_string(), owner);
+    }
+
+    let front = match opts.front.take() {
+        Some(front) => match session.attach_front(front, &tx) {
+            Ok(running) => Some(running),
+            Err(message) => {
+                eprintln!("kelir: {message}");
+                return Ok(1);
+            }
+        },
+        None => None,
+    };
 
     let exit = session.run(&mut rx).await;
     let code = exit.as_ref().copied().unwrap_or(1);
@@ -244,11 +113,10 @@ pub(crate) async fn drive(opts: Options) -> u8 {
         mcp.shutdown().await;
     }
     let mut restart = false;
-    if let Some((watchdog, to_tui, flag)) = tui {
+    if let Some(front) = front {
         // One last paint, then the terminal goes back to the shell.
-        let _ = to_tui.send(crate::tui::View::Live(crate::tui::Live::Quit));
-        let _ = watchdog.await;
-        restart = flag.load(Ordering::SeqCst);
+        session.emit(View::Live(Live::Quit));
+        restart = front.await.unwrap_or(false);
     }
     if let Err(message) = &exit {
         eprintln!("kelir: {message}");
@@ -262,43 +130,105 @@ pub(crate) async fn drive(opts: Options) -> u8 {
     // owner pid and refuse to start. The pid is still alive when one process
     // serves many turns (a `kelir channel` daemon), so killing liveness
     // detection is not enough: the marker itself has to go.
-    let mut served = served;
     served.close().await;
     crate::features::names::release_owner(&session.log.dir);
     if restart && exit.is_ok() {
-        return crate::core::session::EXIT_RESTART;
+        return Ok(EXIT_RESTART);
     }
-    code
+    Ok(code)
 }
 
-/// A job's timeout: stop the turn at the deadline, force the process out if the
-/// loop does not end by itself.
+/// One verb the session sends itself, with its own token.
+fn send_own(
+    tx: &mpsc::UnboundedSender<Incoming>,
+    token: &str,
+    verb: &str,
+    args: Value,
+    from: &str,
+) {
+    let (reply, _answer) = oneshot::channel();
+    let _ = tx.send(Incoming {
+        request: Request::new(verb, args, from).with_token(Some(token.to_string())),
+        reply,
+        action: None,
+    });
+}
+
+impl Session {
+    /// Start the interactive front end. It runs as a task beside the loop, and all it can do is send
+    /// verbs into the same channel the socket feeds. The task returned ends with it, and says whether
+    /// the person asked for a fresh session.
+    fn attach_front(
+        &mut self,
+        front: Front,
+        tx: &mpsc::UnboundedSender<Incoming>,
+    ) -> Result<tokio::task::JoinHandle<bool>, String> {
+        let (to_views, views) = mpsc::unbounded_channel::<View>();
+        // A resumed session's title was written when its first prompt arrived; show it from the
+        // first frame instead of waiting for a new prompt (which may never come).
+        let title = self
+            .log
+            .events
+            .iter()
+            .rev()
+            .find_map(|event| match &event.body {
+                EventBody::SessionTitle { title } => Some(title.clone()),
+                _ => None,
+            });
+        let task = front(FrontStart {
+            views,
+            to_views: to_views.clone(),
+            verbs: tx.clone(),
+            token: self.ctx.token.clone(),
+            id: self.log.id.clone(),
+            dir: self.log.dir.clone(),
+            cwd: self.ctx.cwd.clone(),
+            provider: self.provider.provider_name.clone(),
+            model: self.provider.model.clone(),
+            window_note: self.features.models.banner_line(),
+            max_steps: self.cfg.max_steps,
+            resumed: self
+                .run
+                .resumed
+                .then_some((u64::from(self.run.turn), self.run.in_flight)),
+            title,
+            // The list on disk stands in until the fetch lands; the session sends it again then.
+            models: model_catalogue(&self.cfg, self.features.models.list()),
+            skills: skill_catalogue(&self.cfg, &self.ctx.cwd),
+        })?;
+        self.out.ui = Some(to_views);
+        // If the front end dies (a panic, a terminal error) the session ends the same way `/quit` ends
+        // it, instead of running forever with nobody watching.
+        let (tx, token) = (tx.clone(), self.ctx.token.clone());
+        Ok(tokio::spawn(async move {
+            let restart = task.await.unwrap_or(false);
+            send_own(&tx, &token, "end", json!({}), "tui");
+            restart
+        }))
+    }
+}
+
+/// How long a session past its deadline gets to end by itself before the process is forced out.
+const FORCE_AFTER: Duration = Duration::from_secs(20);
+
+/// Stop the turn at the deadline, then end the session, then force the process out if the loop is
+/// still there.
 fn watch_deadline(
-    deadline: Duration,
+    after: Duration,
     tx: mpsc::UnboundedSender<Incoming>,
     token: String,
-    state: std::sync::Arc<crate::features::names::namedrun::RunState>,
+    owner: Arc<dyn Deadline>,
 ) {
     tokio::spawn(async move {
-        tokio::time::sleep(deadline).await;
-        state.note_timeout();
-        let (reply, _answer) = oneshot::channel();
-        let _ = tx.send(Incoming {
-            request: Request::new("stop", json!({"reason": "job timeout"}), "job-timeout")
-                .with_token(Some(token.clone())),
-            reply,
-            action: None,
-        });
+        tokio::time::sleep(after).await;
+        owner.passed();
+        let reason = json!({"reason": "job timeout"});
+        send_own(&tx, &token, "stop", reason, "job-timeout");
         // Then end the session: a stop only ends the turn.
         tokio::time::sleep(Duration::from_millis(500)).await;
-        let (reply, _answer) = oneshot::channel();
-        let _ = tx.send(Incoming {
-            request: Request::new("end", json!({}), "job-timeout").with_token(Some(token)),
-            reply,
-            action: None,
-        });
-        tokio::time::sleep(crate::features::names::namedrun::FORCE_AFTER).await;
-        crate::features::names::namedrun::force_timeout(state).await;
+        send_own(&tx, &token, "end", json!({}), "job-timeout");
+        tokio::time::sleep(FORCE_AFTER).await;
+        owner.force().await;
     });
 }
 
@@ -339,7 +269,8 @@ fn watch_bg(dir: PathBuf, tx: mpsc::UnboundedSender<Incoming>) {
     });
 }
 
-pub(crate) async fn prepare(opts: &Options) -> Result<Prepared, Failure> {
+/// Everything a session needs before it can open its log: config, provider, model list, system prompt.
+async fn prepare(opts: &Options) -> Result<Prepared, Failure> {
     let common = &opts.common;
     let mut cfg = config::load(common.config.as_deref())
         .map_err(|error| Failure::Usage(error.to_string()))?;
@@ -351,101 +282,108 @@ pub(crate) async fn prepare(opts: &Options) -> Result<Prepared, Failure> {
 
     // A resume takes its id, cwd, model and tool list from the log; only the
     // config (windows, prompts, provider keys) comes from today's machine.
-    if let Some(spec) = &opts.resume {
-        let reopened = reopen(spec, &cfg, common).await?;
-        let task = if opts.task.is_empty() {
-            String::new()
-        } else {
-            task_text(&opts.task).await.map_err(Failure::Usage)?
-        };
-        // Only the root reports the Herdr status: a child never writes OSC.
-        let herdr = if opts.child.is_some() {
-            None
-        } else {
-            Herdr::detect(opts.json)
-        };
-        let base_url = reopened.client.base_url();
-        let (list, models_fetch) =
-            begin_models(&reopened.client, &reopened.provider_name, &base_url).await;
-        let over = cfg.override_window(&reopened.model);
-        let (window, window_source) = crate::provider::models::resolve(
-            over,
-            list.cache.as_ref(),
-            list.fetched,
-            &reopened.model,
-        );
-        let window_note = models::window_note(over, list.why.as_deref(), window_source);
-        return Ok(Prepared {
-            run_sources: opts
-                .run_options
-                .as_ref()
-                .map(|(_, sources)| sources.iter().map(|(_, body)| body.clone()).collect())
-                .unwrap_or_default(),
-            task_from: opts
-                .run_options
-                .as_ref()
-                .and_then(|(options, _)| options.task_from)
-                .unwrap_or("cli"),
-            step_cap: opts
-                .run_options
-                .as_ref()
-                .and_then(|(options, _)| options.step_cap),
-            json: opts.json,
-            ask: opts.ask,
-            keep: opts.keep,
-            tui: opts.tui,
-            herdr,
-            system: crate::features::sources::source::Rendered {
-                hash: crate::features::sources::source::hash_of(&reopened.reopened.system_text),
-                text: reopened.reopened.system_text.clone(),
-                sources: reopened.reopened.sources.clone(),
-                // A resume renders nothing: the frozen prefix is the log's, and
-                // what it says about its sources was recorded when it was made.
-                warnings: Vec::new(),
-            },
-            cwd: reopened.reopened.cwd.clone(),
-            config_path: common.config.clone(),
-            cfg,
-            provider_name: reopened.provider_name,
-            model: reopened.model,
-            client: reopened.client,
-            provider_cfg: reopened.cfg_provider.clone(),
-            // A resume keeps the origin the log recorded.
-            key_origin: reopened.key_origin,
-            id: reopened.id,
-            dir: reopened.dir,
-            task,
-            // `drive` binds the socket and takes the address it really bound,
-            // which also replaces a stale `sock` left by the dead process.
-            sock: String::new(),
-            resume: Some(reopened.reopened),
-            child: opts.child.clone(),
-            window,
-            window_source,
-            window_note,
-            models: list.cache,
-            models_fetch: Some(models_fetch),
-            governor: governor_for(&reopened.cfg_provider),
-        });
-    }
+    let target = match &opts.resume {
+        Some(spec) => reopen(spec, &cfg, opts).await?,
+        None => fresh(&cfg, opts).await?,
+    };
 
-    let (provider_name, model, target_note) = crate::core::models::start_target(
-        &cfg,
-        common.provider.as_deref(),
-        common.model.as_deref(),
-    )
-    .map_err(Failure::Usage)?;
-    let provider_cfg = cfg
-        .provider(&provider_name)
+    // Model metadata from the provider, cached beside the session state and fetched beside the session
+    // (never on the first request's critical path); a `[model_windows]`/`window` setting still wins over
+    // what the provider says.
+    let base_url = target.client.base_url();
+    let (list, models_fetch) = begin_models(&target.client, &target.provider_name, &base_url).await;
+    let over = cfg.override_window(&target.model);
+    let (window, window_source) =
+        crate::provider::models::resolve(over, list.cache.as_ref(), list.fetched, &target.model);
+    let window_note = models::window_note(over, list.why.as_deref(), window_source);
+
+    let system = match &target.reopened {
+        Some(read) => crate::features::sources::source::Rendered {
+            hash: crate::features::sources::source::hash_of(&read.system_text),
+            text: read.system_text.clone(),
+            sources: read.sources.clone(),
+            // A resume renders nothing: the frozen prefix is the log's, and
+            // what it says about its sources was recorded when it was made.
+            warnings: Vec::new(),
+        },
+        None => first_system(&cfg, &target, opts.child.is_some()).await?,
+    };
+    // Only the root reports the Herdr status: a child never writes OSC.
+    let herdr = if opts.child.is_some() {
+        None
+    } else {
+        Herdr::detect(opts.json)
+    };
+    Ok(Prepared {
+        cfg,
+        provider_name: target.provider_name,
+        model: target.model,
+        client: target.client,
+        governor: governor_for(&target.provider_cfg),
+        provider_cfg: target.provider_cfg,
+        key_origin: target.key_origin,
+        id: target.id,
+        dir: target.dir,
+        task: target.task,
+        cwd: target.cwd,
+        system,
+        herdr,
+        resume: target.reopened,
+        window,
+        window_source,
+        window_note,
+        models: list.cache,
+        models_fetch: Some(models_fetch),
+    })
+}
+
+/// Which session this is and what it talks to, before anything is written for a new one.
+struct Target {
+    id: String,
+    dir: PathBuf,
+    cwd: PathBuf,
+    task: String,
+    provider_name: String,
+    model: String,
+    client: Client,
+    /// The config the client was built from: the governor is built from it too.
+    provider_cfg: crate::config::ProviderConfig,
+    /// Where the key came from, never the key; a resume keeps what the log recorded.
+    key_origin: Option<String>,
+    reopened: Option<Reopened>,
+}
+
+/// A provider's config with its key, the client for it, and where the key came from.
+fn connect(
+    cfg: &Config,
+    provider_name: &str,
+    id: &str,
+) -> Result<(crate::config::ProviderConfig, Client, String), Failure> {
+    let mut provider_cfg = cfg
+        .provider(provider_name)
         .map_err(|error| Failure::Usage(error.to_string()))?;
+    // The key is resolved here, at session start, and held in memory only. `config::load` stays pure: reading opencode's store is a
+    // process read, and a config load happens in tests and in `doctor` too.
+    let credential = keys::resolve(&mut provider_cfg).map_err(Failure::Usage)?;
+    let client = Client::new(provider_cfg.clone(), id, cfg.cache_ttl.clone())
+        .map_err(|error| Failure::Usage(error.message))?;
+    Ok((provider_cfg, client, credential.describe()))
+}
 
+/// A session that does not exist yet.
+async fn fresh(cfg: &Config, opts: &Options) -> Result<Target, Failure> {
+    let common = &opts.common;
+    let (provider_name, model, target_note) =
+        crate::core::models::start_target(cfg, common.provider.as_deref(), common.model.as_deref())
+            .map_err(Failure::Usage)?;
+    let here = || {
+        std::env::current_dir()
+            .map_err(|error| Failure::Run(format!("cannot read the current directory: {error}")))
+    };
     let cwd = match &common.cwd {
         Some(path) if path.is_absolute() => path.clone(),
-        Some(path) => std::env::current_dir()
-            .map_err(|error| Failure::Run(format!("cannot read the current directory: {error}")))?
-            .join(path),
-        None => std::env::current_dir()
-            .map_err(|error| Failure::Run(format!("cannot read the current directory: {error}")))?,
+        Some(path) => here()?.join(path),
+        None => here()?,
     };
     if !cwd.is_dir() {
         return Err(Failure::Usage(format!(
@@ -453,9 +391,8 @@ pub(crate) async fn prepare(opts: &Options) -> Result<Prepared, Failure> {
             cwd.display()
         )));
     }
-
-    // The TUI has no task: the first turn starts when a human sends a message.
-    let task = if opts.tui {
+    // An interactive session has no task: the first turn starts when a person sends a message.
+    let task = if opts.front.is_some() {
         String::new()
     } else {
         task_text(&opts.task).await.map_err(Failure::Usage)?
@@ -466,107 +403,57 @@ pub(crate) async fn prepare(opts: &Options) -> Result<Prepared, Failure> {
         None => opts
             .id
             .clone()
-            .or_else(|| {
-                opts.run_options
-                    .as_ref()
-                    .and_then(|(options, _)| options.planned_id.clone())
-            })
             .or_else(crate::features::channel::next_id)
             .unwrap_or_else(new_session_id),
     };
-    // The key is resolved here, at session start, and held in memory only. `config::load` stays pure: reading opencode's store is a
-    // process read, and a config load happens in tests and in `doctor` too.
-    let mut provider_cfg = provider_cfg;
-    let credential = keys::resolve(&mut provider_cfg).map_err(Failure::Usage)?;
-    let client = Client::new(provider_cfg.clone(), &id, cfg.cache_ttl.clone())
-        .map_err(|error| Failure::Usage(error.message))?;
+    let (provider_cfg, client, key_origin) = connect(cfg, &provider_name, &id)?;
     if let Some(note) = target_note {
         // stdout is the TUI's in an interactive start and the task's answer in a run: a
         // start note goes to stderr, where it can never become part of either.
         eprintln!("{note}");
     }
-    // Model metadata from the provider, cached beside the session state and fetched beside the session
-    // (never on the first request's critical path); a `[model_windows]`/`window` setting still wins over
-    let base_url = client.base_url();
-    let (list, models_fetch) = begin_models(&client, &provider_name, &base_url).await;
-    let over = cfg.override_window(&model);
-    let (window, window_source) =
-        crate::provider::models::resolve(over, list.cache.as_ref(), list.fetched, &model);
-    let window_note = models::window_note(over, list.why.as_deref(), window_source);
-    let dir = crate::paths::session_dir(&id);
-    crate::paths::create_private_dir(&crate::paths::calls_dir(&dir)).map_err(|error| {
+    Ok(Target {
+        dir: crate::paths::session_dir(&id),
+        id,
+        cwd,
+        task,
+        provider_name,
+        model,
+        client,
+        provider_cfg,
+        key_origin: Some(key_origin),
+        reopened: None,
+    })
+}
+
+/// Make a new session's directories and render the system prompt it keeps for life.
+async fn first_system(
+    cfg: &Config,
+    target: &Target,
+    child: bool,
+) -> Result<crate::features::sources::source::Rendered, Failure> {
+    let dir = &target.dir;
+    crate::paths::create_private_dir(&crate::paths::calls_dir(dir)).map_err(|error| {
         Failure::Run(format!(
             "cannot create the session directory {}: {error}",
             dir.display()
         ))
     })?;
-    ensure_scratch(&dir)?;
+    ensure_scratch(dir)?;
     // The one Herdr line: asked once, here, with a deadline; a pane that cannot answer is a note, never a
     // failed start.
-    let probe = if opts.child.is_some() {
+    let probe = if child {
         crate::features::herdr::ctx::Probe::default()
     } else {
         tokio::task::spawn_blocking(crate::features::herdr::ctx::probe)
             .await
             .unwrap_or_default()
     };
-    let mut system = render_system(&cfg, &cwd, probe.line.as_deref(), &id);
+    let mut system = render_system(cfg, &target.cwd, probe.line.as_deref(), &target.id);
     system.warnings.extend(probe.note);
-    // The address this session is expected to use; `drive` re-reads it after
-    // `ipc::bind`, because Unix may fall back to a shorter socket path.
-    let sock = ipc::value(&dir, &id);
-    let herdr = if opts.child.is_some() {
-        None
-    } else {
-        Herdr::detect(opts.json)
-    };
-
-    Ok(Prepared {
-        run_sources: opts
-            .run_options
-            .as_ref()
-            .map(|(_, sources)| sources.iter().map(|(_, body)| body.clone()).collect())
-            .unwrap_or_default(),
-        task_from: opts
-            .run_options
-            .as_ref()
-            .and_then(|(options, _)| options.task_from)
-            .unwrap_or("cli"),
-        step_cap: opts
-            .run_options
-            .as_ref()
-            .and_then(|(options, _)| options.step_cap),
-        json: opts.json,
-        ask: opts.ask,
-        keep: opts.keep,
-        tui: opts.tui,
-        herdr,
-        cfg,
-        provider_name,
-        model,
-        client,
-        provider_cfg: provider_cfg.clone(),
-        key_origin: Some(credential.describe()),
-        id,
-        dir,
-        task,
-        cwd,
-        config_path: common.config.clone(),
-        system,
-        sock,
-        resume: None,
-        child: opts.child.clone(),
-        window,
-        window_source,
-        window_note,
-        models: list.cache,
-        models_fetch: Some(models_fetch),
-        governor: governor_for(&provider_cfg),
-    })
+    Ok(system)
 }
 
-/// The opt-in governor for one provider config: `max_concurrent_requests` slots, advisory
-/// file locks under the state root. `None` (the default) is no limit at all.
 /// The scratch directory the system prompt names, created before the session starts
 /// and again on a resume: a session made before it existed, or one whose scratch a
 /// human deleted, still finds it there. A failure is reported by the caller's own
@@ -581,6 +468,8 @@ fn ensure_scratch(dir: &Path) -> Result<(), Failure> {
     })
 }
 
+/// The opt-in governor for one provider config: `max_concurrent_requests` slots, advisory
+/// file locks under the state root. `None` (the default) is no limit at all.
 fn governor_for(
     provider: &crate::config::ProviderConfig,
 ) -> Option<crate::provider::governor::Governor> {
@@ -601,26 +490,9 @@ pub fn provider_base(provider: &crate::config::ProviderConfig) -> String {
         .to_string()
 }
 
-/// What [`reopen`] hands back: the session's identity, provider and log state.
-pub(crate) struct ReopenedSession {
-    id: String,
-    dir: PathBuf,
-    provider_name: String,
-    model: String,
-    client: Client,
-    /// Where the log's session said its key came from.
-    key_origin: Option<String>,
-    /// The config of the provider the log is on: the governor is built from it.
-    cfg_provider: crate::config::ProviderConfig,
-    reopened: Reopened,
-}
-
 /// Read a session's log and prove it is not already running.
-pub(crate) async fn reopen(
-    spec: &str,
-    cfg: &Config,
-    common: &CommonArgs,
-) -> Result<ReopenedSession, Failure> {
+async fn reopen(spec: &str, cfg: &Config, opts: &Options) -> Result<Target, Failure> {
+    let common = &opts.common;
     let id = crate::paths::resolve_session(spec).map_err(Failure::Run)?;
     let dir = crate::paths::session_dir(&id);
     let events_path = dir.join("events.jsonl");
@@ -717,13 +589,7 @@ pub(crate) async fn reopen(
         common.model.as_deref(),
     )
     .map_err(Failure::Usage)?;
-    let provider_cfg = cfg
-        .provider(&provider_name)
-        .map_err(|error| Failure::Usage(error.to_string()))?;
-    let mut provider_cfg = provider_cfg;
-    keys::resolve(&mut provider_cfg).map_err(Failure::Usage)?;
-    let client = Client::new(provider_cfg.clone(), &id, cfg.cache_ttl.clone())
-        .map_err(|error| Failure::Usage(error.message))?;
+    let (provider_cfg, client, _) = connect(cfg, &provider_name, &id)?;
     let system_text = events
         .iter()
         .find_map(|event| match &event.body {
@@ -742,19 +608,26 @@ pub(crate) async fn reopen(
         })
         .unwrap_or_default();
 
+    let task = if opts.task.is_empty() {
+        String::new()
+    } else {
+        task_text(&opts.task).await.map_err(Failure::Usage)?
+    };
     let journal = resume::inspect(&events);
-    Ok(ReopenedSession {
-        id: id.clone(),
-        dir: dir.clone(),
+    Ok(Target {
+        id,
+        dir,
+        cwd,
+        task,
         provider_name,
         model,
         client,
+        provider_cfg,
         key_origin: events.iter().rev().find_map(|event| match &event.body {
             EventBody::SessionStarted { key_origin, .. } => key_origin.clone(),
             _ => None,
         }),
-        cfg_provider: provider_cfg,
-        reopened: Reopened {
+        reopened: Some(Reopened {
             in_flight: journal.interrupted,
             unsettled: journal.unsettled,
             damage,
@@ -767,9 +640,8 @@ pub(crate) async fn reopen(
             },
             system_text,
             sources,
-            cwd,
             events,
             append: Some(append),
-        },
+        }),
     })
 }

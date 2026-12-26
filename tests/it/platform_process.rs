@@ -41,7 +41,7 @@ fn session_env(session: &LiveSession, token: &str) -> Vec<(String, String)> {
 }
 
 async fn start_job(session: &LiveSession, command: &str) -> String {
-    let token = kelir::sys::trust::read_token(&session.session_dir).unwrap();
+    let token = kelir::ipc::trust::read_token(&session.session_dir).unwrap();
     let sandbox = Sandbox::from_live(session);
     let env = session_env(session, &token);
     let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
@@ -101,7 +101,7 @@ async fn a_refused_spawn_does_not_write_the_callers_environment_or_token_into_th
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
     let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
     session.wait_for("turn_ended").await;
-    let token = kelir::sys::trust::read_token(&session.session_dir).unwrap();
+    let token = kelir::ipc::trust::read_token(&session.session_dir).unwrap();
     let canary = "CANARY-ENV-SECRET-7d-4f1a9";
     let args = spawn_args(
         &session,
@@ -134,7 +134,7 @@ async fn a_spawn_cannot_send_the_jobs_capability_to_an_address_the_caller_chose(
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
     let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
     session.wait_for("turn_ended").await;
-    let token = kelir::sys::trust::read_token(&session.session_dir).unwrap();
+    let token = kelir::ipc::trust::read_token(&session.session_dir).unwrap();
     let seed = start_job(&session, long_command()).await;
     let shell = shell_of(&session, &seed);
 
@@ -288,7 +288,7 @@ async fn a_spawn_with_another_kind_still_gets_a_shim_closed_to_memory_reads() {
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
     let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
     session.wait_for("turn_ended").await;
-    let token = kelir::sys::trust::read_token(&session.session_dir).unwrap();
+    let token = kelir::ipc::trust::read_token(&session.session_dir).unwrap();
     let seed = start_job(&session, long_command()).await;
     let shell = shell_of(&session, &seed);
     let args = spawn_args(
@@ -376,7 +376,7 @@ async fn a_spawn_with_another_kind_still_gets_a_non_dumpable_shim() {
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
     let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
     session.wait_for("turn_ended").await;
-    let token = kelir::sys::trust::read_token(&session.session_dir).unwrap();
+    let token = kelir::ipc::trust::read_token(&session.session_dir).unwrap();
     let seed = start_job(&session, long_command()).await;
     let shell = shell_of(&session, &seed);
     let genuine: Value =
@@ -511,7 +511,7 @@ async fn a_spawned_job_pins_its_kind_and_never_exposes_the_key() {
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
     let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
     session.wait_for("turn_ended").await;
-    let token = kelir::sys::trust::read_token(&session.session_dir).unwrap();
+    let token = kelir::ipc::trust::read_token(&session.session_dir).unwrap();
     let seed = start_job(&session, long_command()).await;
     let shell = shell_of(&session, &seed);
     let args = spawn_args(

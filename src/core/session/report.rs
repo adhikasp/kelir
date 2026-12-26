@@ -121,7 +121,7 @@ impl Session {
         }
         // One place to append and to publish: the live TUI and `attach` now
         // consume the very same event, with no translation layer between.
-        self.emit(crate::tui::View::Log(event.clone()));
+        self.emit(crate::core::ui::View::Log(event.clone()));
         if self.out.json {
             let stdout = std::io::stdout();
             let mut lock = stdout.lock();
@@ -216,9 +216,9 @@ impl Session {
 
     /// Tell the UI what happened. A closed UI is not an error: the session is
     /// the source of truth and keeps working headless.
-    pub(crate) fn emit(&self, event: crate::tui::View) {
+    pub(crate) fn emit(&self, event: crate::core::ui::View) {
         match &event {
-            crate::tui::View::Live(crate::tui::Live::Retrying {
+            crate::core::ui::View::Live(crate::core::ui::Live::Retrying {
                 until,
                 status,
                 attempt,
@@ -229,7 +229,9 @@ impl Session {
                 *attempt,
                 *attempt == 0 && status.is_none(),
             ))),
-            crate::tui::View::Live(crate::tui::Live::RetryingDone) => self.retry_wait.set(None),
+            crate::core::ui::View::Live(crate::core::ui::Live::RetryingDone) => {
+                self.retry_wait.set(None)
+            }
             _ => {}
         }
         if let Some(ui) = &self.out.ui {
@@ -244,7 +246,9 @@ impl Session {
         };
         let state = crate::features::herdr::state_for(state, herdr.telegram());
         if self.out.tui {
-            self.emit(crate::tui::View::Live(crate::tui::Live::Herdr { state }));
+            self.emit(crate::core::ui::View::Live(crate::core::ui::Live::Herdr {
+                state,
+            }));
         } else if let Some(herdr) = &mut self.out.herdr {
             herdr.report(state);
         }
@@ -255,12 +259,16 @@ impl Session {
     /// A human-only line: it goes to the view, never to the durable log. The
     /// log keeps facts, not every UI announcement (the existing log-count tests depend on it), so this is a synthetic event with no sequence number.
     pub(crate) fn ui_note(&mut self, text: impl Into<String>) {
-        self.emit(crate::tui::View::Log(crate::tui::note_event(text)));
+        self.emit(crate::core::ui::View::Log(crate::core::ui::note_event(
+            text,
+        )));
     }
 
     /// An error the UI must show, also without adding a log record.
     pub(crate) fn ui_error(&mut self, message: impl Into<String>) {
-        self.emit(crate::tui::View::Log(crate::tui::error_event(message)));
+        self.emit(crate::core::ui::View::Log(crate::core::ui::error_event(
+            message,
+        )));
     }
 
     pub(crate) fn report_title(&mut self, title: &str) {

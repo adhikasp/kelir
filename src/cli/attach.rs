@@ -139,7 +139,7 @@ use std::time::Duration;
 
 use tokio::io::AsyncBufReadExt as _;
 
-use crate::main_cli::AttachArgs;
+use crate::cli::args::AttachArgs;
 
 /// How often the viewer polls for new log lines and socket liveness.
 const POLL: Duration = Duration::from_millis(150);
@@ -290,7 +290,7 @@ fn drain(
             return None;
         }
         for line in &lines {
-            if let Some(event) = crate::ipc::attach::parse_line(line)
+            if let Some(event) = crate::cli::attach::parse_line(line)
                 && matches!(
                     event.body,
                     crate::log::event::EventBody::SessionEnded { .. }
@@ -308,7 +308,7 @@ fn render_lines(viewer: &mut Viewer, lines: &[String], raw: bool, plain: bool) -
         if raw {
             // The raw event, exactly as it was written. A torn or malformed
             // line is skipped; nothing is invented.
-            if crate::ipc::attach::parse_line(line).is_none() {
+            if crate::cli::attach::parse_line(line).is_none() {
                 continue;
             }
             if writeln!(out, "{line}").is_err() {
@@ -316,7 +316,7 @@ fn render_lines(viewer: &mut Viewer, lines: &[String], raw: bool, plain: bool) -
             }
             continue;
         }
-        let Some(event) = crate::ipc::attach::parse_line(line) else {
+        let Some(event) = crate::cli::attach::parse_line(line) else {
             continue;
         };
         let fresh = viewer.apply(&event);

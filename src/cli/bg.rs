@@ -1,19 +1,13 @@
-//! Background jobs: the shim, the status files, and the `kelir bg` CLI.
-//! A job is one `kelir bg-shim` process (the same binary) that spawns the command, hands it the
-//! output file directly and writes `bg/<id>.status` whenever its state changes.
-//! The shim owns the command's process tree: on Unix both are in the shim's process group
-//! (`setsid` for a job), on Windows the command is assigned to a named Job Object the shim keeps
+//! `kelir bg`: run, list, read, wait for and cancel background jobs.
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::log::event::Payload;
-use crate::main_cli::{BgCommand, BgOutArgs, BgRunArgs, BgWaitArgs};
+use crate::cli::args::{BgCommand, BgOutArgs, BgRunArgs, BgWaitArgs};
 use crate::util::path_string;
 
-use super::shim::kill_tree;
-use super::*;
+use crate::features::bg::*;
 
 // --------------------------------------------------------------------- the CLI
 
@@ -57,7 +51,7 @@ async fn run(args: BgRunArgs) -> u8 {
                 .filter(|call| !call.is_empty()),
             job: None,
             sock: Some(sock.clone()),
-            token: crate::sys::trust::token_from_env(),
+            token: crate::ipc::trust::token_from_env(),
             cwd: std::env::current_dir().ok().map(|cwd| path_string(&cwd)),
             env: crate::envs::all(),
         };
@@ -169,18 +163,6 @@ fn session_socket() -> Option<String> {
     crate::envs::var("KELIR_SOCK")
         .map(|sock| sock.trim().to_string())
         .filter(|sock| !sock.is_empty())
-}
-
-/// noticing the file on its next poll.
-pub(crate) async fn notify(status: &Status, sock: &str) {
-    let args = match serde_json::to_value(status) {
-        Ok(args) => args,
-        Err(_) => return,
-    };
-    // `request_value` adds `KELIR_TOKEN` when the request has none: a report without it is refused by the
-    // session's socket.
-    let request = crate::ipc::Request::new("bg", args, "job");
-    let _ = crate::ipc::request_value(sock.trim(), &request).await;
 }
 
 async fn await_first(dir: &Path, id: &str, timeout: Duration) -> Option<Status> {
@@ -396,288 +378,14 @@ pub async fn cancel(id: &str) -> u8 {
         eprintln!("kelir: no background job `{id}`");
         return 2;
     };
-    let mut out = Console;
-    cancel_at(&dir, id, &mut out).await
-}
-
-/// Where `cancel`'s sentences go: a human's terminal (`kelir bg cancel`), or the
-/// session's reply (`cancel` as a verb,).
-pub(crate) trait CancelOut {
-    fn line(&mut self, text: String);
-    fn fail(&mut self, text: String);
-}
-
-struct Console;
-
-impl CancelOut for Console {
-    fn line(&mut self, text: String) {
-        println!("{text}");
-    }
-
-    fn fail(&mut self, text: String) {
-        eprintln!("kelir: bg cancel: {text}");
-    }
-}
-
-/// The kill itself, for one job in one job root.
-async fn cancel_at(dir: &Path, id: &str, out: &mut dyn CancelOut) -> u8 {
-    let Some(status) = Status::read(&status_path(dir, id)) else {
-        out.fail(format!("no background job `{id}`"));
-        return 2;
-    };
-    let status = observed_in(dir, &status);
-    if status.settled() {
-        if status.state == STATE_LOST {
-            return stop_lost(&status, out);
-        }
-        out.line(format!(
-            "{} {} (nothing to cancel)",
-            status.id, status.state
-        ));
-        return 0;
-    }
-    // Only a pid that is provably the shim is signalled.
-    if shim_identity(&status) != ShimIdentity::Same {
-        out.fail(format!(
-            "{}: this platform cannot report process start times, so pid {} cannot be proved to \
-             be the job's shim; nothing was signalled",
-            status.id,
-            status.shim.map(|pid| pid.to_string()).unwrap_or_default()
-        ));
-        return 1;
-    }
-    // From here until the `cancelled` status is written the status file still says `running` with a dead
-    // shim; any reader in that window would call the job `lost` (the session's watcher did, and the log
-    let _marker = CancelMarker::write(dir, &status.id);
-    kill_tree(status.shim.or(status.pid).unwrap_or(0), &status.job);
-    #[cfg(windows)]
-    if let Some(shim) = status.shim {
-        crate::sys::proc::win::terminate(shim);
-    }
-    let deadline = std::time::Instant::now() + CANCEL_WAIT;
-    while let Some(shim) = status.shim {
-        if !crate::sys::proc::alive(shim) || std::time::Instant::now() >= deadline {
-            break;
-        }
-        tokio::time::sleep(POLL).await;
-    }
-    let mut final_status = Status::read(&status_path(dir, &status.id)).unwrap_or(status.clone());
-    if final_status.settled() {
-        // It finished on its own before the kill landed; that is the truth.
-        out.line(format!(
-            "{} {} (it had already finished)",
-            final_status.id, final_status.state
-        ));
-        return 0;
-    }
-    final_status.state = STATE_CANCELLED.into();
-    final_status.finished = Some(crate::log::event::now_ts());
-    match final_status.write(&status_path(dir, &final_status.id)) {
-        Ok(()) => {
-            out.line(format!("{} cancelled", final_status.id));
+    match cancel::cancel(&dir, id).await {
+        Ok(done) => {
+            println!("{done}");
             0
         }
-        Err(error) => {
-            out.fail(format!("cannot write the status file: {error}"));
-            1
+        Err(refused) => {
+            eprintln!("kelir: bg cancel: {}", refused.why);
+            if refused.missing { 2 } else { 1 }
         }
     }
-}
-
-/// The `cancel` marker, removed when this value goes away: every path out of
-/// [`cancel_at`] clears it, including the ones that kill nothing.
-pub(crate) struct CancelMarker {
-    path: std::path::PathBuf,
-}
-
-impl CancelMarker {
-    pub(crate) fn write(dir: &Path, id: &str) -> Self {
-        let path = cancel_path(dir, id);
-        let _ = std::fs::create_dir_all(path.parent().expect("a job dir"));
-        let _ = std::fs::write(&path, b"cancelling\n");
-        Self { path }
-    }
-}
-
-impl Drop for CancelMarker {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
-}
-
-/// The session's `cancel` verb: the same kill, in *this session's* `bg/`, with the answer as a sentence
-/// (the client's `kelir ctl` prints it).
-pub async fn cancel_in(dir: &Path, id: &str) -> Result<String, String> {
-    if !crate::sys::trust::valid_job_id(id) {
-        return Err(format!("`{id}` is not a job id"));
-    }
-    if Status::read(&status_path(dir, id)).is_none() {
-        return Err(format!("this session has no background job `{id}`"));
-    }
-    let mut sink = Sink::default();
-    let code = cancel_at(dir, id, &mut sink).await;
-    if code == 0 {
-        Ok(sink.text())
-    } else {
-        Err(sink.text())
-    }
-}
-
-/// The text [`cancel`] prints, collected rather than written: the session runs
-/// inside a TUI, where stdout is the terminal's.
-#[derive(Debug, Default)]
-struct Sink {
-    lines: std::cell::RefCell<Vec<String>>,
-}
-
-impl Sink {
-    fn text(&self) -> String {
-        self.lines.borrow().join("\n")
-    }
-
-    fn push(&self, text: impl Into<String>) {
-        self.lines.borrow_mut().push(text.into());
-    }
-}
-
-impl CancelOut for Sink {
-    fn line(&mut self, text: String) {
-        self.push(text);
-    }
-
-    fn fail(&mut self, text: String) {
-        self.push(text);
-    }
-}
-
-/// A job whose shim is gone is `lost`: its status file will never be written again, but its tree may
-/// still be running (the shim was killed with the job mid-flight).
-#[cfg(unix)]
-fn stop_lost(status: &Status, out: &mut dyn CancelOut) -> u8 {
-    let Some(shim) = status.shim.filter(|pid| *pid != 0) else {
-        out.fail(format!(
-            "{} is lost and records no shim pid; there is nothing to reach its tree by",
-            status.id
-        ));
-        return 1;
-    };
-    // A live process with the shim's pid that is not the shim is a recycled
-    // pid: its group is somebody else's.
-    if crate::sys::proc::alive(shim) && shim_identity(status) != ShimIdentity::Same {
-        out.fail(format!(
-            "{} is lost and pid {shim} now belongs to another process; nothing was signalled",
-            status.id
-        ));
-        return 1;
-    }
-    match crate::sys::proc::group_members(shim) {
-        Some(members) if !members.is_empty() => {
-            // The group is led by the dead shim's pid; a pid number cannot be reused while a group with
-            // that number still has a member, so this group is the job's tree and nothing else's.
-            kill_tree(shim, &status.job);
-            out.line(format!(
-                "{} lost (its shim is gone; stopped the {} process(es) still in its group)",
-                status.id,
-                members.len()
-            ));
-            0
-        }
-        // Empty, or a platform that cannot list the group.
-        Some(_) => {
-            out.line(format!("{} lost (nothing to cancel)", status.id));
-            0
-        }
-        None => {
-            out.fail(format!(
-                "{} is lost and this platform cannot list its process group; nothing was \
-                 signalled",
-                status.id
-            ));
-            1
-        }
-    }
-}
-
-#[cfg(windows)]
-fn stop_lost(status: &Status, out: &mut dyn CancelOut) -> u8 {
-    // First the job object: a live handle somewhere (another process in the
-    // tree) keeps the name, and terminating the job is exact.
-    if let Some(name) = status.job.as_deref()
-        && let Some(job) = crate::sys::proc::win::Job::open(name)
-    {
-        job.terminate_job();
-        out.line(format!(
-            "{} lost (its shim is gone; terminated the job object holding its tree)",
-            status.id
-        ));
-        return 0;
-    }
-    // Then the command's own pid, proved by the start time the shim recorded: the job object's name died
-    // with its last handle, but the tree is still there and its parent links say which processes it holds.
-    match pid_identity(status) {
-        ShimIdentity::Same => {
-            let pid = status.pid.unwrap_or(0);
-            let killed = crate::sys::proc::terminate_tree(pid);
-            out.line(format!(
-                "{} lost (its shim is gone; stopped {killed} process(es) from its recorded pid)",
-                status.id
-            ));
-            0
-        }
-        ShimIdentity::Different => {
-            out.fail(format!(
-                "{} is lost and its command's pid {} now belongs to another process; nothing was \
-                 signalled",
-                status.id,
-                status.pid.map(|pid| pid.to_string()).unwrap_or_default()
-            ));
-            1
-        }
-        ShimIdentity::NoRecord => {
-            out.fail(format!(
-                "{} is lost and records no command pid and start time, so there is nothing to \
-                 prove its tree by; nothing was signalled",
-                status.id
-            ));
-            1
-        }
-        ShimIdentity::NoPlatform => {
-            out.fail(format!(
-                "{} is lost and this platform cannot report start times, so its tree cannot be \
-                 proved; nothing was signalled",
-                status.id
-            ));
-            1
-        }
-    }
-}
-
-#[cfg(not(any(unix, windows)))]
-fn stop_lost(status: &Status, out: &mut dyn CancelOut) -> u8 {
-    out.fail(format!(
-        "{} is lost and this platform cannot reach a job's tree; nothing was signalled",
-        status.id
-    ));
-    1
-}
-
-/// The `call_started`/`call_settled` payloads for a background job, from a status file.
-pub fn started_body(status: &Status) -> crate::log::event::EventBody {
-    crate::log::event::call_start(
-        &status.id,
-        "bg",
-        crate::log::event::CallInfo::bg(Payload::text(status.cmd.clone())),
-    )
-}
-
-pub fn settled_body(status: &Status) -> crate::log::event::EventBody {
-    crate::log::event::call_settle(
-        &status.id,
-        "bg",
-        "exited",
-        crate::log::event::CallSettle::default()
-            .exit_code(status.exit_code)
-            .state(&status.state)
-            .out_path(&status.out),
-    )
 }

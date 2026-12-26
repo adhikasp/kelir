@@ -14,13 +14,13 @@ use crate::features::children::{
     RootChannel,
 };
 
+use crate::core::features::child_ops::{run_child, wake_text};
 use crate::core::session::types::Session;
 use crate::core::session::util::new_session_id;
+use crate::core::ui::{View, note_event};
 use crate::core::verbs::{Pending, Verb};
-use crate::features::children::ops::{run_child, wake_text};
 use crate::ipc::{self, Incoming, Request, Response};
 use crate::log::event::{EventBody, Payload};
-use crate::tui::{View, note_event};
 
 /// What the session keeps about the family it is in.
 pub struct Kids {
@@ -58,7 +58,7 @@ impl Kids {
                 sock: handoff.root_sock.clone(),
                 token: handoff.root_token.clone(),
             }),
-            key: crate::sys::trust::random_hex(16),
+            key: crate::ipc::trust::random_hex(16),
             lineage,
             running: HashMap::new(),
         }
@@ -160,7 +160,7 @@ impl Session {
                 .args
                 .get("key")
                 .and_then(Value::as_str)
-                .is_some_and(|key| crate::sys::trust::same(key, &self.kids.key));
+                .is_some_and(|key| crate::ipc::trust::same(key, &self.kids.key));
         match op.as_str() {
             "admit-local" | "up-local" | "settle-local" | "note-started" | "note-settled"
             | "running" | "reap" => {
