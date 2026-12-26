@@ -231,7 +231,7 @@ async fn a_compaction_asked_for_while_a_tool_runs_waits_for_the_boundary() {
         Reply::Sse(sse(&tool_turn(
             "call_1",
             "bash",
-            &json!({"command": "sleep 1; printf 'ran\\n'"}),
+            &json!({"command": hold_then("printf 'ran\\n'")}),
         ))),
         Reply::Sse(sse(&text_turn("SUMMARY: one long command", 0))),
         Reply::Sse(sse(&text_turn("done", 0))),
@@ -246,6 +246,7 @@ async fn a_compaction_asked_for_while_a_tool_runs_waits_for_the_boundary() {
     live.wait_for("call_started").await;
     let answer = live.ctl(&["compact"]).await;
     assert_eq!(answer.code, 0, "{}{}", answer.stdout, answer.stderr);
+    live.release();
     live.wait_for("call_settled").await;
     live.wait_for("compacted").await;
     live.wait_for("turn_ended").await;

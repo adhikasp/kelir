@@ -420,7 +420,8 @@ mod tests {
                 .unwrap()
                 .contains("timed out")
         );
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // Killed at 0.8 s; a survivor would write 2 s after the start.
+        tokio::time::sleep(Duration::from_millis(1900)).await;
         assert!(
             !temp.path().join("flag.txt").exists(),
             "the gate's tree outlived its timeout"
@@ -432,7 +433,7 @@ mod tests {
         for (event, body) in [
             (
                 Event::SessionEnd,
-                "(sleep 2; echo alive > flag.txt) >/dev/null 2>&1 &\necho '{\"decision\":\"allow\"}'\n",
+                "(sleep 1; echo alive > flag.txt) >/dev/null 2>&1 &\necho '{\"decision\":\"allow\"}'\n",
             ),
             (
                 Event::SessionStart,
@@ -457,7 +458,7 @@ mod tests {
                 continue;
             }
             assert_eq!(chain.runs[0].error, None, "{:?}", chain.runs[0]);
-            tokio::time::sleep(Duration::from_secs(3)).await;
+            tokio::time::sleep(Duration::from_millis(1700)).await;
             assert!(
                 !temp.path().join("flag.txt").exists(),
                 "a leftover child survived the gate"
@@ -540,7 +541,7 @@ sleep 1
         assert_eq!(chain.runs.len(), 1);
         assert_eq!(live(), 0);
         // The script's own sleeps determine when a survivor would write `flag.txt`: 1 s in the gate and 2 s in the detached child.
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        tokio::time::sleep(Duration::from_millis(2200)).await;
         assert!(
             !temp.path().join("flag.txt").exists(),
             "a descendant of the gate survived"

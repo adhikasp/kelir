@@ -988,14 +988,6 @@ mod tests {
         let listener = bind(&dir, id).unwrap();
         let (tx, mut rx) = mpsc::unbounded_channel::<Incoming>();
         let _served = serve(&dir, id, listener, trust, tx);
-        let seen = tokio::spawn(async move {
-            // Nothing should ever arrive; the test ends the task.
-            tokio::time::timeout(Duration::from_secs(2), rx.recv())
-                .await
-                .ok()
-                .flatten()
-                .map(|incoming| incoming.request.verb)
-        });
 
         for request in [
             Request::new("say", json!({"text": "hi"}), "ctl"),
@@ -1009,7 +1001,9 @@ mod tests {
             assert!(error.contains("refused"), "{error}");
             assert!(!error.contains("a-token-from-another-session"));
         }
-        assert_eq!(seen.await.unwrap(), None, "the session saw the request");
+        // A request is handed to the session before it is answered, so one that
+        // got through would be here by now.
+        assert!(rx.try_recv().is_err(), "the session saw a request");
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 

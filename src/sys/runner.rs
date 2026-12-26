@@ -651,7 +651,8 @@ mod tests {
         let finished = run(spec).await.unwrap();
         assert!(finished.timed_out, "the child did not time out");
         assert!(started.elapsed() < Duration::from_secs(10));
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // Killed at 0.4 s; a survivor would write 2 s after the start.
+        tokio::time::sleep(Duration::from_millis(2200)).await;
         assert!(!flag.exists(), "the child's tree outlived its timeout");
     }
 }

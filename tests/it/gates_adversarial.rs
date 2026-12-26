@@ -655,7 +655,7 @@ async fn a_gate_that_sends_a_verb_to_its_own_session_cannot_deadlock_it() {
         .kelir(
             &mock.base_url(),
             &["run", "--json", "go"],
-            &[("KELIR_TEST_GATE_TIMEOUT_MS", "4000")],
+            &[("KELIR_TEST_GATE_TIMEOUT_MS", "2500")],
         )
         .await;
     assert_eq!(out.code, 0, "{}", out.stderr);

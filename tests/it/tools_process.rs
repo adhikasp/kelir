@@ -204,7 +204,7 @@ async fn b2_a_promoted_exec_tree_survives_a_killed_session_and_cancel_takes_it()
     let mut live = LiveSession::start(
         &mock,
         &["run", "--keep", "--json", "go"],
-        "promote_after = 3\n",
+        "promote_after = 1\n",
     )
     .await;
     let settled = live.wait_for("call_settled").await;
@@ -370,7 +370,7 @@ async fn b6_neither_a_bg_run_in_a_call_nor_a_promoted_call_holds_the_pipe() {
         Reply::Sse(sse(&text_turn("done", 0))),
     ])
     .await;
-    let sandbox = Sandbox::new("promote_after = 2\n");
+    let sandbox = Sandbox::new("promote_after = 1\n");
     let started = Instant::now();
     let run = sandbox
         .kelir(&mock.base_url(), &["run", "--json", "go"], &[])
@@ -398,7 +398,7 @@ async fn b7_a_lost_promoted_job_can_still_be_cancelled() {
     let mut live = LiveSession::start(
         &mock,
         &["run", "--keep", "--json", "go"],
-        "promote_after = 3\n",
+        "promote_after = 1\n",
     )
     .await;
     let settled = live.wait_for("call_settled").await;

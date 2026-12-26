@@ -159,7 +159,7 @@ async fn r16_a_torn_or_deleted_status_mid_job_does_not_break_the_session() {
         Reply::Sse(sse(&tool_turn(
             "call_t",
             "bash",
-            &json!({"command": "sleep 3; echo survived"}),
+            &json!({"command": hold_then("echo survived")}),
         ))),
         Reply::Sse(sse(&text_turn("waiting", 0))),
         Reply::Sse(sse(&text_turn("saw it finish", 0))),
@@ -186,7 +186,8 @@ async fn r16_a_torn_or_deleted_status_mid_job_does_not_break_the_session() {
     tokio::time::sleep(Duration::from_millis(500)).await;
     std::fs::remove_file(&status_file).unwrap();
     tokio::time::sleep(Duration::from_millis(500)).await;
-    // The job finishes on its own and writes the file again.
+    // The job finishes and writes the file again.
+    live.release();
     let wake = live.wait_for("call_settled").await;
     assert_eq!(wake["exit_code"], 0, "{wake}");
     let user = live.wait_for("user").await;

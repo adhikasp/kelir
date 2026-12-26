@@ -139,15 +139,24 @@ struct Live {
     _tree: Tree,
 }
 
-/// A session whose first step sleeps 1 s in `bash`, so the test can edit
-/// something before the next boundary; then `tail` more replies.
+impl Live {
+    /// Let the held first step finish. The call runs in the session's `--cwd`,
+    /// which is not the process's own directory.
+    fn release(&self) {
+        write(&self.repo.join("kelir-release"), "go");
+    }
+}
+
+/// A session whose first step is held in `bash` until the test calls
+/// [`Live::release`], so it can edit something before the next boundary; then
+/// the `script` replies.
 async fn live_with(tree: Tree, cwd: PathBuf, mut script: Vec<Reply>, extra_args: &[&str]) -> Live {
     script.insert(
         0,
         Reply::Sse(sse(&tool_turn(
             "call_wait",
             "bash",
-            &json!({"command": "sleep 1"}),
+            &json!({"command": HOLD}),
         ))),
     );
     let mock = Mock::start(script).await;
@@ -183,6 +192,7 @@ async fn cache_prefix_only_grows_across_two_source_changes() {
     .await;
     t.live.wait_for("call_started").await;
     write(&t.repo.join("AGENTS.md"), "V2");
+    t.release();
     t.live.wait_for("turn_ended").await;
     write(
         &t.repo.join(".claude/skills/sift/SKILL.md"),
@@ -220,6 +230,7 @@ async fn a_skill_added_by_path_is_announced_once() {
         &[],
     )
     .await;
+    t.release();
     t.live.wait_for("turn_ended").await;
     let path = extra.to_string_lossy().to_string();
     let answer = t
@@ -255,6 +266,7 @@ async fn a_resume_does_not_repeat_a_source_the_log_already_has() {
     .await;
     first.live.wait_for("call_started").await;
     write(&repo.join("AGENTS.md"), "EDITED");
+    first.release();
     first.live.wait_for("turn_ended").await;
     assert_eq!(of_type(&first.live.log(), "source").len(), 1);
     let id = first.live.id.clone();
@@ -300,6 +312,7 @@ async fn a_file_named_embedded_is_not_mistaken_for_the_base_prompt() {
         &t.live.cwd.join("embedded"),
         "notes about the embedded firmware",
     );
+    t.release();
     t.live.wait_for("turn_ended").await;
     let log = t.live.log();
     let sources = of_type(&log, "source");
@@ -330,6 +343,7 @@ async fn a_skill_named_like_a_markdown_file_stays_a_skill() {
         &repo.join(".claude/skills/notes.md/SKILL.md"),
         skill("notes.md").replace("body of", "EDITED body of"),
     );
+    t.release();
     let source = t.live.wait_for("source").await;
     assert_eq!(source["kind"], "skill", "{source}");
     let _ = t.live.end().await;
@@ -351,6 +365,7 @@ async fn a_resume_keeps_a_system_prompt_that_was_spilled_to_a_blob() {
         &[],
     )
     .await;
+    first.release();
     first.live.wait_for("turn_ended").await;
     let started = first
         .live

@@ -45,6 +45,11 @@ impl Project {
         self.cwd.to_string_lossy().to_string()
     }
 
+    /// Let a call held by [`HOLD`] finish: it runs in the project directory.
+    fn release(&self) {
+        std::fs::write(self.cwd.join("kelir-release"), "go").unwrap();
+    }
+
     fn memory(&self) -> PathBuf {
         let dir = self.cwd.join("notes");
         std::fs::create_dir_all(&dir).unwrap();
@@ -139,7 +144,7 @@ async fn memory_is_frozen_into_the_system_and_changes_arrive_at_the_tail() {
         Reply::Sse(sse(&tool_turn(
             "call_wait",
             "bash",
-            &json!({"command": "sleep 1"}),
+            &json!({"command": HOLD}),
         ))),
         Reply::Sse(sse(&text_turn("done", 0))),
     ])
@@ -154,6 +159,7 @@ async fn memory_is_frozen_into_the_system_and_changes_arrive_at_the_tail() {
     live.wait_for("call_started").await;
     std::fs::write(notes.join("a.md"), "NOTE-A-EDITED").unwrap();
     std::fs::write(notes.join("b.md"), "NOTE-B-NEW").unwrap();
+    project.release();
     live.wait_for("turn_ended").await;
     let log = live.log();
     let started = of_type(&log, "session_started")[0];
@@ -201,12 +207,12 @@ async fn a_deleted_memory_note_is_told_to_the_model_once() {
         Reply::Sse(sse(&tool_turn(
             "call_wait",
             "bash",
-            &json!({"command": "sleep 1"}),
+            &json!({"command": HOLD}),
         ))),
         Reply::Sse(sse(&tool_turn(
             "call_wait2",
             "bash",
-            &json!({"command": "sleep 1"}),
+            &json!({"command": HOLD}),
         ))),
         Reply::Sse(sse(&text_turn("done", 0))),
     ])
@@ -224,6 +230,7 @@ async fn a_deleted_memory_note_is_told_to_the_model_once() {
     .await;
     live.wait_for("call_started").await;
     std::fs::remove_file(notes.join("a.md")).unwrap();
+    project.release();
     live.wait_for("turn_ended").await;
     let log = live.log();
     let deleted: Vec<&Value> = of_type(&log, "source")

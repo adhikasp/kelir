@@ -223,7 +223,7 @@ async fn two_concurrent_calls_to_one_server() {
     let run = session_run(
         &files,
         &good("timeout = 30"),
-        "\"$KELIR_BIN\" mcp demo slow seconds=2 & \"$KELIR_BIN\" mcp demo slow seconds=2 & wait",
+        "\"$KELIR_BIN\" mcp demo slow seconds=0.5 & \"$KELIR_BIN\" mcp demo slow seconds=0.5 & wait",
     )
     .await;
     let took = started.elapsed();
@@ -241,7 +241,6 @@ async fn two_concurrent_calls_to_one_server() {
     assert_eq!(settled.len(), 2);
     assert_ne!(started_events[0]["id"], started_events[1]["id"]);
     assert!(settled.iter().all(|e| e["outcome"] == "ok"), "{settled:?}");
-    // Serial would be >= 4 s of sleeping plus two spawns; allow generous slack.
     eprintln!("concurrent wall time: {took:?}");
 }
 
