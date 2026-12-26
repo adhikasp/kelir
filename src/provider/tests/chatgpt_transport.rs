@@ -1,4 +1,9 @@
+use super::chat::ChatMessage;
+use super::plan::{Login, Plan};
+use super::settings::ProviderKind;
+use super::stream::Delta;
 use super::*;
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
 
@@ -40,8 +45,6 @@ async fn fixture(
         stream.write_all(response.as_bytes()).await.unwrap();
         String::from_utf8(data).unwrap()
     });
-    let mut cfg = config_template();
-    cfg.base_url = crate::provider::settings::CHATGPT_BASE_URL.into();
     let http = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
@@ -50,41 +53,25 @@ async fn fixture(
     (
         Client {
             http,
-            cfg,
-            chatgpt_account: Some("fixture".into()),
-            chatgpt_fixture: Some(ChatGptFixture {
+            wire: std::sync::Arc::new(Plan {
                 base,
-                token: FIXTURE_TOKEN.into(),
+                login: Login::Fixture(FIXTURE_TOKEN.into()),
+                effort: None,
             }),
+            kind: ProviderKind::ChatGpt,
+            base_url: crate::provider::settings::CHATGPT_BASE_URL.into(),
+            reasoning_field: None,
             session_id: "fixture-session".into(),
-            cache_ttl: None,
         },
         task,
     )
 }
 
-fn config_template() -> ProviderConfig {
-    use std::collections::BTreeMap;
-    ProviderConfig {
-        kind: ProviderKind::ChatGpt,
-        base_url: crate::provider::settings::CHATGPT_BASE_URL.into(),
-        key_env: None,
-        key: Some("never-used-other-credential".into()),
-        key_cmd: None,
-        refresh_cmd: None,
-        key_origin: None,
-        key_expires_at_ms: None,
-        key_header: None,
-        key_prefix: None,
-        extra_headers: BTreeMap::new(),
-        reasoning_field: None,
-        reasoning_effort: None,
-        reasoning_effort_explicit: false,
-        send_reasoning: false,
-        include_stream_usage: true,
-        session_header: None,
-        max_concurrent_requests: None,
-    }
+#[test]
+fn the_plan_token_is_only_ever_for_the_documented_host() {
+    let error = Plan::signed_in("https://example.com/v1", None).unwrap_err();
+    assert_eq!(error.message, "invalid ChatGPT plan endpoint");
+    assert!(!error.retryable);
 }
 
 fn events(values: &[Value]) -> String {

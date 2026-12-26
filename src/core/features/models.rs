@@ -312,9 +312,7 @@ impl Models {
             crate::provider::keys::resolve(&mut provider_cfg)?;
             provider_cfg
         };
-        let client = if provider == *cx.provider_name
-            && provider_cfg.kind == crate::config::ProviderKind::ChatGpt
-        {
+        let client = if provider == *cx.provider_name && cx.client.has_account() {
             // A model change must not silently rebind an open plan session to
             // another account after a separate login.
             cx.client.clone()

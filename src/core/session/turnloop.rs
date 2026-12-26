@@ -301,7 +301,7 @@ impl Session {
         let Some(field) = field else {
             return false;
         };
-        *request = request.without_field(field);
+        request.drop_field(field);
         self.provider.refused_fields.insert(field.to_string());
         *dropped = Some(field.to_string());
         true

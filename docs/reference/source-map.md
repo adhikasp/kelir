@@ -192,10 +192,14 @@ What a session can do. None of them knows the core.
 | `src/provider/body.rs` | a request body streamed from the log |
 | `src/provider/body/tests.rs` | tests of the request body |
 | `src/provider/chat.rs` | chat messages in the Chat Completions shape |
+| `src/provider/client.rs` | send a step and assemble its stream, whatever the protocol |
+| `src/provider/completions.rs` | the Chat Completions protocol: OpenRouter, OpenCode Go, local servers |
+| `src/provider/error.rs` | what a failed provider call means |
 | `src/provider/governor.rs` | the client-side per-provider concurrency cap |
 | `src/provider/keys.rs` | key sources and their precedence |
-| `src/provider/mod.rs` | API client for Chat Completions and ChatGPT plan Responses |
+| `src/provider/mod.rs` | the provider layer's public names and request constants |
 | `src/provider/models.rs` | fetch provider model metadata |
+| `src/provider/plan.rs` | the ChatGPT plan: signed-in Responses calls and their refusals |
 | `src/provider/responses.rs` | ChatGPT plan Responses request and streaming adapter |
 | `src/provider/responses/policy.rs` | proved completion order |
 | `src/provider/retry.rs` | what to retry, backoff and the provider's own `Retry-After` |
@@ -212,6 +216,7 @@ What a session can do. None of them knows the core.
 | `src/provider/stream/policy.rs` | tool fragment routing |
 | `src/provider/tests/chatgpt_transport.rs` | authenticated Responses HTTP fixtures |
 | `src/provider/usage.rs` | the token tally and the status it answers |
+| `src/provider/wire.rs` | the interface each provider protocol implements |
 
 ## 2. Event log
 
