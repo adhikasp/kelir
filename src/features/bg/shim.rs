@@ -55,8 +55,7 @@ pub async fn shim_main(args: BgShimArgs) -> u8 {
 pub(super) async fn run_shim(args: BgShimArgs, ready: Option<Ready>) -> u8 {
     // `--dir` is the root (`calls/` or the global `bg/`); this job owns exactly one
     // directory below it. All of this shim's files go there and nowhere else.
-    let dir = args.dir.clone();
-    let job_dir = job_dir(&dir, &args.id);
+    let job_dir = job_dir(&args.dir, &args.id);
     if let Err(error) = std::fs::create_dir_all(&job_dir) {
         eprintln!(
             "kelir bg-shim: cannot create {}: {error}",
@@ -67,109 +66,123 @@ pub(super) async fn run_shim(args: BgShimArgs, ready: Option<Ready>) -> u8 {
     // A command that came as a file (it is too long for an argument list) is
     // read here, in the shim's own memory, and never put on a command line.
     let script = args.cmd_file.clone();
-    let args = match script.as_ref() {
-        Some(path) => match std::fs::read_to_string(path) {
-            Ok(text) => BgShimArgs { cmd: text, ..args },
-            Err(error) => {
-                eprintln!("kelir bg-shim: cannot read {}: {error}", path.display());
-                return 1;
-            }
-        },
+    let args = match script
+        .as_ref()
+        .map(|path| (path, std::fs::read_to_string(path)))
+    {
+        Some((_, Ok(cmd))) => BgShimArgs { cmd, ..args },
+        Some((path, Err(error))) => {
+            eprintln!("kelir bg-shim: cannot read {}: {error}", path.display());
+            return 1;
+        }
         None => args,
     };
-    let mut status = Status::new(&args.id, &args.kind, &args.cmd, &args.out);
-    status.call = args.call.clone();
-    status.job = args.job.clone();
-    // The shim reads *its own* start time from the OS, in this process: a reader in another process
-    // compares that exact value with what the OS says about the pid before it signals anything, which is
-    status.shim_started = crate::sys::proc::start_time_text(std::process::id());
-
-    // The Job Object: for a call the session created it and the shim only opens it (so the tree is in the
-    // call's job before the command runs); for a `kelir bg run` job the shim creates it.
-    #[cfg(windows)]
-    let job = {
-        let Some(name) = args.job.clone() else {
-            fail(&dir, &status, "no job object name was given");
-            return 1;
-        };
-        // A job the shim creates must outlive everything: no kill-on-close.
-        let job = crate::sys::proc::win::Job::open(&name)
-            .or_else(|| crate::sys::proc::win::Job::create_named(&name, false));
-        match job {
-            Some(job) => Some(job),
-            None => {
-                fail(&dir, &status, "cannot create or open the call's job object");
-                return 1;
-            }
-        }
+    let mut shim = Shim::new(args);
+    let started = match shim.prepare(script.as_deref(), &job_dir) {
+        Ok(prepared) => shim.start(prepared, ready).await,
+        Err(error) => Err(error),
     };
-
-    let (out_file, out_for_err) = match output_handles(&args.out) {
-        Ok(handles) => handles,
+    match started {
+        Ok(child) => shim.watch(child).await,
         Err(error) => {
-            fail(
-                &dir,
-                &status,
-                &format!("cannot create the output file: {error}"),
-            );
-            return 1;
-        }
-    };
-    if args.shell.is_empty() {
-        fail(&dir, &status, "no shell was given");
-        return 1;
-    }
-    let argv: Vec<String> = std::iter::once(args.shell.clone())
-        .chain(args.shell_args.iter().cloned())
-        .collect();
-    // A long command is written to a file and handed to the shell by name: a command line past ~8 KB is
-    // silently cut on Windows (`shellcmd`), and the cut looks like success.
-    let script_dir = args
-        .out
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| job_dir.to_path_buf());
-    // `job_dir` is the per-call directory (the Windows-only `Job` handle below is a different
-    // binding and deliberately not cloned: the handle owns kill-on-close and must have one owner).
-    // A caller that already wrote the script (the bash call, which had to keep the shim's own
-    // argv short) decided it; otherwise the shim decides from the command and the shell.
-    let shell_input = match &script {
-        Some(path) => match crate::sys::shell::script_input(path, &args.shell_args) {
-            Ok(input) => input,
-            Err(error) => {
-                fail(&dir, &status, &error);
-                return 1;
-            }
-        },
-        None => match crate::sys::shell::input(&args.cmd, &args.shell_args, &script_dir, "") {
-            Ok(input) => input,
-            Err(error) => {
-                fail(&dir, &status, &error);
-                return 1;
-            }
-        },
-    };
-    let mut program_args = Vec::new();
-    match &shell_input {
-        crate::sys::shell::ShellInput::Argument(cmd) => {
-            program_args.extend_from_slice(&argv[1..]);
-            program_args.push(cmd.clone());
-        }
-        crate::sys::shell::ShellInput::Script { path, keep_switch } => {
-            // The switch is kept for a shell that needs one even with a file (`cmd.exe /C <script>`, `pwsh -File
-            // <script>`): dropping `/C` starts an interactive cmd.exe, which runs nothing and exits 0.
-            let rest =
-                crate::sys::shell::script_args(&args.shell_args, keep_switch.as_deref(), path);
-            program_args.extend(rest);
-            // A reader of the status file (and the model, in a `bg` report) gets a reference, never a 40 KB
-            // command; `cmd.sh` has the bytes.
-            status.cmd = crate::util::truncate_chars(args.cmd.trim(), 300);
-            status.cmd_path = Some(path_string(path));
+            fail(&shim.args.dir, &shim.status, &error);
+            1
         }
     }
-    // A bash call's children must find `kelir bg` and their own call id. A session job's
-    // root is `<session>/calls/`; a session-less job gets the dir explicitly from its launcher.
-    let environment = |command: &mut tokio::process::Command| {
+}
+
+/// One job: what was asked, what its status file says, and the handle that holds its tree.
+struct Shim {
+    args: BgShimArgs,
+    status: Status,
+    /// For a call the session created the job object and the shim only opens it (so the tree is in the
+    /// call's job before the command runs); for a `kelir bg run` job the shim creates it. The handle
+    /// has one owner: this.
+    #[cfg(windows)]
+    job: Option<crate::sys::proc::win::Job>,
+}
+
+/// A command that is ready to start.
+struct Prepared {
+    argv0: String,
+    args: Vec<String>,
+    stdout: std::fs::File,
+    stderr: std::fs::File,
+}
+
+impl Shim {
+    fn new(args: BgShimArgs) -> Self {
+        let mut status = Status::new(&args.id, &args.kind, &args.cmd, &args.out);
+        status.call = args.call.clone();
+        status.job = args.job.clone();
+        // The shim reads *its own* start time from the OS, in this process: a reader in another process
+        // compares that exact value with what the OS says about the pid before it signals anything.
+        status.shim_started = crate::sys::proc::start_time_text(std::process::id());
+        Self {
+            args,
+            status,
+            #[cfg(windows)]
+            job: None,
+        }
+    }
+
+    /// Everything that can fail before a process exists: the job object, the output file, the script.
+    fn prepare(&mut self, script: Option<&Path>, job_dir: &Path) -> Result<Prepared, String> {
+        let args = &self.args;
+        #[cfg(windows)]
+        {
+            use crate::sys::proc::win::Job;
+            let name = args.job.as_deref().ok_or("no job object name was given")?;
+            // A job the shim creates must outlive everything: no kill-on-close.
+            let job = Job::open(name).or_else(|| Job::create_named(name, false));
+            self.job = Some(job.ok_or("cannot create or open the call's job object")?);
+        }
+        let (stdout, stderr) = output_handles(&args.out)
+            .map_err(|error| format!("cannot create the output file: {error}"))?;
+        if args.shell.is_empty() {
+            return Err("no shell was given".into());
+        }
+        // A long command is written to a file and handed to the shell by name: a command line past ~8 KB
+        // is silently cut on Windows (`shellcmd`), and the cut looks like success. A caller that already
+        // wrote the script (the bash call, which had to keep the shim's own argv short) decided it.
+        let input = match script {
+            Some(path) => crate::sys::shell::script_input(path, &args.shell_args)?,
+            None => {
+                let dir = args.out.parent().unwrap_or(job_dir);
+                crate::sys::shell::input(&args.cmd, &args.shell_args, dir, "")?
+            }
+        };
+        let shell_args = match &input {
+            crate::sys::shell::ShellInput::Argument(cmd) => {
+                let mut shell_args = args.shell_args.clone();
+                shell_args.push(cmd.clone());
+                shell_args
+            }
+            crate::sys::shell::ShellInput::Script { path, keep_switch } => {
+                // A reader of the status file (and the model, in a `bg` report) gets a reference, never
+                // a 40 KB command; `cmd.sh` has the bytes.
+                self.status.cmd = crate::util::truncate_chars(args.cmd.trim(), 300);
+                self.status.cmd_path = Some(path_string(path));
+                // The switch is kept for a shell that needs one even with a file (`cmd.exe /C <script>`,
+                // `pwsh -File <script>`): dropping `/C` starts an interactive cmd.exe, which runs nothing
+                // and exits 0.
+                crate::sys::shell::script_args(&args.shell_args, keep_switch.as_deref(), path)
+            }
+        };
+        Ok(Prepared {
+            argv0: args.shell.clone(),
+            args: shell_args,
+            stdout,
+            stderr,
+        })
+    }
+
+    /// A bash call's children must find `kelir bg` and their own call id. `KELIR_TOKEN` is not copied
+    /// here: the command inherits it from the shim's own environment, so the token is never in an argv
+    /// and never written to a status file.
+    fn environment(&self, command: &mut tokio::process::Command) {
+        let args = &self.args;
+        // A session job's root is `<session>/calls/`; a session-less job gets the dir from its launcher.
         if let Some(session_dir) = args.session_dir.as_deref().or_else(|| args.dir.parent()) {
             command.env("KELIR_SESSION_DIR", session_dir);
         }
@@ -189,147 +202,161 @@ pub(super) async fn run_shim(args: BgShimArgs, ready: Option<Ready>) -> u8 {
         if let Some(sock) = &args.sock {
             command.env("KELIR_SOCK", sock);
         }
-    };
-    // A process already waiting in its scope only has to be told what to run.
-    let started = match ready {
-        Some(ready) => {
-            let mut command = crate::sys::runner::tokio_command(&argv[0]);
-            command.args(&program_args);
-            environment(&mut command);
-            ready.start(command.as_std(), &args.out).await
-        }
-        None => None,
-    };
-    // On Linux with a user systemd manager this puts just the command tree in a
-    // transient memory-limited scope; systemd-oomd then kills that scope and not
-    // the whole `app.slice`, while the shim stays alive to write the status.
-    let (program, program_args) = crate::sys::scope::wrap(argv[0].clone(), program_args);
-    let mut command = crate::sys::runner::tokio_command(&program);
-    command.args(&program_args);
-    command
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::from(out_file))
-        .stderr(std::process::Stdio::from(out_for_err));
-    environment(&mut command);
-    // `KELIR_TOKEN` is not copied here: the shim was started with it in its own environment and the
-    // command inherits that environment, so the token is never in an argv and never written to a status
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt as _;
-        command.as_std_mut().creation_flags(
-            crate::sys::proc::win::CREATE_SUSPENDED
-                | crate::sys::proc::win::CREATE_NEW_PROCESS_GROUP,
-        );
     }
-    let spawned = match started {
-        Some(child) => Ok(child),
-        None => command.spawn(),
-    };
-    let mut child = match spawned {
-        Ok(child) => child,
-        Err(error) => {
-            fail(&dir, &status, &format!("cannot start {}: {error}", argv[0]));
-            return 1;
+
+    /// Start the command, take hold of its tree, and write the first status.
+    async fn start(
+        &mut self,
+        prepared: Prepared,
+        ready: Option<Ready>,
+    ) -> Result<tokio::process::Child, String> {
+        let Prepared {
+            argv0,
+            args,
+            stdout,
+            stderr,
+        } = prepared;
+        // A process already waiting in its scope only has to be told what to run.
+        let started = match ready {
+            Some(ready) => {
+                let mut command = crate::sys::runner::tokio_command(&argv0);
+                command.args(&args);
+                self.environment(&mut command);
+                ready.start(command.as_std(), &self.args.out).await
+            }
+            None => None,
+        };
+        let child = match started {
+            Some(child) => child,
+            None => {
+                // On Linux with a user systemd manager this puts just the command tree in a
+                // transient memory-limited scope; systemd-oomd then kills that scope and not
+                // the whole `app.slice`, while the shim stays alive to write the status.
+                let (program, args) = crate::sys::scope::wrap(argv0.clone(), args);
+                let mut command = crate::sys::runner::tokio_command(&program);
+                command
+                    .args(&args)
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::from(stdout))
+                    .stderr(std::process::Stdio::from(stderr));
+                self.environment(&mut command);
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt as _;
+                    command.as_std_mut().creation_flags(
+                        crate::sys::proc::win::CREATE_SUSPENDED
+                            | crate::sys::proc::win::CREATE_NEW_PROCESS_GROUP,
+                    );
+                }
+                command
+                    .spawn()
+                    .map_err(|error| format!("cannot start {argv0}: {error}"))?
+            }
+        };
+        let pid = child.id().ok_or("the command started without a pid")?;
+        #[cfg(windows)]
+        self.hold(pid)?;
+        self.status.pid = Some(pid);
+        // The command's own start time, read here once: `cancel` uses it to prove that the pid it walks a
+        // lost job's tree from is the command, not its recycled pid.
+        self.status.pid_started = crate::sys::proc::start_time_text(pid);
+        self.write_status();
+        // Tell the session about a new job instead of letting it notice the file on its next poll. The
+        // token comes from the environment, as for every child.
+        if let Some(sock) = self.args.sock.as_deref()
+            && self.args.kind == KIND_JOB
+        {
+            let _ = tokio::time::timeout(Duration::from_secs(3), notify(&self.status, sock)).await;
         }
-    };
-    let Some(pid) = child.id() else {
-        fail(&dir, &status, "the command started without a pid");
-        return 1;
-    };
+        Ok(child)
+    }
+
+    /// Put the suspended command in its job object, then let it run.
     #[cfg(windows)]
-    if let Some(job) = &job {
-        let assigned = job
-            .assign(pid)
-            .and_then(|()| crate::sys::proc::win::resume(pid).map_err(|error| error.to_string()));
-        if let Err(error) = assigned {
-            // A call outside its job cannot be stopped: refuse to run it.
-            crate::sys::proc::win::terminate(pid);
-            fail(
-                &dir,
-                &status,
-                &format!("cannot control the command's tree: {error}"),
-            );
-            return 1;
+    fn hold(&self, pid: u32) -> Result<(), String> {
+        let Some(job) = &self.job else {
+            return Err("the job object is gone".into());
+        };
+        job.assign(pid)
+            .and_then(|()| crate::sys::proc::win::resume(pid).map_err(|error| error.to_string()))
+            .map_err(|error| {
+                // A call outside its job cannot be stopped: refuse to run it.
+                crate::sys::proc::win::terminate(pid);
+                format!("cannot control the command's tree: {error}")
+            })?;
+        if self.args.kind == KIND_JOB {
+            self.lend(pid);
         }
-        // A `kelir bg run` job outlives everything by definition: let the command hold the job handle too, so
-        // the job's name survives the shim and `cancel` can still open it after the shim is killed,
-        if args.kind == KIND_JOB
+        Ok(())
+    }
+
+    /// Let the command hold the job handle too, so the job's name survives this shim: a job whose shim
+    /// was killed is only reachable by name, and the name dies with its last handle.
+    #[cfg(windows)]
+    fn lend(&self, pid: u32) {
+        if let Some(job) = &self.job
             && let Err(error) = job.lend_to(pid)
         {
             eprintln!("kelir bg-shim: {error}");
         }
     }
-    status.pid = Some(pid);
-    // The command's own start time, read here once: `cancel` uses it to prove that the pid it walks a lost
-    // job's tree from is the command, not its recycled pid.
-    status.pid_started = crate::sys::proc::start_time_text(pid);
-    if let Err(error) = status.write(&status_path(&dir, &args.id)) {
-        eprintln!("kelir bg-shim: cannot write the status file: {error}");
-    }
-    // noticing the file on its next poll. The token comes from the environment, as for every child.
-    if let Some(sock) = args.sock.as_deref()
-        && args.kind == KIND_JOB
-    {
-        let _ = tokio::time::timeout(Duration::from_secs(3), notify(&status, sock)).await;
+
+    fn write_status(&self) {
+        if let Err(error) = self
+            .status
+            .write(&status_path(&self.args.dir, &self.args.id))
+        {
+            eprintln!("kelir bg-shim: cannot write the status file: {error}");
+        }
     }
 
-    // The owner watch: a session that dies without promoting this call must not leave the tree
-    // behind. Promotion sets the marker and the shim keeps running on its own.
-    let owner = Owner::new(args.owner);
-    let mut promoted = false;
-    let status_file = status_path(&dir, &args.id);
-    let marker = promote_path(&dir, &args.id);
-    loop {
-        if let Ok(Some(exit)) = child.try_wait() {
-            status.state = STATE_EXITED.into();
-            status.exit_code = exit_code(&exit);
-            status.finished = Some(crate::log::event::now_ts());
-            if let Err(error) = status.write(&status_file) {
-                eprintln!("kelir bg-shim: cannot write the status file: {error}");
+    /// Stay until the command exits. A session that dies without promoting this call must not leave the
+    /// tree behind; promotion sets the marker and the shim keeps running on its own.
+    async fn watch(&mut self, mut child: tokio::process::Child) -> u8 {
+        let owner = Owner::new(self.args.owner);
+        let marker = promote_path(&self.args.dir, &self.args.id);
+        loop {
+            if let Ok(Some(exit)) = child.try_wait() {
+                self.status.state = STATE_EXITED.into();
+                self.status.exit_code = exit_code(&exit);
+                self.status.finished = Some(crate::log::event::now_ts());
+                self.write_status();
+                // The session waits for this pipe to close: it need not look at the file on a timer.
+                #[cfg(unix)]
+                close_stdout();
+                if !self.status.promoted {
+                    // The command is gone, but it may have left a child behind (`cmd &`).
+                    linger(&owner);
+                }
+                return 0;
             }
-            // The session waits for this pipe to close: it need not look at the file on a timer.
-            #[cfg(unix)]
-            close_stdout();
-            if !promoted {
-                // The command is gone, but it may have left a child behind (`cmd &`).
-                linger(&owner);
+            if !self.status.promoted && marker.exists() {
+                // The marker is only meaningful before the session dies; recording
+                // it in the status is the acknowledgement promotion waits for.
+                self.status.promoted = true;
+                self.write_status();
+                #[cfg(windows)]
+                if let Some(pid) = self.status.pid {
+                    self.lend(pid);
+                }
             }
-            return 0;
-        }
-        if !promoted && marker.exists() {
-            promoted = true;
-            status.promoted = true;
-            // The marker is only meaningful before the session dies; recording
-            // it in the status is the acknowledgement promotion waits for.
-            if let Err(error) = status.write(&status_file) {
-                eprintln!("kelir bg-shim: cannot write the status file: {error}");
+            if !self.status.promoted && owner.gone() {
+                // The session that owns this call is gone and never promoted it: take the tree down, as
+                // the session would have. The status goes first, because on Unix the kill includes this
+                // process.
+                self.status.state = STATE_CANCELLED.into();
+                self.status.finished = Some(crate::log::event::now_ts());
+                self.status.error = Some("the session exited".into());
+                self.write_status();
+                kill_tree(std::process::id(), &self.args.job);
+                return 1;
             }
-            // The tree is ours now. Let the command hold the job handle so the job's name outlives this
-            // shim: a lost job is only reachable by name, and the name dies with its last handle.
-            #[cfg(windows)]
-            if let Some(job) = &job
-                && let Err(error) = job.lend_to(pid)
-            {
-                eprintln!("kelir bg-shim: {error}");
+            // Wake on exit without waiting a full poll. Tokio caches the exit
+            // status for try_wait above. Keep polling for promotion and owner death.
+            tokio::select! {
+                Ok(_) = child.wait() => {}
+                _ = tokio::time::sleep(POLL) => {}
             }
-            #[cfg(not(windows))]
-            let _ = pid;
-        }
-        if !promoted && owner.gone() {
-            // The session that owns this call is gone and never promoted it: take the tree down, as the
-            // session would have. The status goes first, because on Unix the kill includes this process.
-            status.state = STATE_CANCELLED.into();
-            status.finished = Some(crate::log::event::now_ts());
-            status.error = Some("the session exited".into());
-            let _ = status.write(&status_file);
-            kill_tree(std::process::id(), &args.job);
-            return 1;
-        }
-        // Wake on exit without waiting a full poll. Tokio caches the exit
-        // status for try_wait above. Keep polling for promotion and owner death.
-        tokio::select! {
-            Ok(_) = child.wait() => {}
-            _ = tokio::time::sleep(POLL) => {}
         }
     }
 }

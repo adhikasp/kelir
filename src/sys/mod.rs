@@ -10,3 +10,4 @@ pub mod runner;
 pub mod scope;
 pub mod shell;
 pub mod signals;
+pub mod sweep;

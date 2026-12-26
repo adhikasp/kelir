@@ -611,12 +611,13 @@ async fn the_session_process_is_not_dumpable_while_it_holds_job_keys() {
 #[cfg(unix)]
 #[test]
 fn a_configured_tool_child_has_no_controlling_terminal() {
-    let group = kelir::sys::proc::StdGroup::new().expect("group");
-    let mut command = std::process::Command::new("sh");
-    command
-        .args(["-c", "(: </dev/tty) 2>/dev/null && echo tty || echo none"])
-        .stdin(std::process::Stdio::null());
-    group.configure(&mut command);
-    let out = command.output().expect("run");
+    let out = kelir::sys::runner::run_blocking(kelir::sys::runner::Spec::new(
+        "sh",
+        [
+            "-c".to_string(),
+            "(: </dev/tty) 2>/dev/null && echo tty || echo none".to_string(),
+        ],
+    ))
+    .expect("run");
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "none");
 }

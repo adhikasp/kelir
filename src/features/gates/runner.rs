@@ -4,14 +4,11 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::config::{DRAIN, STDERR_TAIL};
+use super::config::STDERR_TAIL;
 use super::decision::split_answer;
-#[cfg(windows)]
-use super::limits::JOBS;
-use super::limits::{Slot, run_token};
+use super::limits::Slot;
 use super::*;
-#[cfg(windows)]
-use std::sync::atomic::Ordering;
+use crate::sys::runner::{self, Spec, Stdin};
 
 /// A built-in implemented in Rust. `run` is bounded by the gate timeout by the
 /// runner, just like an external gate.
@@ -322,7 +319,6 @@ impl Runner {
                 gate_args.append(&mut script_args);
             }
         }
-        let token = run_token();
         let mut extra: BTreeMap<String, String> = BTreeMap::new();
         extra.insert(
             "KELIR_SESSION_DIR".into(),
@@ -330,85 +326,27 @@ impl Runner {
         );
         extra.insert("KELIR_GATE_EVENT".into(), def.event.name().into());
         extra.insert("KELIR_GATE_NAME".into(), def.name.clone());
-        extra.insert(RUN_ENV.into(), token.clone());
         extra.extend(def.env.iter().map(|(k, v)| (k.clone(), v.clone())));
-        #[cfg(windows)]
-        let job_name = {
-            let n = JOBS.fetch_add(1, Ordering::SeqCst);
-            Some(crate::features::bg::job_name(
-                &self.session_id,
-                &format!("gate-{}-{n}", std::process::id()),
-            ))
-        };
-        #[cfg(not(windows))]
-        let job_name = None;
-        let spec = crate::sys::runner::Spec {
+        let finished = runner::run(Spec {
             cwd: Some(self.cwd.clone()),
-            env: crate::sys::runner::Env::Scrubbed { extra },
-            stdin: crate::sys::runner::Stdin::Bytes(stdin.as_bytes().to_vec()),
+            env: extra,
+            stdin: Stdin::Bytes(stdin.as_bytes().to_vec()),
             timeout: Some(self.timeout),
             output_cap: OUTPUT_MAX,
-            stderr_cap: 8 * 1024,
-            no_window: true,
-            job_name,
-            unix_guard: None,
-            ..crate::sys::runner::Spec::new(program, gate_args)
-        };
-        let (mut command, group) = crate::sys::runner::command(&spec)?;
-        let mut child = crate::sys::runner::start(&mut command, &group)?;
-        crate::sys::runner::feed_stdin(&spec, &mut child);
-        #[cfg(unix)]
-        let mut reaper = reap::Reaper::start(
-            child.id().ok_or("the gate exited at once")?,
-            &token,
-            self.timeout + Duration::from_secs(15),
-        );
-        let stdout = child.stdout.take().ok_or("no stdout pipe")?;
-        let stderr = child.stderr.take().ok_or("no stderr pipe")?;
-        let out_task = tokio::spawn(crate::sys::runner::read_capped(stdout, OUTPUT_MAX));
-        let err_task = tokio::spawn(crate::sys::runner::read_capped(stderr, 8 * 1024));
-
-        let limit = self.timeout;
-        let waited = tokio::time::timeout(limit, child.wait()).await;
-        // The tree dies with the gate whatever happened: a gate that left a
-        // background process behind leaves nothing.
-        group.kill();
-        // Whatever left the group (setsid, a double fork) goes too; the guard
-        // that would have done it for a killed session is retired.
-        #[cfg(unix)]
-        reaper.reap(false);
-        let status = match waited {
-            Ok(Ok(status)) => status,
-            Ok(Err(error)) => return Err(format!("cannot wait for the gate: {error}")),
-            Err(_) => {
-                let _ = tokio::time::timeout(DRAIN, child.wait()).await;
-                out_task.abort();
-                err_task.abort();
-                return Err(format!("timed out after {} ms", limit.as_millis()));
-            }
-        };
-        let (out, overflow) = out_task.await.unwrap_or_default();
-        let (err, _) = err_task.await.unwrap_or_default();
-        if !status.success() {
-            let tail = String::from_utf8_lossy(&err);
-            let tail = tail.trim();
-            let code = status
-                .code()
-                .map(|code| code.to_string())
-                .unwrap_or_else(|| "a signal".into());
-            return Err(if tail.is_empty() {
-                format!("exited with {code}")
-            } else {
-                format!(
-                    "exited with {code}: {}",
-                    crate::util::truncate_chars(&tail.replace(['\r', '\n'], " "), STDERR_TAIL)
-                )
-            });
+            sweep: true,
+            ..Spec::new(program, gate_args)
+        })
+        .await?;
+        if finished.timed_out {
+            return Err(format!("timed out after {} ms", self.timeout.as_millis()));
         }
-        if overflow {
+        if let Some(failure) = finished.failure(STDERR_TAIL) {
+            return Err(failure);
+        }
+        if finished.stdout_over {
             return Err(format!("output over {OUTPUT_MAX} bytes"));
         }
-        Ok(String::from_utf8_lossy(&out).into_owned())
+        Ok(String::from_utf8_lossy(&finished.stdout).into_owned())
     }
 }
 

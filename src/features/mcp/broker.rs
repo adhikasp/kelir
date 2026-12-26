@@ -6,7 +6,6 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
@@ -47,13 +46,11 @@ struct Inner {
     config_error: Option<String>,
     cwd: PathBuf,
     session_dir: PathBuf,
-    session_id: String,
     key: String,
     notify: Mutex<Option<mpsc::UnboundedSender<Notification>>>,
     /// Channel mode: when set, inbound notifications go straight to the
     /// headless driver instead of a session loop (which does not exist).
     channel_sink: Mutex<Option<mpsc::UnboundedSender<Notification>>>,
-    starts: AtomicU64,
 }
 
 #[derive(Clone)]
@@ -67,7 +64,6 @@ impl Broker {
         config_error: Option<String>,
         cwd: PathBuf,
         session_dir: PathBuf,
-        session_id: String,
     ) -> Broker {
         let servers = servers
             .into_iter()
@@ -86,11 +82,9 @@ impl Broker {
             config_error,
             cwd,
             session_dir,
-            session_id,
             key: ulid::Ulid::generate().to_string(),
             notify: Mutex::new(None),
             channel_sink: Mutex::new(None),
-            starts: AtomicU64::new(0),
         }))
     }
 
@@ -246,8 +240,6 @@ impl Broker {
         }
         slot.client = None;
         slot.tools = None;
-        let n = self.0.starts.fetch_add(1, Ordering::SeqCst);
-        let label = format!("kelir-mcp-{}-{name}-{n}", self.0.session_id);
         let notify = self
             .0
             .channel_sink
@@ -262,7 +254,7 @@ impl Broker {
         } else {
             None
         };
-        let started = Client::start(&entry.config, &self.0.cwd, &label, notify, capabilities).await;
+        let started = Client::start(&entry.config, &self.0.cwd, notify, capabilities).await;
         let client = match started {
             Ok(client) => Arc::new(client),
             Err(error) => {

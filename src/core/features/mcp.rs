@@ -421,7 +421,6 @@ mod tests {
             None,
             std::env::temp_dir(),
             std::env::temp_dir(),
-            "ses_test".into(),
         )
     }
 

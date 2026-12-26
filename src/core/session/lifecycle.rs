@@ -126,7 +126,6 @@ impl Session {
                         mcp_error,
                         prepared.cwd.clone(),
                         prepared.dir.clone(),
-                        prepared.id.clone(),
                     ),
                 )),
                 gates: Some(crate::core::features::gates::Gates::new()),

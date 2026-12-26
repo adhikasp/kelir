@@ -156,7 +156,7 @@ What a session can do. None of them knows the core.
 | `src/features/gates/builtin/timebox/judge.rs` | the timebox's one Decisions API call: the questions, reading an answer, and the provider request |
 | `src/features/gates/config.rs` | gate declarations and `[gates]` configuration |
 | `src/features/gates/decision.rs` | gate decision parsing |
-| `src/features/gates/limits.rs` | gate timeouts, process caps and the token sweep |
+| `src/features/gates/limits.rs` | the cap on gates running at once |
 | `src/features/gates/mod.rs` | gates: the only way a veto or nudge enters the core |
 | `src/features/gates/runner.rs` | running external gates at their boundaries |
 | `src/features/herdr/ctx.rs` | the one frozen herdr line in the system sources |
@@ -257,6 +257,7 @@ What a session can do. None of them knows the core.
 | `src/sys/runner.rs` | child process runner |
 | `src/sys/scope.rs` | Linux per-command systemd scope with memory limits |
 | `src/sys/shell.rs` | shell arguments and script files |
+| `src/sys/sweep.rs` | cleaning up what a finished or killed run left behind |
 | `src/sys/signals.rs` | Ctrl-C / SIGTERM as the session's own `stop` |
 
 ## 0. Shared helpers

@@ -172,7 +172,6 @@ fn test_session(model: &str) -> Session {
                     None,
                     std::env::temp_dir(),
                     std::env::temp_dir(),
-                    "ses_1".into(),
                 ),
             )),
             gates: Some(crate::core::features::gates::Gates::new()),

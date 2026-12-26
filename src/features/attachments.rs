@@ -651,15 +651,13 @@ fn run_bounded(program: &str, args: &[&str]) -> Option<Vec<u8>> {
     // The reader prints an image, never a credential: the scrubbed allow-list, plus the display
     // it has to reach (a clipboard read with no `DISPLAY` finds no clipboard).
     let spec = crate::sys::runner::Spec {
-        env: crate::sys::runner::Env::Scrubbed {
-            extra: crate::sys::runner::display_env(),
-        },
+        env: crate::sys::runner::display_env(),
         timeout: Some(CLIPBOARD_TIMEOUT),
         // Exactly the size a paste may weigh: one byte more and the read is refused, not stored.
         output_cap: MAX_BYTES as usize,
         ..crate::sys::runner::Spec::new(program, args.iter().map(ToString::to_string))
     };
-    let finished = crate::sys::runner::run_blocking(&spec).ok()?;
+    let finished = crate::sys::runner::run_blocking(spec).ok()?;
     let ok = finished.status.is_some_and(|status| status.success());
     (ok && !finished.stdout_over && !finished.stdout.is_empty()).then_some(finished.stdout)
 }

@@ -66,35 +66,14 @@ async fn run_one(
     }
     let spec = crate::sys::runner::Spec {
         cwd: Some(cwd.to_path_buf()),
-        env: crate::sys::runner::Env::Scrubbed {
-            extra: job_env
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect(),
-        },
+        env: job_env
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
         stdin: crate::sys::runner::Stdin::Null,
         timeout: Some(timeout()),
         output_cap: 0,
         stderr_cap: 4096,
-        no_window: true,
-        job_name: {
-            #[cfg(windows)]
-            {
-                Some(crate::features::bg::job_name(
-                    "notify",
-                    &format!(
-                        "{}-{}",
-                        std::process::id(),
-                        ulid::Ulid::generate().to_string().to_lowercase()
-                    ),
-                ))
-            }
-            #[cfg(not(windows))]
-            {
-                None
-            }
-        },
-        unix_guard: None,
         ..crate::sys::runner::Spec::new(program, hook_args)
     };
     let limit = timeout();
@@ -102,26 +81,10 @@ async fn run_one(
     if finished.timed_out {
         return Err(format!("timed out after {} ms", limit.as_millis()));
     }
-    let Some(status) = finished.status else {
-        return Err("it did not finish".into());
-    };
-    if status.success() {
-        return Ok(());
+    match finished.failure(STDERR_TAIL) {
+        Some(failure) => Err(failure),
+        None => Ok(()),
     }
-    let tail = String::from_utf8_lossy(&finished.stderr);
-    let tail = tail.trim().replace(['\r', '\n'], " ");
-    let code = status
-        .code()
-        .map(|code| code.to_string())
-        .unwrap_or_else(|| "a signal".into());
-    Err(if tail.is_empty() {
-        format!("exited with {code}")
-    } else {
-        format!(
-            "exited with {code}: {}",
-            crate::util::truncate_chars(&tail, STDERR_TAIL)
-        )
-    })
 }
 
 // ------------------------------------------------------------- notifications

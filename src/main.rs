@@ -210,7 +210,7 @@ fn run_now(cli: Cli) -> u8 {
         Some(Command::Docs(args)) => kelir::docs::cli(&args),
         #[cfg(unix)]
         Some(Command::GateGuard(args)) => {
-            kelir::features::gates::reap::guard_main(args.parent, args.group, &args.token, args.ttl)
+            kelir::sys::sweep::guard_main(args.parent, args.group, &args.token, args.ttl)
         }
         _ => misplaced(),
     }

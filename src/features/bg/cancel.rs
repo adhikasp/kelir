@@ -163,7 +163,7 @@ fn stop_lost(status: &Status) -> Result<String, String> {
     }
     // Then the command's own pid, proved by the start time the shim recorded: the job object's name died
     // with its last handle, but the tree is still there and its parent links say which processes it holds.
-    match status::pid_identity(status) {
+    match crate::ipc::job::pid_identity(status) {
         ShimIdentity::Same => {
             let killed = crate::sys::proc::terminate_tree(status.pid.unwrap_or(0));
             Ok(format!(

@@ -521,19 +521,10 @@ pub async fn spawn_host(handoff: &Handoff, stderr_to: &Path) -> Result<Host, Str
             command.stderr(std::process::Stdio::null());
         }
     }
-    #[cfg(windows)]
-    let group = crate::sys::runner::job(&format!("kelir-child-{}", handoff.child_id))?;
-    #[cfg(not(windows))]
-    let group = crate::sys::runner::job("")?;
+    let group = crate::sys::runner::job()?;
     let mut child = crate::sys::runner::start_with_group(&mut command, &group)
         .map_err(|error| format!("cannot start the child: {error}"))?;
-    let Some(pid) = child.id() else {
-        return Err("the child exited at once".into());
-    };
-    if let Err(error) = group.spawned(pid) {
-        let _ = child.kill().await;
-        return Err(error);
-    }
+    let pid = child.id().ok_or("the child exited at once")?;
     let mut stdin = child.stdin.take().ok_or("the child has no stdin")?;
     let mut line = serde_json::to_string(handoff)
         .map_err(|error| format!("cannot serialise the hand-off: {error}"))?;

@@ -89,12 +89,7 @@ impl OneShot {
             return Err(self.unknown(name));
         };
         self.starts += 1;
-        let label = format!(
-            "kelir-mcp-oneshot-{}-{name}-{}",
-            std::process::id(),
-            self.starts
-        );
-        let client = Client::start(&config, &self.cwd, &label, None, None)
+        let client = Client::start(&config, &self.cwd, None, None)
             .await
             .map_err(|error| {
                 Fail::new(EXIT_UNAVAILABLE, format!("kelir mcp: {}", error.message()))

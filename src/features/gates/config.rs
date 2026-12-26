@@ -16,9 +16,6 @@ pub const REASON_MAX: usize = 2000;
 /// How much of a crashed gate's stderr goes into the `error` field.
 pub(crate) const STDERR_TAIL: usize = 300;
 
-/// After the gate ended, how long its output pipes get to close.
-pub(crate) const DRAIN: Duration = Duration::from_secs(2);
-
 /// The gate timeout: [`TIMEOUT`], unless a test shortened it.
 pub fn timeout() -> Duration {
     crate::envs::var("KELIR_TEST_GATE_TIMEOUT_MS")
@@ -620,11 +617,6 @@ mod tests {
         assert!(!valid_name(""));
         assert!(!valid_name(&"x".repeat(65)));
         assert!(!valid_name("bad name"));
-        let token = run_token();
-        assert!(
-            token.contains('-') && !token.starts_with("fixed-"),
-            "{token}"
-        );
     }
 
     #[test]
