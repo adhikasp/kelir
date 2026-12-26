@@ -75,9 +75,6 @@ check requires exactly one row for every Rust file under src.
 | `src/log/fold.rs` | build context from the event log |
 | `src/log/fold/policy.rs` | summary supersession and image budgets |
 | `src/log/fold/policy_tests.rs` | summary and image budget tests |
-| `src/log/replay.rs` | recorded steps priced under another context policy |
-| `src/log/replay/policy.rs` | the replay policies and their command-line syntax |
-| `src/log/replay/tests.rs` | replay model and policy tests |
 | `src/log/resume.rs` | continuing a session from its log |
 | `src/log/resume/policy.rs` | verified recovery decisions |
 | `src/log/spill.rs` | excerpts of oversized output |
@@ -151,7 +148,7 @@ check requires exactly one row for every Rust file under src.
 | `src/features/children/mod.rs` | children: registry, caps and the hand-off to a child process |
 | `src/features/children/feature.rs` | the session side of the `child` verbs |
 | `src/features/children/ls_index.rs` | `ls-summary.json` row cache |
-| `src/features/children/cli.rs` | `kelir run --child`, `kelir brief`, `kelir kill`, `kelir ls` |
+| `src/features/children/cli.rs` | `kelir run --child`, `kelir kill`, `kelir ls` |
 | `src/features/children/ops.rs` | root registry operations and child settling |
 | `src/features/gates/mod.rs` | gates: the only way a veto or nudge enters the core |
 | `src/features/gates/feature.rs` | the gates feature: builds the runner from config and skills |
@@ -190,13 +187,10 @@ check requires exactly one row for every Rust file under src.
 |---|---|
 | `src/ipc/mod.rs` | the session socket: newline-delimited JSON (a named pipe on Windows) |
 | `src/ipc/ctl.rs` | `kelir ctl`: send one verb to a running session |
-| `src/ipc/peer.rs` | `kelir peer`: list live sessions and message one with attribution |
 | `src/ipc/attach.rs` | replay the event log through the TUI's row model |
 | `src/ipc/tail.rs` | bounded tail reader for `kelir attach` |
-| `src/ipc/observe.rs` | `kelir observe`: the next request, human- or `--raw`-readable |
 | `src/ipc/doctor.rs` | `kelir doctor`: provider, key and path diagnosis |
 | `src/ipc/models.rs` | `kelir models`: the providers' model lists with filters |
-| `src/ipc/replay.rs` | `kelir replay`: recorded sessions under other context policies |
 
 ## `src/tools/` — the native tool calls
 

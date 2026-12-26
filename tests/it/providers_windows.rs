@@ -1,4 +1,4 @@
-//! Reviewer probes for STEER-1 (provider model metadata, `docs/reviews/STEER-1-review.md`).
+//! Adversarial tests, from review.
 //!
 //! What the change promises: the compaction window comes from the provider's
 //! `GET /models`, the list is cached for a day and reused by the next start, a

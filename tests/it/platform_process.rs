@@ -468,7 +468,7 @@ async fn a_fifo_planted_as_the_final_sidecar_does_not_hang_the_session() {
 /// MAY read it with `ReadProcessMemory`. SPEC (`docs/SPEC.md`, "What this does not cover")
 /// explicitly treats same-user memory reads as inside the trust boundary: the DACL is best
 /// effort and the product makes no guarantee about it. The probe is kept, ignored, as the
-/// measurement behind `docs/reviews/steer7d-review.md` S2. It flips on the same commit
+/// measurement behind that review's finding S2. It flips on the same commit
 /// depending on whether the DACL was applied before the scan, so it cannot gate a build.
 #[cfg(windows)]
 #[tokio::test]

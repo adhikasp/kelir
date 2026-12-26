@@ -1,4 +1,4 @@
-//! Child keep-session and herdr lifecycle tests.
+//! Child keep-session, herdr, `ls` and `kill` tests.
 #![allow(clippy::pedantic, clippy::nursery)]
 
 use std::sync::Arc;
@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use super::children_tree::*;
 use crate::support::*;
 use crate::support::{CEILING, LiveSession, Mock, Reply};
+use serde_json::Value;
 
 #[tokio::test]
 async fn an_idle_keep_session_wakes_on_a_background_child() {
@@ -65,50 +66,6 @@ async fn an_idle_keep_session_wakes_on_a_background_child() {
         );
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
-    root.kill().await;
-}
-
-#[tokio::test]
-async fn ctl_brief_prints_the_answer_and_leaves_the_history_alone() {
-    let mock = Mock::start_routed(vec![], |request| {
-        Some(if is_brief(request) {
-            say("ctl brief answer")
-        } else {
-            say("hello")
-        })
-    })
-    .await;
-    let mut root = LiveSession::start(&mock, &["run", "--keep", "--json", "ROOT"], "").await;
-    // Wait for the first turn to end so the snapshot has an answer in it.
-    let started = Instant::now();
-    while !root.log().iter().any(|event| event["type"] == "turn_ended") {
-        assert!(started.elapsed() < CEILING);
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    let answer = root.ctl(&["brief", "BRIEFQ what did you say?"]).await;
-    assert_eq!(answer.code, 0, "{} {}", answer.stdout, answer.stderr);
-    assert!(
-        answer.stdout.contains("ctl brief answer"),
-        "{}",
-        answer.stdout
-    );
-    let log = root.log();
-    assert_eq!(
-        of_type(&log, "user").len(),
-        1,
-        "the question is not in the history"
-    );
-    assert_eq!(
-        calls_of(&log, "call_started", "child")[0]["info"]["name"],
-        "brief"
-    );
-    let verbs = of_type(&log, "verb");
-    assert!(verbs.iter().any(|verb| verb["name"] == "brief"));
-    // The brief asked about a finished conversation: its last message is the
-    // question, after the parent's own answer.
-    let brief: Vec<Recorded> = mock.requests().into_iter().filter(is_brief).collect();
-    let messages = brief[0].messages();
-    assert_eq!(messages[messages.len() - 2]["role"], "assistant");
     root.kill().await;
 }
 
@@ -180,4 +137,95 @@ async fn only_the_root_writes_the_herdr_status_and_a_long_answer_settles() {
         .find(|event| event["type"] == "call_settled" && event["id"] == "call_b")
         .unwrap();
     assert_eq!(call_b["bytes"].as_u64().unwrap() as usize, long.len() + 1);
+}
+
+#[tokio::test]
+async fn ls_shows_the_tree_and_kill_takes_a_subtree_but_only_from_above() {
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let held_gate = gate.clone();
+    let mock = Mock::start_routed(vec![], move |request| {
+        let task = task_of(request);
+        let results = tool_results(request).len();
+        Some(match (task.as_str(), results) {
+            ("ROOT", 0) => bash(
+                "call_main",
+                "for t in NESTK SIB ATTACK; do \"$KELIR_BIN\" run --child --background \"$t x\" >/dev/null; done; for i in $(seq 1 90); do \"$KELIR_BIN\" ls | grep -q 'SLEEP deep' && break; sleep 1; done; \
+                 \"$KELIR_BIN\" ls --json; \
+                 nk=$(\"$KELIR_BIN\" ls | grep NESTK | grep -o 'ses_[a-z0-9]*' | head -1); \
+                 \"$KELIR_BIN\" kill $nk; echo killrc=$?; sleep 2; \"$KELIR_BIN\" ls; for i in $(seq 1 90); do \"$KELIR_BIN\" ls | grep 'ATTACK x' | grep -q ' done ' && break; sleep 1; done",
+            ),
+            ("ROOT", _) => say("root done"),
+            (nest, 0) if nest.starts_with("NESTK") => bash(
+                "call_nest",
+                "\"$KELIR_BIN\" run --child --background \"SLEEP deep\" >/dev/null; sleep 40",
+            ),
+            (attack, 0) if attack.starts_with("ATTACK") => bash(
+                "call_attack",
+                "sleep 3; for s in $(\"$KELIR_BIN\" ls | grep -o 'ses_[a-z0-9]*' | sort -u); do out=$(\"$KELIR_BIN\" kill $s 2>&1); echo \"$s rc=$? $out\"; done",
+            ),
+            (attack, _) if attack.starts_with("ATTACK") => say("attack done"),
+            (other, _) if other.starts_with("SIB") || other.starts_with("SLEEP") => {
+                held(&held_gate)
+            }
+            _ => return None,
+        })
+    })
+    .await;
+    let family = Family::new("");
+    let out = family.run(&mock, "ROOT").await;
+    assert_eq!(out.code, 0, "stderr: {}", out.stderr);
+    let (root_id, root) = family.session_for("ROOT");
+    let text = result_of_call(&root, "call_main");
+
+    // `ls --json` is one line holding the tree: the root, with its children.
+    let json_line = text
+        .lines()
+        .find(|line| line.starts_with('['))
+        .expect("ls --json");
+    let tree: Value = serde_json::from_str(json_line).unwrap();
+    assert_eq!(tree[0]["id"], root_id.as_str());
+    let kids = tree[0]["children"].as_array().unwrap();
+    assert_eq!(kids.len(), 3, "{tree}");
+    assert!(
+        kids.iter()
+            .all(|kid| kid["depth"] == 1 && kid["kind"] == "child")
+    );
+    let nest = kids
+        .iter()
+        .find(|kid| kid["task"].as_str().unwrap().starts_with("NESTK"))
+        .unwrap();
+    assert_eq!(nest["children"][0]["depth"], 2);
+    for key in ["state", "model", "cache_hit_ratio", "task"] {
+        assert!(tree[0].get(key).is_some(), "missing {key}");
+    }
+
+    // Killing the nest stops it and the sleeper below it.
+    assert!(text.contains("killrc=0"), "{text}");
+    let settled = of_type(&root, "call_settled");
+    let killed: Vec<_> = settled
+        .iter()
+        .filter(|e| e["outcome"] == "killed")
+        .collect();
+    assert_eq!(killed.len(), 2, "{settled:?}");
+    let after = text.split("killrc=").nth(1).unwrap();
+    assert!(after.contains("killed"), "{after}");
+    assert!(after.contains("SIB x"), "{after}");
+
+    // A child can stop only what is below it: every try from ATTACK is refused.
+    let (attack_id, attack) = family.session_for("ATTACK");
+    let tries = result_of_call(&attack, "call_attack");
+    let lines: Vec<&str> = tries.lines().filter(|l| l.contains(" rc=")).collect();
+    assert!(lines.len() >= 4, "{tries}");
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.contains("rc=1") && line.contains("refused")),
+        "{tries}"
+    );
+    assert!(
+        lines.iter().any(|line| line.starts_with(&attack_id)),
+        "it tried itself too: {tries}"
+    );
+    gate.notify_waiters();
+    no_leftovers(&family).await;
 }

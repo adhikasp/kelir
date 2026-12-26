@@ -28,7 +28,7 @@ Unit tests, e2e against a scripted mock OpenAI-compatible server, and a live dri
 ## Constraints
 
 - Public repo: no personal data, hostnames, usernames, keys or private paths in any file, fixture or log. Keys come from the environment or a `key_cmd`.
-- Comments say what and why, never when; history lives in git, `docs/PROGRESS.md` and `docs/DEVIATIONS.md`.
+- Comments say what and why, never when; history lives in git and `docs/DEVIATIONS.md`.
 
 ## Workflow
 

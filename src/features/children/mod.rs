@@ -1,5 +1,5 @@
 //! Children as a CLI: the registry, the caps, the hand-off to a child process and the pieces of
-//! `kelir run --child`, `kelir brief`, `kelir ls` and `kelir kill` that do not need the session.
+//! `kelir run --child`, `kelir ls` and `kelir kill` that do not need the session.
 //! There is no spawn tool.
 //! A child is a `kelir` process the **session** starts on behalf of a `bash` call, so it lands in
 //! the session's process group (Unix) or Job Object (Windows) and dies with it.
@@ -29,7 +29,6 @@ pub const VERB: &str = "child";
 /// The `from` of a request a session sends to its own loop.
 pub const FROM_INTERNAL: &str = "child-internal";
 pub const KIND_CHILD: &str = "child";
-pub const KIND_BRIEF: &str = "brief";
 /// `kelir run --child` exit code for a start a cap refused.
 pub const EXIT_REFUSED: u8 = 3;
 /// How long a foreground `kelir run --child` waits for its answer.
@@ -495,9 +494,6 @@ pub struct Handoff {
     pub root: String,
     pub root_sock: String,
     pub root_token: String,
-    /// Brief: the session id whose provider cache the snapshot shares.
-    #[serde(default)]
-    pub cache_id: Option<String>,
 }
 
 impl std::fmt::Debug for Handoff {
@@ -607,119 +603,6 @@ pub fn parent_alive(handoff: &Handoff) -> bool {
     process_alive(handoff.parent_pid, handoff.parent_start_ms)
 }
 
-// ----------------------------------------------------------------- snapshot
-
-/// How many events of `events` a brief copies: everything before the first assistant message whose tool
-/// calls have not all settled (the call that is running `kelir brief` itself, and its siblings).
-pub fn snapshot_cut(events: &[LogEvent]) -> usize {
-    let settled: std::collections::HashSet<&str> = events
-        .iter()
-        .filter_map(|event| match &event.body {
-            EventBody::CallSettled(settle) if settle.kind == "tool" => Some(settle.id.as_str()),
-            _ => None,
-        })
-        .collect();
-    for (index, event) in events.iter().enumerate() {
-        if let EventBody::Assistant { tool_calls, .. } = &event.body
-            && tool_calls
-                .iter()
-                .any(|call| !settled.contains(call.id.as_str()))
-        {
-            return index;
-        }
-    }
-    events.len()
-}
-
-/// Index of the first event that is a brief's own: its question (the last `user` event from
-/// `brief`). Everything before it is the parent's copied log.
-pub fn own_start(events: &[LogEvent]) -> usize {
-    events
-        .iter()
-        .rposition(|event| matches!(&event.body, EventBody::User { from, .. } if from == "brief"))
-        .unwrap_or(usize::MAX)
-}
-
-/// Seed `dest` (a new session dir) with a by-value copy of `source`'s log up to the snapshot cut, made
-/// to read as the child's own: its `session_started` names the child, its parent and its depth.
-pub fn seed_snapshot(
-    source: &Path,
-    dest: &Path,
-    events: &[LogEvent],
-    session: &str,
-    parent: &str,
-    depth: u32,
-) -> Result<usize, String> {
-    let cut = snapshot_cut(events);
-    crate::paths::create_private_dir(&crate::paths::calls_dir(dest))
-        .map_err(|error| format!("cannot create {}: {error}", dest.display()))?;
-    for name in ["blobs", "attachments"] {
-        let from = source.join(name);
-        if from.is_dir() {
-            copy_dir(&from, &dest.join(name))
-                .map_err(|error| format!("cannot copy {}: {error}", from.display()))?;
-        }
-    }
-    let mut text = String::new();
-    for event in &events[..cut] {
-        let mut event = event.clone();
-        if let EventBody::SessionStarted {
-            format: 1,
-            id,
-            parent: was_parent,
-            depth: was_depth,
-            key_origin,
-            ..
-        } = &mut event.body
-        {
-            *id = session.to_string();
-            *was_parent = Some(parent.to_string());
-            *was_depth = depth;
-            *key_origin = None;
-        }
-        // Tool-call history that refers to the parent's sockets is only text;
-        // the live ones are cut away above.
-        let line = serde_json::to_string(&event)
-            .map_err(|error| format!("cannot copy event {}: {error}", event.seq))?;
-        text.push_str(&line);
-        text.push('\n');
-    }
-    // The snapshot is a log that ended cleanly, so opening it with a new task
-    // starts a fresh turn instead of continuing one.
-    let last = events[..cut].last().map(|event| event.seq).unwrap_or(0);
-    let now = crate::log::event::now_ts();
-    for (offset, body) in [
-        json!({"type": "turn_ended", "outcome": "done", "final_text": ""}),
-        json!({"type": "session_ended", "reason": "snapshot"}),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let mut object = body;
-        object["seq"] = json!(last + 1 + offset as u64);
-        object["ts"] = json!(now);
-        text.push_str(&object.to_string());
-        text.push('\n');
-    }
-    std::fs::write(dest.join("events.jsonl"), text)
-        .map_err(|error| format!("cannot write the snapshot: {error}"))?;
-    Ok(cut)
-}
-
-fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            copy_dir(&entry.path(), &target)?;
-        } else {
-            std::fs::copy(entry.path(), target)?;
-        }
-    }
-    Ok(())
-}
-
 /// A child of this session settled: queued as a [`crate::core::verbs::Verb::Child`]
 /// and applied at the next boundary.
 #[derive(Debug, Clone, PartialEq)]
@@ -736,7 +619,7 @@ pub struct ChildNote {
 
 // --------------------------------------------------------------- the answer
 
-/// The answer to a `kelir run --child` / `kelir brief` call, as the session
+/// The answer to a `kelir run --child` call, as the session
 /// sends it and the CLI prints it.
 pub fn answer(child_id: &str, session: &str, outcome: &str, exit_code: i32, result: &str) -> Value {
     let (text, truncated) = crate::util::truncate_bytes_boundary(result, RESULT_LIMIT);
@@ -971,7 +854,6 @@ mod tests {
             root: "ses_0".into(),
             root_sock: "sock".into(),
             root_token: TOKEN.into(),
-            cache_id: None,
         };
         let shown = format!(
             "{handoff:?} {:?}",
@@ -1028,168 +910,6 @@ mod tests {
         );
     }
 
-    fn user(seq: u64) -> LogEvent {
-        LogEvent::new(
-            seq,
-            EventBody::User {
-                text: "hi".into(),
-                from: "cli".into(),
-                delivery: "next".into(),
-                attachments: Vec::new(),
-            },
-        )
-    }
-
-    fn assistant(seq: u64, calls: &[&str]) -> LogEvent {
-        LogEvent::new(
-            seq,
-            EventBody::Assistant {
-                step: 1,
-                text: "".into(),
-                reasoning: None,
-                tool_calls: calls
-                    .iter()
-                    .map(|id| crate::log::event::LoggedToolCall {
-                        id: (*id).into(),
-                        name: "bash".into(),
-                        args: crate::log::event::Payload::value(json!({"command": "x"})),
-                    })
-                    .collect(),
-                finish_reason: None,
-                usage: None,
-            },
-        )
-    }
-
-    fn tool_settled(seq: u64, call: &str) -> LogEvent {
-        LogEvent::new(
-            seq,
-            crate::log::event::call_settle(
-                call.to_string(),
-                "tool",
-                "ok",
-                crate::log::event::CallSettle {
-                    exit_code: Some(0),
-                    bytes: Some(0),
-                    lines: Some(0),
-                    out_path: Some(String::new()),
-                    spilled: Some(false),
-                    result: Some("".into()),
-                    ..crate::log::event::CallSettle::default()
-                },
-            ),
-        )
-    }
-
-    #[test]
-    fn a_snapshot_stops_before_the_batch_that_is_still_running() {
-        let events = vec![
-            user(1),
-            assistant(2, &["a"]),
-            tool_settled(3, "a"),
-            assistant(4, &["b", "c"]),
-            tool_settled(5, "c"),
-        ];
-        assert_eq!(
-            snapshot_cut(&events),
-            3,
-            "b never settled, so the batch is cut"
-        );
-        let all = vec![user(1), assistant(2, &["a"]), tool_settled(3, "a")];
-        assert_eq!(snapshot_cut(&all), 3, "a settled history is copied whole");
-        assert_eq!(snapshot_cut(&[]), 0);
-    }
-
-    fn session_started(id: &str) -> LogEvent {
-        LogEvent::new(
-            1,
-            EventBody::SessionStarted {
-                format: 1,
-                id: id.into(),
-                parent: None,
-                depth: 0,
-                cwd: "/tmp".into(),
-                os: "linux".into(),
-                kelir_version: "0.1.0".into(),
-                provider: "openrouter".into(),
-                model: "m".into(),
-                system: crate::log::event::SystemInfo {
-                    text: "SYS".into(),
-                    hash: "h".into(),
-                },
-                sources: vec![],
-                tools: vec!["bash".into(), "edit".into(), "compact".into()],
-                reasoning_effort: None,
-                key_origin: Some("env KEY".into()),
-            },
-        )
-    }
-
-    /// A snapshot is a copy by value: the child's log folds to the parent's prefix exactly, names
-    /// the child and its parent, and changing either log afterwards touches only that log.
-    #[test]
-    fn a_snapshot_folds_to_the_parents_prefix_and_is_a_copy() {
-        let base = std::env::temp_dir().join(format!("kelir-snap-{}", ulid::Ulid::generate()));
-        let (source, dest) = (base.join("parent"), base.join("child"));
-        std::fs::create_dir_all(source.join("blobs")).unwrap();
-        std::fs::write(source.join("blobs").join("1-x"), "\"blob\"").unwrap();
-        let mut events = vec![session_started("ses_parent")];
-        let mut next = user(2);
-        next.seq = 2;
-        events.push(next);
-        events.push(assistant(3, &["a"]));
-        events.push(tool_settled(4, "a"));
-        events.push(assistant(5, &["b"]));
-        let copied = seed_snapshot(&source, &dest, &events, "ses_child", "ses_parent", 1).unwrap();
-        assert_eq!(copied, 4, "the unsettled batch is cut");
-
-        let text = std::fs::read_to_string(dest.join("events.jsonl")).unwrap();
-        let child: Vec<LogEvent> = text
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect();
-        match &child[0].body {
-            EventBody::SessionStarted {
-                format: 1,
-                id,
-                parent,
-                depth,
-                key_origin,
-                ..
-            } => {
-                assert_eq!(id, "ses_child");
-                assert_eq!(parent.as_deref(), Some("ses_parent"));
-                assert_eq!(*depth, 1);
-                assert!(
-                    key_origin.is_none(),
-                    "the parent's key origin is not copied"
-                );
-            }
-            other => panic!("{other:?}"),
-        }
-        let folded_parent = crate::log::fold::fold(&events[..4], &source).unwrap();
-        let folded_child = crate::log::fold::fold(&child, &dest).unwrap();
-        assert_eq!(folded_child.system, folded_parent.system);
-        assert_eq!(
-            folded_child.messages, folded_parent.messages,
-            "the child's prefix is the parent's, byte for byte"
-        );
-        assert!(dest.join("blobs").join("1-x").is_file(), "blobs are copied");
-        // By value: the parent's log growing later changes nothing here.
-        let before = std::fs::read_to_string(dest.join("events.jsonl")).unwrap();
-        events.push(tool_settled(6, "b"));
-        assert_eq!(
-            before,
-            std::fs::read_to_string(dest.join("events.jsonl")).unwrap()
-        );
-        // Closed cleanly, so opening it with a task starts a fresh turn.
-        assert!(matches!(
-            child.last().map(|event| &event.body),
-            Some(EventBody::SessionEnded { .. })
-        ));
-        let _ = std::fs::remove_dir_all(&base);
-    }
-
     #[test]
     fn a_live_process_is_not_its_recycled_pid() {
         let me = std::process::id();
@@ -1207,48 +927,6 @@ mod tests {
         assert_eq!(outcome_of(1, false), "error");
         assert_eq!(outcome_of(0, true), "killed");
         assert!(succeeded("done") && succeeded("paused") && !succeeded("error"));
-    }
-
-    fn usage_event(seq: u64) -> LogEvent {
-        LogEvent::new(
-            seq,
-            EventBody::Assistant {
-                step: 1,
-                text: "".into(),
-                reasoning: None,
-                tool_calls: vec![],
-                finish_reason: None,
-                usage: Some(crate::log::event::test_usage(1000, 10, 500, None)),
-            },
-        )
-    }
-
-    /// A brief's log starts with its parent's. `ls` names it a
-    /// brief with its own question, and its tokens are only what it added.
-    #[test]
-    fn a_brief_is_listed_as_a_brief_and_counts_only_its_own_tokens() {
-        let mut events = vec![session_started("ses_brief"), user(2), usage_event(3)];
-        let plain = crate::features::children::cli::node_from("ses_brief", &events, false).unwrap();
-        assert_eq!(plain.kind, "session");
-        assert_eq!(own_start(&events), usize::MAX);
-
-        events.push(LogEvent::new(
-            4,
-            EventBody::User {
-                text: "BRIEFQ why?".into(),
-                from: "brief".into(),
-                delivery: "next".into(),
-                attachments: Vec::new(),
-            },
-        ));
-        events.push(usage_event(5));
-        assert_eq!(own_start(&events), 3);
-        let node = crate::features::children::cli::node_from("ses_brief", &events, false).unwrap();
-        assert_eq!(node.kind, KIND_BRIEF);
-        assert_eq!(node.task, "BRIEFQ why?");
-        let tally = crate::provider::usage::Tally::from_events(&events, Default::default());
-        assert_eq!(tally.requests, 1);
-        assert_eq!(tally.last.as_ref().map(|last| last.prompt), Some(1000));
     }
 
     #[test]

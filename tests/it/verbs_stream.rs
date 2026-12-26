@@ -1,4 +1,4 @@
-//! Reviewer-added adversarial tests for M1 (see docs/reviews/M1-review.md).
+//! Adversarial tests, from review.
 //!
 //! These try to break the verbs rather than mirror the implementation. Each test
 //! names the finding it proves; a failing test here is a real bug.

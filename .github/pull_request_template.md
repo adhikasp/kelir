@@ -1,6 +1,6 @@
 ## What changed
 
-<!-- One or two lines. Link the milestone/task if there is one (e.g. M7, docs/QUEUE.md item). -->
+<!-- One or two lines. Link the issue if there is one. -->
 
 ## Why
 
@@ -33,7 +33,7 @@ After:
 ## Verification
 
 - [ ] `bash scripts/gate.sh` (and `--linux=<machine>` where applicable) is green; result
-      recorded in `docs/PROGRESS.md`.
+      below.
 - [ ] `cargo test --lib docs` passes if a config key, CLI flag,
       env var, verb, event or TUI key changed (`CONTRIBUTING.md`).
 - [ ] Live drive verdict from the reviewer recorded.

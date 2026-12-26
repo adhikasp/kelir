@@ -95,8 +95,7 @@ the tree kill still reach every descendant.
 ## "A gate did not do anything"
 
 Gates fail open, so a broken one is silent to the model. Look at the log:
-`kelir observe <session>` ends its gate section with `== gates fired ==`, and the
-`gate` events (`jq 'select(.type=="gate")' events.jsonl`) carry `error`: `exited
+the `gate` events (`jq 'select(.type=="gate")' events.jsonl`) carry `error`: `exited
 with N: <stderr>`, `timed out after N ms`, `not JSON (...)`, `output over ...`, or
 `cannot start the gate`. Test it by hand with the event on stdin
 (`echo '{"event":"turn_end","final_text":"x"}' | python gate.py`). A gate gets a

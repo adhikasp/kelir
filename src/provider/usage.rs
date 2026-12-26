@@ -76,32 +76,15 @@ impl Tally {
     /// Fold a whole log (what a resumed session starts from). No warning fires
     /// for a state the log was already in: the threshold is armed against it.
     pub fn from_events(events: &[crate::log::event::LogEvent], warn: Warn) -> Self {
-        let own = crate::features::children::own_start(events);
         let mut tally = Tally {
             state: "idle".into(),
             ..Tally::default()
         };
-        for (index, event) in events.iter().enumerate() {
-            if index == own {
-                // A brief's log begins with a copy of its parent's: those tokens are
-                // the parent's, already counted there. Keep only the last request
-                // (the context the brief starts from), not the sums.
-                tally.reset_usage();
-            }
+        for event in events {
             tally.observe(event.seq, &event.body);
         }
         let _ = tally.warnings(warn);
         tally
-    }
-
-    fn reset_usage(&mut self) {
-        self.requests = 0;
-        self.prompt = 0;
-        self.completion = 0;
-        self.cached = 0;
-        self.cache_write = 0;
-        self.cost_usd = None;
-        self.cost_requests = 0;
     }
 
     pub fn observe(&mut self, seq: u64, body: &EventBody) {

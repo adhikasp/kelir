@@ -296,7 +296,7 @@ impl Gates {
         text: String,
         from: &str,
     ) -> Result<Option<String>, String> {
-        if matches!(from, "job" | "gate" | "parent" | "brief" | "child")
+        if matches!(from, "job" | "gate" | "parent" | "child")
             || !self.gated(crate::features::gates::Event::PromptSubmit, None)
         {
             return Ok(Some(text));

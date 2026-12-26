@@ -412,26 +412,6 @@ impl Runner {
     }
 }
 
-// ----------------------------------------------------------------- describe
-
-/// The effective gate configuration as `observe` prints it: one line per
-/// gate, never an environment value (the `env` table is named by key only).
-pub fn describe(defs: &[GateDef]) -> Vec<Value> {
-    defs.iter()
-        .map(|def| {
-            json!({
-                "name": def.name,
-                "event": def.event.name(),
-                "origin": def.origin,
-                "builtin": def.builtin,
-                "command": crate::util::truncate_chars(&def.command, 200),
-                "tools": def.tools,
-                "env": def.env.keys().collect::<Vec<_>>(),
-            })
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -667,16 +647,6 @@ mod tests {
                 "a leftover child survived the gate"
             );
         }
-    }
-
-    #[test]
-    fn descriptions_name_environment_variables_but_never_their_values() {
-        let mut gate = def(Event::TurnEnd, "sh x.sh");
-        gate.env
-            .insert("SECRET_THING".into(), "hunter2-canary".into());
-        let text = serde_json::to_string(&describe(&[gate])).unwrap();
-        assert!(text.contains("SECRET_THING"));
-        assert!(!text.contains("hunter2-canary"), "{text}");
     }
 
     #[test]

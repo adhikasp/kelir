@@ -1,18 +1,17 @@
-//! The session side of children: the verbs `kelir run --child`, `kelir brief` and `kelir
-//! kill` send, the root's registry operations, and the task that starts a child host, waits
+//! The session side of children: the verbs `kelir run --child` and `kelir kill` send, the root's registry operations, and the task that starts a child host, waits
 //! for it and settles it.
 //! One verb (`child`) with an `op`:
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::features::children::{
-    self, Admission, Caps, ChildNote, Entry, Handoff, KIND_BRIEF, KIND_CHILD, Lineage, NewChild,
-    Registry, RootChannel,
+    self, Admission, Caps, ChildNote, Entry, Handoff, KIND_CHILD, Lineage, NewChild, Registry,
+    RootChannel,
 };
 
 use crate::core::session::types::Session;
@@ -20,7 +19,7 @@ use crate::core::session::util::new_session_id;
 use crate::core::verbs::{Pending, Verb};
 use crate::features::children::ops::{run_child, wake_text};
 use crate::ipc::{self, Incoming, Request, Response};
-use crate::log::event::{EventBody, LogEvent, Payload};
+use crate::log::event::{EventBody, Payload};
 use crate::tui::{View, note_event};
 
 /// What the session keeps about the family it is in.
@@ -32,8 +31,6 @@ pub struct Kids {
     pub root: Option<RootChannel>,
     /// The nonce this session's own tasks sign their internal requests with.
     pub key: String,
-    /// This session is a brief: `edit` and `compact` are refused by result.
-    pub brief: bool,
     /// Children this session started that are still running: child id to
     /// session id.
     pub running: HashMap<String, String>,
@@ -62,7 +59,6 @@ impl Kids {
                 token: handoff.root_token.clone(),
             }),
             key: crate::sys::trust::random_hex(16),
-            brief: handoff.is_some_and(|handoff| handoff.kind == KIND_BRIEF),
             lineage,
             running: HashMap::new(),
         }
@@ -96,8 +92,6 @@ pub struct Plan {
     pub root_sock: String,
     pub root_token: String,
     pub groups: crate::sys::proc::SessionGroups,
-    /// A brief: the by-value copy of the log, and the cache id it shares.
-    pub snapshot: Option<(PathBuf, Vec<LogEvent>)>,
 }
 
 /// How long a child process seen gone may wait to be settled by its starter
@@ -153,7 +147,7 @@ pub fn state_of(response: Response) -> Result<Value, String> {
 impl Session {
     // ------------------------------------------------------------- entry
 
-    /// The `child` verb, and `brief` from `kelir ctl`.
+    /// The `child` verb.
     pub fn child_verb(&mut self, request: Request, reply: oneshot::Sender<Response>) {
         let op = request
             .args
@@ -182,7 +176,7 @@ impl Session {
                 let _ = reply.send(answer);
             }
             "kill" => self.child_kill(&request.args, reply),
-            "run" | "brief" => self.child_start(&op, &request.args, reply),
+            "run" => self.child_start(&request.args, reply),
             other => {
                 let _ = reply.send(Response::error(format!(
                     "child: unknown operation `{other}`"
@@ -193,7 +187,7 @@ impl Session {
 
     // ------------------------------------------------------------- start
 
-    pub fn child_start(&mut self, op: &str, args: &Value, reply: oneshot::Sender<Response>) {
+    pub fn child_start(&mut self, args: &Value, reply: oneshot::Sender<Response>) {
         let text = |key: &str| {
             args.get(key)
                 .and_then(Value::as_str)
@@ -211,15 +205,6 @@ impl Session {
             ));
             return;
         };
-        let brief = op == "brief";
-        if self.kids.brief {
-            // A side question reads; it does not start work of its own (the
-            // snapshot may carry an old instruction to delegate).
-            let _ = reply.send(Response::error(
-                "refused: this is a brief, a read-only side question; it cannot start children or briefs. Answer from what you can read with bash",
-            ));
-            return;
-        }
         let cwd = Some(text("cwd"))
             .filter(|cwd| !cwd.trim().is_empty())
             .unwrap_or_else(|| crate::util::path_string(&self.ctx.cwd));
@@ -235,18 +220,14 @@ impl Session {
         let model = Some(text("model"))
             .filter(|model| !model.trim().is_empty())
             .unwrap_or_else(|| self.provider.model.clone());
-        let snapshot = brief.then(|| {
-            let cut = children::snapshot_cut(&self.log.events);
-            (self.log.dir.clone(), self.log.events[..cut].to_vec())
-        });
         let (root_sock, root_token) = match &self.kids.root {
             Some(link) => (link.sock.clone(), link.token.clone()),
             None => (self.ctx.sock.clone(), self.ctx.token.clone()),
         };
         let plan = Plan {
-            kind: if brief { KIND_BRIEF } else { KIND_CHILD },
+            kind: KIND_CHILD,
             task,
-            background: args.get("background").and_then(Value::as_bool) == Some(true) && !brief,
+            background: args.get("background").and_then(Value::as_bool) == Some(true),
             provider,
             model,
             cwd,
@@ -257,7 +238,6 @@ impl Session {
             root_sock,
             root_token,
             groups: self.ctx.groups.clone(),
-            snapshot,
         };
         tokio::spawn(run_child(plan, reply));
     }
@@ -392,11 +372,7 @@ impl Session {
         };
         self.reap_children();
         let session = new_session_id();
-        let kind = if text("kind") == KIND_BRIEF {
-            KIND_BRIEF
-        } else {
-            KIND_CHILD
-        };
+        let kind = KIND_CHILD;
         let background = args.get("background").and_then(Value::as_bool) == Some(true);
         let task = text("task");
         let model = text("model");

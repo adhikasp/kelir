@@ -8,7 +8,7 @@ use super::*;
 /// One state dir, cwd and config shared by several `kelir` invocations, so a
 /// test can crash a run and resume the same session.
 pub struct Sandbox {
-    _temp: Option<tempfile::TempDir>,
+    _temp: std::sync::Arc<tempfile::TempDir>,
     pub cwd: PathBuf,
     pub config: PathBuf,
     pub state: PathBuf,
@@ -219,7 +219,7 @@ impl Sandbox {
         std::fs::write(&config, test_config(extra_config)).unwrap();
         let state = temp.path().join("state");
         Sandbox {
-            _temp: Some(temp),
+            _temp: std::sync::Arc::new(temp),
             cwd,
             config,
             state,
@@ -231,7 +231,7 @@ impl Sandbox {
     /// resume) on its log.
     pub fn from_live(live: &LiveSession) -> Sandbox {
         Sandbox {
-            _temp: None,
+            _temp: live.temp.clone(),
             cwd: live.cwd.clone(),
             config: live.config.clone(),
             state: live.state.clone(),

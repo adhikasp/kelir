@@ -7,9 +7,6 @@ pub mod attach;
 pub mod ctl;
 pub mod doctor;
 pub mod models;
-pub mod observe;
-pub mod peer;
-pub mod replay;
 pub mod tail;
 
 use std::path::Path;
@@ -612,7 +609,7 @@ pub async fn request_with_token_file(
 }
 
 /// [`request_with_token_file`] with its own wait for the answer, for a verb
-/// that is slow by nature (`brief` waits for a model).
+/// that is slow by nature.
 pub async fn request_with_token_file_within(
     dir: &Path,
     id: &str,

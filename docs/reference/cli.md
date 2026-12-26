@@ -1,7 +1,7 @@
 # CLI (subcommands and flags)
 
 **Summary:** `kelir` with no subcommand is the interactive session; `run`,
-`ctl`, `peer`, `view`, `bg`, `ls`, `doctor`, `models` and `docs` are the others. The
+`ctl`, `view`, `bg`, `ls`, `doctor`, `models` and `docs` are the others. The
 agent reaches the CLIs below through `bash`, so none of them costs tool-schema
 text.
 **Read this when:** scripting kelir, or adding a subcommand (`src/cli.rs`,
@@ -30,12 +30,6 @@ log as NDJSON on stdout; `--keep` stays alive between turns (accepting
 ## `kelir ctl <SESSION> <VERB> [ARGS]`
 
 Send one verb to a running session (see `docs/reference/verbs.md`).
-
-## `kelir peer ls|send`
-
-Find running sessions on this machine and message one. `ls` lists every live
-session (id, state, kind, task, cwd, name, Herdr pane, `*` marking this one);
-`send` delivers a `say` naming the sender and the reply command.
 
 ## `kelir view <PATH>`
 
@@ -91,25 +85,6 @@ with a note. Filters: `--provider` narrows to one provider (repeatable),
 `--vision` and `--tools` keep models the provider says accept images or tools.
 Exit 0 when at least one selected provider answered (all selected when
 `--provider` was given), 1 when none did, 2 on a bad provider or config.
-
-## `kelir replay [SESSION]... [--policy POLICY]... [--autonomous] [--min-steps N] [--json]`
-
-What recorded sessions would have cost under other context policies: the same
-steps, with the context collapsed at other moments. It reads `events.jsonl`
-only. A policy is `none`, or `KIND:SIZE` with options after commas:
-
-- `compact:150k`: summarize everything after the first request when the context reaches 150k;
-  `compact-every:40k`: the same each time 40k tokens arrived.
-- `collapse:25k`: each time 25k arrived, replace only those with a note, so all before stays cached.
-- `write:8k`: collapse like that after a successful `edit`, once 8k arrived.
-- `note=1k` (what a checkpoint writes; 5k for `compact…`), `reread=25%` (the share
-  read again afterwards), `uncached` (the checkpoint's request misses the cache).
-
-`recorded` is what the sessions really used, at the prices given; the changes compare with
-`none`, which never compacts. The model: the cache never misses, the agent makes the
-same calls under every policy, reading again costs tokens but no steps, and a worse
-answer costs nothing. Files written through `bash` do not count as writes.
-Exit 0 replayed, 1 no session with a measured step, 2 usage.
 
 ## `kelir docs [TOPIC] [--list] [--search <words>]`
 
@@ -181,7 +156,7 @@ Send a verb to a running session and print its answer
 | flag | takes | what it does |
 |---|---|---|
 | `<SESSION>` | `<SESSION>` | Session id, a unique prefix, or `latest` (the newest session only; an error if it is not running) |
-| `<VERB>` | `<VERB>` | The verb: say, later, stop, model, tools, compact, skills, view, observe, cancel, status, brief, end |
+| `<VERB>` | `<VERB>` | The verb: say, later, stop, model, tools, compact, skills, view, cancel, status, end |
 | `<ARGS>` | `<ARGS>` | Text for `say`/`later`/`stop`, or one JSON object with the verb's args |
 | `--now` | nothing | `say --now`: stop the running tool calls first |
 | `--call` | `<CALL>` | `stop --call <id>`: stop one running call; the turn continues |
@@ -231,16 +206,6 @@ Background jobs: run, ls, out, wait, cancel
 | flag | takes | what it does |
 |---|---|---|
 
-### `kelir observe`
-
-Print exactly what the model will see on its next request
-
-| flag | takes | what it does |
-|---|---|---|
-| `<SESSION>` | `<SESSION>` | Session id, a unique prefix, or `latest` |
-| `--raw` | nothing | Print only the exact JSON request body that would be sent |
-| `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
-
 ### `kelir mcp`
 
 MCP servers as a CLI: `ls`, `<server> ls`, `<server> <tool> [k=v …]`
@@ -248,14 +213,6 @@ MCP servers as a CLI: `ls`, `<server> ls`, `<server> <tool> [k=v …]`
 | flag | takes | what it does |
 |---|---|---|
 | `<WORDS>` | `<WORDS>` | `ls`, `<server> ls`, or `<server> <tool>` and their flags |
-
-### `kelir brief`
-
-Ask a side question on a snapshot of this session (`brief "<question>"`)
-
-| flag | takes | what it does |
-|---|---|---|
-| `<QUESTION>` | `<QUESTION>` | The question. Read from stdin when omitted |
 
 ### `kelir ls`
 
@@ -349,21 +306,6 @@ List every model the configured providers offer, with pricing, context and tool/
 | `--refresh` | nothing | Ignore the on-disk cache and ask the providers again |
 | `--json` | nothing | Machine-readable output grouped by provider |
 | `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
-
-### `kelir replay`
-
-What recorded sessions would have cost under other context policies
-
-| flag | takes | what it does |
-|---|---|---|
-| `[SESSION]…` | `<SESSION>` | Session ids, prefixes, `latest`, or paths to an `events.jsonl` (default: every session) |
-| `--policy` | `<POLICY>` | A policy to run (repeatable); without it, a standard set |
-| `--autonomous` | nothing | Only sessions that got one prompt and no later message from a person or another session |
-| `--min-steps` | `<N>` | Only sessions with at least this many measured steps (default 1) |
-| `--price-in` | `<USD>` | USD per million uncached prompt tokens (default 0.15) |
-| `--price-cached` | `<USD>` | USD per million cached prompt tokens (default 0.003) |
-| `--price-out` | `<USD>` | USD per million output tokens (default 0.60) |
-| `--json` | nothing | One JSON object instead of the table |
 
 ### `kelir docs`
 

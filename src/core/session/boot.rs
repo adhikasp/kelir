@@ -352,8 +352,7 @@ pub(crate) async fn prepare(opts: &Options) -> Result<Prepared, Failure> {
     // A resume takes its id, cwd, model and tool list from the log; only the
     // config (windows, prompts, provider keys) comes from today's machine.
     if let Some(spec) = &opts.resume {
-        let cache_id = opts.child.as_ref().and_then(|child| child.cache_id.clone());
-        let reopened = reopen(spec, &cfg, cache_id, common).await?;
+        let reopened = reopen(spec, &cfg, common).await?;
         let task = if opts.task.is_empty() {
             String::new()
         } else {
@@ -620,7 +619,6 @@ pub(crate) struct ReopenedSession {
 pub(crate) async fn reopen(
     spec: &str,
     cfg: &Config,
-    cache_id: Option<String>,
     common: &CommonArgs,
 ) -> Result<ReopenedSession, Failure> {
     let id = crate::paths::resolve_session(spec).map_err(Failure::Run)?;
@@ -724,14 +722,8 @@ pub(crate) async fn reopen(
         .map_err(|error| Failure::Usage(error.to_string()))?;
     let mut provider_cfg = provider_cfg;
     keys::resolve(&mut provider_cfg).map_err(Failure::Usage)?;
-    // A brief shares its parent's provider cache: the snapshot is the parent's
-    // own prefix, so the parent's session key is what makes it hit.
-    let client = Client::new(
-        provider_cfg.clone(),
-        cache_id.as_deref().unwrap_or(&id),
-        cfg.cache_ttl.clone(),
-    )
-    .map_err(|error| Failure::Usage(error.message))?;
+    let client = Client::new(provider_cfg.clone(), &id, cfg.cache_ttl.clone())
+        .map_err(|error| Failure::Usage(error.message))?;
     let system_text = events
         .iter()
         .find_map(|event| match &event.body {

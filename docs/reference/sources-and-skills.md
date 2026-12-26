@@ -163,8 +163,8 @@ resume: kelir tui --resume ses_01k8x2v6rz
 scratch: /home/me/.local/state/kelir/sessions/ses_01k8x2v6rz/scratch (throwaway scripts and notes; never the tree)
 ```
 
-`id` is the session's own id (the provider's cache key, and what `kelir ctl`,
-`kelir observe` and `--resume` take). `resume` is the command that reopens it
+`id` is the session's own id (the provider's cache key, and what `kelir ctl`
+and `--resume` take). `resume` is the command that reopens it
 (`kelir tui --resume <id>`). `scratch` is the session's own directory
 (`docs/reference/files.md`), created before the session starts and again on a
 resume, and the block says what it is for: a model that needs a throwaway
@@ -216,20 +216,6 @@ with an `endpoint` on a different scheme, host or port the call is made without 
 key (fine for a local server). The failure note is an `error` event, so the hint
 text never enters the context. The scorer is given 600 completion tokens, room for
 a reasoning model. Its spend is logged as a `usage` event of `kind: "hint"` (it
-counts in `ctl status`; `observe`'s cache ratio reads only
-the main steps). The call runs before the turn's first step, so a slow scorer
+counts in `ctl status`). The call runs before the turn's first step, so a slow scorer
 delays each human prompt by up to `timeout_ms`.
 
-## Observing the next request
-
-`kelir observe <session>` prints what the model will see on its next request,
-read from the session's log (a live session writes it as it goes): the sources,
-the newest hint, the tools, the full frozen system, every message, a token estimate
-and the cache hit ratio from `usage`. `kelir observe <session> --raw` prints
-**only** the exact JSON body, with no trailing newline, built by the same code as
-the loop — byte for byte what the provider would receive next. `kelir ctl <session>
-observe [raw]` is the same read (it needs no token: it never touches the session).
-Limits: a field the live process dropped after a provider 400 is process memory,
-not log, a `model` swap not yet applied is not shown, and the request is built
-with the config and models cache as they are when you run `observe`, so a config
-edited after the session started can make `--raw` differ from its next body.

@@ -1,7 +1,7 @@
 //! STEER-5 review: adversarial tests against the retry / governor change.
 //!
 //! These are the reviewer's, not the implementer's. A test that fails here is a
-//! finding (see `docs/reviews/steer5-review.md`).
+//! finding.
 
 // Test crates target behaviour, not pedantic style (#23).
 #![allow(clippy::pedantic, clippy::nursery)]

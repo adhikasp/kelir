@@ -1,8 +1,5 @@
-//! M5-B end-to-end: the Herdr line, the pushed hint, memory, media notes and
-//! `observe`, against the mock provider (and a fake `hc` on PATH).
-//!
-//! The headline: `kelir observe <s> --raw` equals, byte for byte, the body the
-//! mock received for the request it describes.
+//! The Herdr line, the pushed hint, memory and media notes against the mock provider (and a
+//! fake `hc` on PATH).
 
 // Test crates target behaviour, not pedantic style (#23).
 #![allow(clippy::pedantic, clippy::nursery)]
@@ -581,5 +578,3 @@ async fn audio_and_video_are_stored_with_a_note_and_not_sent() {
     let (code, stderr) = live.end().await;
     assert_eq!(code, 0, "{stderr}");
 }
-
-// ----------------------------------------------------------------- observe

@@ -386,8 +386,6 @@ impl Session {
                         applied.messages += 1;
                     }
                 }
-                // Answered where it arrives (`child_or_brief`).
-                Verb::Brief { .. } => {}
                 // Answered where it arrives; it never gets this far.
                 Verb::Status => {}
                 // A job of this session's own, killed on request.

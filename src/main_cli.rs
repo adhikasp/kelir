@@ -30,18 +30,12 @@ pub enum Command {
     Attach(AttachArgs),
     /// Send a verb to a running session and print its answer.
     Ctl(CtlArgs),
-    /// Find live sessions (`ls`) and message one (`send <session> <text>`).
-    Peer(PeerArgs),
     /// Queue an image for the model's next message (`view <path>`).
     View(ViewArgs),
     /// Background jobs: run, ls, out, wait, cancel.
     Bg(BgArgs),
-    /// Print exactly what the model will see on its next request.
-    Observe(ObserveArgs),
     /// MCP servers as a CLI: `ls`, `<server> ls`, `<server> <tool> [k=v …]`.
     Mcp(McpArgs),
-    /// Ask a side question on a snapshot of this session (`brief "<question>"`).
-    Brief(BriefArgs),
     /// List sessions and children as a tree; manage session names.
     Ls(LsArgs),
     /// Stop a child (and everything below it): `kill <session>` or `kill --tree`.
@@ -56,8 +50,6 @@ pub enum Command {
     Models(ModelsArgs),
     /// Read kelir's own reference (config, CLI, verbs, files, …).
     Docs(DocsArgs),
-    /// What recorded sessions would have cost under other context policies.
-    Replay(crate::ipc::replay::ReplayArgs),
     /// Internal: the background-job shim. Not for humans.
     #[command(hide = true, name = "bg-shim")]
     BgShim(BgShimArgs),
@@ -225,45 +217,13 @@ pub struct AttachArgs {
     pub config: Option<PathBuf>,
 }
 
-/// `kelir peer ls|send`: discover live sessions and message one with attribution.
-#[derive(Debug, Args, Clone)]
-pub struct PeerArgs {
-    #[command(subcommand)]
-    pub command: PeerCommand,
-}
-
-#[derive(Debug, Subcommand, Clone)]
-pub enum PeerCommand {
-    /// List live kelir sessions on this machine (`--json` for one JSON array).
-    Ls(PeerLsArgs),
-    /// Send a message to a live session by id, prefix, name, or Herdr pane.
-    Send(PeerSendArgs),
-}
-
-#[derive(Debug, Args, Clone)]
-pub struct PeerLsArgs {
-    /// Print one JSON array instead of the text rows.
-    #[arg(long)]
-    pub json: bool,
-}
-
-#[derive(Debug, Args, Clone)]
-pub struct PeerSendArgs {
-    /// Session id, a unique prefix, `latest`, a name, or a Herdr pane address/name.
-    #[arg(value_name = "SESSION")]
-    pub session: String,
-    /// The message. It arrives as a user message naming the sender and the reply command.
-    #[arg(value_name = "TEXT")]
-    pub text: Vec<String>,
-}
-
 #[derive(Debug, Args, Clone)]
 pub struct CtlArgs {
     /// Session id, a unique prefix, or `latest` (the newest session only; an
     /// error if it is not running).
     #[arg(value_name = "SESSION")]
     pub session: String,
-    /// The verb: say, later, stop, model, tools, compact, skills, view, observe, cancel, status, brief, end.
+    /// The verb: say, later, stop, model, tools, compact, skills, view, cancel, status, end.
     #[arg(value_name = "VERB")]
     pub verb: String,
     /// Text for `say`/`later`/`stop`, or one JSON object with the verb's args.
@@ -299,14 +259,6 @@ pub struct CtlArgs {
     /// `status --json`: print the answer as one JSON line instead of text.
     #[arg(long)]
     pub json: bool,
-}
-
-/// `kelir brief "<question>"`: a child on a by-value snapshot of this session.
-#[derive(Debug, Args, Clone)]
-pub struct BriefArgs {
-    /// The question. Read from stdin when omitted.
-    #[arg(value_name = "QUESTION")]
-    pub question: Vec<String>,
 }
 
 /// `kelir ls [sessions|rename|forget]`. One noun for nodes of the session tree:
@@ -415,20 +367,6 @@ pub struct ViewArgs {
     /// first), or any path.
     #[arg(value_name = "PATH")]
     pub path: String,
-}
-
-/// `kelir observe <session> [--raw]`: the next request, read from the log.
-#[derive(Debug, Args, Clone)]
-pub struct ObserveArgs {
-    /// Session id, a unique prefix, or `latest`.
-    #[arg(value_name = "SESSION")]
-    pub session: String,
-    /// Print only the exact JSON request body that would be sent.
-    #[arg(long)]
-    pub raw: bool,
-    /// Config file to use instead of the machine/project search.
-    #[arg(long)]
-    pub config: Option<PathBuf>,
 }
 
 /// `kelir docs [topic]`: the reference, embedded in this binary, so a session

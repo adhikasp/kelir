@@ -1,4 +1,4 @@
-//! The command-line side of children: `kelir run --child`, `kelir brief`, `kelir kill` and
+//! The command-line side of children: `kelir run --child`, `kelir kill` and
 //! `kelir ls`.
 //! Each runs in a tool call (or a terminal), holds only that session's token, and asks the
 //! session to do the work; none of them starts a process or reads a secret.
@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::features::children::{self, EXIT_REFUSED, FOREGROUND_WAIT, ls_index};
 use crate::ipc::{self, Request, Response};
 use crate::log::event::{EventBody, LogEvent};
-use crate::main_cli::{BriefArgs, KillArgs, LsArgs, RunArgs};
+use crate::main_cli::{KillArgs, LsArgs, RunArgs};
 
 fn session_address() -> Option<String> {
     crate::envs::var_os("KELIR_SOCK").map(|value| value.to_string_lossy().into_owned())
@@ -47,31 +47,6 @@ pub async fn run(args: RunArgs) -> u8 {
     };
     let response = call(&address, body, wait).await;
     report(response, args.background)
-}
-
-/// `kelir brief "<question>"`.
-pub async fn brief(args: BriefArgs) -> u8 {
-    let Some(address) = session_address() else {
-        eprintln!(
-            "kelir: brief: no session: run it from a kelir tool call (KELIR_SOCK is not set)"
-        );
-        return 2;
-    };
-    let question = match crate::core::session::task_text(&args.question).await {
-        Ok(question) => question,
-        Err(message) => {
-            eprintln!("kelir: {message}");
-            return 2;
-        }
-    };
-    let body = json!({
-        "op": "brief",
-        "task": question,
-        "background": false,
-        "call_id": crate::envs::var("KELIR_CALL_ID"),
-    });
-    let response = call(&address, body, FOREGROUND_WAIT).await;
-    report(response, false)
 }
 
 async fn call(address: &str, body: Value, wait: std::time::Duration) -> Result<Response, String> {
@@ -288,13 +263,9 @@ pub fn node_from(id: &str, events: &[LogEvent], alive: bool) -> Option<Node> {
             _ => None,
         })
         .unwrap_or(model);
-    // A brief's log starts with a copy of its parent's: its kind and task are those of its own question,
-    // the last `user` event from `brief`.
-    let own = children::own_start(events);
     let first_user = |event: &LogEvent| match &event.body {
         EventBody::User { text, from, .. } => Some((
             match from.as_str() {
-                "brief" => children::KIND_BRIEF,
                 "parent" => children::KIND_CHILD,
                 _ => "session",
             }
@@ -304,9 +275,8 @@ pub fn node_from(id: &str, events: &[LogEvent], alive: bool) -> Option<Node> {
         _ => None,
     };
     let (kind, task) = events
-        .get(own)
-        .and_then(first_user)
-        .or_else(|| events.iter().find_map(first_user))
+        .iter()
+        .find_map(first_user)
         .unwrap_or_else(|| ("session".into(), String::new()));
     let tally = crate::provider::usage::Tally::from_events(events, Default::default());
     let ended = matches!(

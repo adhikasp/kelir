@@ -11,7 +11,7 @@ const BYTES_PER_TOKEN: u64 = 4;
 /// adds nothing.
 ///
 /// An answer's reasoning is counted, although only some providers read it back on the next request:
-/// a reader that knows the provider's own counts scales the estimate per session (`kelir replay`).
+/// a reader that knows the provider's own counts scales the estimate per session.
 pub fn context_tokens(body: &EventBody) -> Option<u64> {
     let bytes = match body {
         EventBody::SessionStarted { system, .. } => payload_bytes(&system.text),

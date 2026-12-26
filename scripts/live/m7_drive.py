@@ -1,7 +1,7 @@
 """M7 review driver: the real kelir binary against the scripted mock (scripts/live/m7_mock.py).
 
 usage: python m7_drive.py <kelir-binary> <scratch-dir> <scenario> [<scenario> ...]
-scenarios: chain caps16 percap rootkill hardkill crash brief trust ls
+scenarios: chain caps16 percap rootkill hardkill crash trust ls
 Every scenario runs inside a process-count watchdog and ends with a leftover check; leftover
 processes are killed by exact pid and reported. No key is used: OPENROUTER_API_KEY is a canary.
 """
@@ -541,71 +541,6 @@ def s_crash():
     info(f"watchdog peak +{s.wd.peak}")
 
 
-def s_brief():
-    q = "BRIEFQ what did the earlier command print?"
-    s = Scn("brief", {
-        "ROOT": ["echo parent-step-one", "echo parent-step-two", f'{K} brief "{q}"; echo brc=$?', "echo after"],
-        "BRIEF:BRIEFQ": ["echo brief-bash-works",
-                         '@tool edit {"path":"x.txt","edits":[{"old":"a","new":"b"}]}',
-                         '@tool compact {"focus":"x"}'],
-    })
-    s.start_root("ROOT go", keep=False)
-    rid = s.root_id()
-    ok = s.wait(lambda: any(e["type"] == "turn_ended" for e in s.events(rid)), 90)
-    check("brief: root turn ended", ok)
-    sess = s.sessions()
-    ev = sess[rid]
-    briefs = [sid for sid, e in sess.items() if e and e[0].get("parent") == rid]
-    check("brief: exactly one brief session, a child of the root", len(briefs) == 1, briefs)
-    b = sess[briefs[0]] if briefs else []
-    # tool results inside the brief
-    br = [e for e in b if e["type"] == "tool_settled"]
-    texts = [e.get("result", "") for e in br]
-    info("brief tool results: " + " | ".join(t[:90] for t in texts[-3:]))
-    check("brief: bash works in a brief", any("brief-bash-works" in t for t in texts))
-    check("brief: edit refused by result", any("refused: this is a brief" in t and "`edit`" in t for t in texts))
-    check("brief: compact refused by result", any("refused: this is a brief" in t and "`compact`" in t for t in texts))
-    # parent's history: only a child_* pair added; compare with a run without brief is hard, check types between steps
-    types = [e["type"] for e in ev]
-    pair = [t for t in types if t in ("child_started", "child_settled")]
-    check("brief: parent log gains exactly child_started + child_settled", pair == ["child_started", "child_settled"], pair)
-    ans = [e for e in ev if e["type"] == "tool_settled" and "brc=" in e.get("result", "")]
-    check("brief: the command's stdout is the brief's final answer, rc 0", ans and "brc=0" in ans[0]["result"] and "done:" in ans[0]["result"], ans and ans[0]["result"][:200])
-    # request prefix comparison
-    reqs = [json.loads(l) for l in open(s.reqlog, encoding="utf-8")]
-    rootreqs = [r for r in reqs if r["body"].get("session_id") == rid]
-    isq = [r for r in rootreqs if q in json.dumps(r["body"]["messages"][-1])]
-    check("brief: the brief's requests use the PARENT's session_id (cache stickiness)", len(isq) >= 1, len(isq))
-    first = isq[0] if isq else None
-    # parent's request just before: same session_id, fewer messages, the longest one that is a prefix
-    parent_prev = [r for r in rootreqs if r is not first and not (q in json.dumps(r["body"]["messages"])) and len(r["body"]["messages"]) < len(first["body"]["messages"])]
-    pp = parent_prev[-1] if parent_prev else None
-    if first and pp:
-        braw, praw = first["raw"], pp["raw"]
-        cut = praw.index('],"model"') if '],"model"' in praw else None
-        info(f"brief: parent last request {len(pp['body']['messages'])} messages, brief first request {len(first['body']['messages'])} messages")
-        check("brief: first brief request begins with the parent's last request's bytes up to its last message",
-              cut is not None and braw.startswith(praw[:cut]), None if cut is None else (len(praw[:cut]), os.path.commonprefix([braw, praw]).__len__()))
-        btail, ptail = braw[braw.index('],"model"'):], praw[praw.index('],"model"'):]
-        check("brief: everything after the messages array (model, session_id, stream opts, tools) is byte-identical", btail == ptail, (len(btail), len(ptail)))
-        check("brief: tools array byte-identical to the parent's", json.dumps(first["body"].get("tools")) == json.dumps(pp["body"].get("tools")) and len(first["body"]["tools"]) == 3,
-              [t["function"]["name"] for t in first["body"].get("tools", [])])
-        check("brief: model/system message identical", first["body"]["messages"][0] == pp["body"]["messages"][0] and first["body"]["model"] == pp["body"]["model"])
-        # the brief's extra messages: only the question
-        extra = first["body"]["messages"][len(pp["body"]["messages"]):]
-        info("brief: messages after the parent's prefix: " + json.dumps(extra)[:300])
-        check("brief: exactly one extra user message (the question)", len(extra) == 1 and extra[0]["role"] == "user" and q in json.dumps(extra[0]), len(extra))
-    else:
-        check("brief: parent's previous request found", False, (bool(first), bool(pp)))
-    # the brief session's own log: does it copy parent events (seq continuity)
-    info("brief session first events: " + ", ".join(e["type"] for e in b[:6]) + f" ... total {len(b)}")
-    tree = s.ls()
-    kind = [(n["kind"], n["state"]) for r in tree for n in r["children"]]
-    info(f"ls brief nodes: {kind}")
-    left = s.finish()
-    check("brief: no leftovers", not left, [(p["pid"], p["cmd"][:80]) for p in left])
-
-
 def s_trust():
     import m7_trust
     m7_trust.run(sys.modules[__name__])
@@ -672,7 +607,7 @@ def s_odd():
         "ROOT": [
             f'( {K} run --child ""; echo "empty-task rc=$?"; {K} run --child --cwd /no/such/dir "x"; echo "badcwd rc=$?"; '
             f"printf %s 'multi-line task with \"quote\" and dollar $HOME and `bt` and a ; semicolon' | {K} run --child; echo \"stdin-task rc=$?\"; "
-            f'{K} kill; echo "kill-noargs rc=$?"; {K} brief; echo "brief-noargs rc=$?" ) > "$M7OUT/odd.txt" 2>&1; cat "$M7OUT/odd.txt"',
+            f'{K} kill; echo "kill-noargs rc=$?" ) > "$M7OUT/odd.txt" 2>&1; cat "$M7OUT/odd.txt"',
             f'{K} run --child "SLP fg"; echo "fg rc=$?"',
             f'{K} run --child "SLP fg2"; echo "fg2 rc=$?"',
             "echo root-continues",
@@ -687,7 +622,7 @@ def s_odd():
     check("odd: empty task refused, not a crash", "empty-task rc=" in out and "empty-task rc=0" not in out, out[:200])
     check("odd: bad --cwd refused", "badcwd rc=1" in out or "badcwd rc=2" in out, "")
     check("odd: task from stdin works (rc=0)", "stdin-task rc=0" in out, "")
-    check("odd: `kill` with no args and `brief` with no args exit non-zero", "kill-noargs rc=2" in out and "brief-noargs rc=2" in out or ("kill-noargs rc=0" not in out and "brief-noargs rc=0" not in out), "")
+    check("odd: `kill` with no args exits non-zero", "kill-noargs rc=2" in out, "")
     # foreground child killed from outside: parent's bash returns, the call is a failure, the parent goes on
     st = s.wait(lambda: (lambda x: x if any(c["state"] == "running" for c in x.get("child_list", [])) else None)(s.status(rid)), 30, 0.5)
     victim = [c for c in st["child_list"] if c["state"] == "running"][0]["session"] if st else None
@@ -709,7 +644,7 @@ def s_odd():
     check("odd: the registry frees the slot (children 0)", st.get("children") == 0, [(c["session"][-5:], c["state"]) for c in st.get("child_list", [])])
     fin = s.wait(lambda: [t for t in s.tool_results(rid) if "root-continues" in t["result"]], 20, 0.5)
     info("root after stop: " + json.dumps([e["type"] for e in s.events(rid)][-8:]))
-    # steering a child unchanged: status / say / stop / observe on a live child of a fresh root
+    # steering a child unchanged: status / say / stop on a live child of a fresh root
     s.finish()
     check("odd: no leftovers", not s.leftovers(), "")
 
@@ -734,8 +669,6 @@ def s_steer():
     check("steer: after `ctl <child> stop` the child finishes its turn and the root settles it", bool(done), done and done[0]["outcome"])
     ev = s.events(kid)
     check("steer: the child's log shows the say and the stopped call", any(e["type"] == "user" and "hello child" in json.dumps(e) for e in ev) and any(e["type"] == "tool_settled" and e["outcome"] in ("stopped", "cancelled", "killed") for e in ev), [(e["type"], e.get("outcome")) for e in ev if e["type"] == "tool_settled"])
-    r = subprocess.run([BIN, "observe", kid], env=s.env, capture_output=True, text=True, timeout=20)
-    check("steer: `kelir observe <child>` prints its log", r.returncode in (0, 1) and len(r.stdout) > 50, (r.returncode, r.stdout[:80], r.stderr[:80]))
     left = s.finish()
     check("steer: no leftovers", not left, [(p["pid"], p["cmd"][:80]) for p in left])
 
@@ -743,7 +676,7 @@ def s_steer():
 SCN = {
     "chain": s_chain, "percap": s_percap, "caps16": s_caps16,
     "rootkill": lambda: s_rootkill(False), "hardkill": lambda: s_rootkill(True),
-    "crash": s_crash, "brief": s_brief, "killtree": s_killtree, "odd": s_odd, "steer": s_steer, "wake": s_wake, "trust": s_trust,
+    "crash": s_crash, "killtree": s_killtree, "odd": s_odd, "steer": s_steer, "wake": s_wake, "trust": s_trust,
 }
 
 if __name__ == "__main__":

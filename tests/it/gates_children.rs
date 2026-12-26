@@ -62,7 +62,7 @@ session_start = {{ name = 'again', command = '{} \"{}\" \"{}\"' }}
 }
 
 #[tokio::test]
-async fn a_child_session_runs_its_own_scrubbed_gates_and_status_and_observe_show_them() {
+async fn a_child_session_runs_its_own_scrubbed_gates_and_status_shows_them() {
     let mock = Mock::start(vec![
         Reply::Sse(sse(&tool_turn(
             "c1",
@@ -150,17 +150,5 @@ async fn a_child_session_runs_its_own_scrubbed_gates_and_status_and_observe_show
     assert!(
         status.contains("3 declared") && status.contains("run(s)"),
         "{status}"
-    );
-    // `observe` on the child lists what fired in it.
-    let out = done
-        .sandbox
-        .kelir(&mock.base_url(), &["observe", &child_id], &[])
-        .await;
-    assert_eq!(out.code, 0, "{}", out.stderr);
-    assert!(out.stdout.contains("== gates fired"), "{}", out.stdout);
-    assert!(
-        out.stdout.contains("session_start gate_probe"),
-        "{}",
-        out.stdout
     );
 }

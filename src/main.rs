@@ -36,15 +36,7 @@ fn close_handle_inheritance() {}
 fn die_quietly_on_closed_stdout(command: Option<&Command>) {
     if matches!(
         command,
-        Some(
-            Command::Docs(_)
-                | Command::Doctor(_)
-                | Command::Models(_)
-                | Command::Replay(_)
-                | Command::Observe(_)
-                | Command::Ls(_)
-                | Command::Peer(_)
-        )
+        Some(Command::Docs(_) | Command::Doctor(_) | Command::Models(_) | Command::Ls(_))
     ) {
         // SAFETY: restoring the default disposition of a signal, before any
         // other thread has been started by this command.
@@ -104,10 +96,8 @@ impl Threads {
     const fn of(command: Option<&Command>) -> Self {
         match command {
             Some(
-                Command::Observe(_)
-                | Command::Doctor(_)
+                Command::Doctor(_)
                 | Command::Docs(_)
-                | Command::Replay(_)
                 | Command::GateGuard(_)
                 | Command::BgExec
                 | Command::Ls(LsArgs {
@@ -116,11 +106,9 @@ impl Threads {
             ) => Self::None,
             Some(
                 Command::Ctl(_)
-                | Command::Peer(_)
                 | Command::Attach(_)
                 | Command::Bg(_)
                 | Command::Mcp(_)
-                | Command::Brief(_)
                 | Command::Ls(_)
                 | Command::Kill(_)
                 | Command::Auth(_)
@@ -209,7 +197,6 @@ fn without_resume(args: &[std::ffi::OsString]) -> Vec<std::ffi::OsString> {
 /// The commands of [`Threads::None`].
 fn run_now(cli: Cli) -> u8 {
     match cli.command {
-        Some(Command::Observe(args)) => kelir::ipc::observe::cli(&args),
         Some(Command::Ls(LsArgs {
             command: Some(command),
             ..
@@ -221,7 +208,6 @@ fn run_now(cli: Cli) -> u8 {
         Some(Command::BgExec) => kelir::features::bg::exec_main(),
         Some(Command::Doctor(args)) => kelir::ipc::doctor::doctor(args),
         Some(Command::Docs(args)) => kelir::docs::cli(&args),
-        Some(Command::Replay(args)) => kelir::ipc::replay::replay(&args),
         #[cfg(unix)]
         Some(Command::GateGuard(args)) => {
             kelir::features::gates::reap::guard_main(args.parent, args.group, &args.token, args.ttl)
@@ -244,12 +230,10 @@ async fn run(cli: Cli) -> u8 {
         // Flags before the subcommand fill in what it did not set.
         Some(Command::Tui(args)) => kelir::core::session::tui(args.with_fallback(cli.tui)).await,
         Some(Command::Ctl(args)) => kelir::ipc::ctl::ctl(args).await,
-        Some(Command::Peer(args)) => kelir::ipc::peer::peer(args).await,
         Some(Command::Attach(args)) => kelir::ipc::attach::run(args).await,
         Some(Command::View(args)) => kelir::core::session::view(args).await,
         Some(Command::Bg(args)) => kelir::features::bg::cli(args.command).await,
         Some(Command::Mcp(args)) => kelir::features::mcp::cli::run(args.words).await,
-        Some(Command::Brief(args)) => kelir::features::children::cli::brief(args).await,
         Some(Command::Ls(args)) => kelir::features::children::cli::ls(args).await,
         Some(Command::Kill(args)) => kelir::features::children::cli::kill(args).await,
         Some(Command::Channel(args)) => kelir::features::channel::run(args).await,
@@ -286,14 +270,9 @@ async fn run(cli: Cli) -> u8 {
         Some(Command::BgShim(args)) => kelir::features::bg::shim_main(args).await,
         Some(Command::BgWarm) => kelir::features::bg::warm_main().await,
         // Taken by `run_now`.
-        Some(
-            Command::Observe(_)
-            | Command::Doctor(_)
-            | Command::Docs(_)
-            | Command::Replay(_)
-            | Command::GateGuard(_)
-            | Command::BgExec,
-        ) => misplaced(),
+        Some(Command::Doctor(_) | Command::Docs(_) | Command::GateGuard(_) | Command::BgExec) => {
+            misplaced()
+        }
         // `kelir` with no subcommand is the interactive session.
         None => kelir::core::session::tui(cli.tui).await,
     }

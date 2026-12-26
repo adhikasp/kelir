@@ -281,7 +281,8 @@ pub struct LiveSession {
     stdout: tokio::io::BufReader<tokio::process::ChildStdout>,
     stderr: Arc<Mutex<String>>,
     stderr_task: tokio::task::JoinHandle<()>,
-    _temp: tempfile::TempDir,
+    /// Shared with a [`Sandbox::from_live`], which may outlive this session.
+    temp: Arc<tempfile::TempDir>,
     pub cwd: PathBuf,
     pub config: PathBuf,
     pub state: PathBuf,
@@ -431,7 +432,7 @@ impl LiveSession {
             stdout: tokio::io::BufReader::new(stdout),
             stderr: buffer,
             stderr_task: task,
-            _temp: temp,
+            temp: Arc::new(temp),
             cwd,
             config,
             state,

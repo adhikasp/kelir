@@ -1,4 +1,4 @@
-//! Reviewer-added regression probes for the M4 fix round (docs/reviews/M4-review-round2.md).
+//! Adversarial tests, from review.
 //!
 //! They look for what the fixes could have broken: promoted jobs and a killed
 //! session, the two ways a shim is started, a dead shim, pid identity, cwd and

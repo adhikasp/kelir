@@ -267,7 +267,7 @@ async fn r3_steer_refuses_other_verbs_and_empty_say() {
         ],
     );
     let mut err = String::new();
-    for command in ["end", "observe", "say", "say hello from the viewer"] {
+    for command in ["end", "compact", "say", "say hello from the viewer"] {
         let a = attach_in(
             &state,
             &cwd,
@@ -282,7 +282,7 @@ async fn r3_steer_refuses_other_verbs_and_empty_say() {
         err.contains("only `say <text>` and `stop`"),
         "no refusal: {err}"
     );
-    for name in ["end", "observe"] {
+    for name in ["end", "compact"] {
         assert!(
             err.contains(&format!("got `{name}`")),
             "{name} not refused: {err}"

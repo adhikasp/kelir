@@ -1,11 +1,10 @@
-//! M5-B review (QA): adversarial tests for the Herdr line, the pushed hint, memory, media notes and
-//! `observe`, against the mock provider. A failing test here is a finding (see docs/reviews/m5b-review.md).
+//! Adversarial tests for the Herdr line, the pushed hint, memory, media notes, and the log as
+//! the only source of the request body.
 
 // Test crates target behaviour, not pedantic style (#23).
 #![allow(clippy::pedantic, clippy::nursery)]
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::support::*;
@@ -289,56 +288,48 @@ async fn one_scoring_call_per_prompt_across_steps_and_none_on_resume() {
 
 // ------------------------------------------------------------------ (3) memory
 // --------------------------------------------------------------- (4) attachments
-// ------------------------------------------------------------------ (5) observe
+// ------------------------------------------- (5) the log rebuilds the wire body
 
-/// Observe at a held (in-flight) request equals that request's wire body, byte for byte.
-pub(super) async fn observe_equals(
+/// The bytes of a request body's `messages` array, without the closing bracket.
+fn message_bytes(body: &str) -> &str {
+    let start = body.find("\"messages\":").expect("a messages field") + "\"messages\":".len();
+    let mut values = serde_json::Deserializer::from_str(&body[start..]).into_iter::<Value>();
+    values.next().expect("an array").expect("valid JSON");
+    &body[start..start + values.byte_offset() - 1]
+}
+
+/// A new process that rebuilds the finished session from its log sends, byte for byte, the
+/// messages request `index` carried, and only adds to them.
+async fn resume_extends_the_wire(
     mock: &Mock,
     sandbox: &Sandbox,
-    live: &LiveSession,
-    request_index: usize,
+    id: &str,
+    index: usize,
+    config_args: &[&str],
     label: &str,
 ) {
-    eventually(
-        &format!("{label}: the request to arrive"),
-        || mock.request_count() > request_index,
-        || live.dump(),
-    )
-    .await;
-    let wire = mock.requests()[request_index].raw_body.clone();
-    let raw = sandbox
-        .kelir(&mock.base_url(), &["observe", &live.id, "--raw"], &[])
-        .await;
-    assert_eq!(raw.code, 0, "{label}: {}", raw.stderr);
-    if raw.stdout != wire {
-        let a: Value = serde_json::from_str(&raw.stdout).unwrap();
-        let b: Value = serde_json::from_str(&wire).unwrap();
-        let mut diff = Vec::new();
-        for key in [
-            "model",
-            "tools",
-            "reasoning_effort",
-            "parallel_tool_calls",
-            "messages",
-        ] {
-            if a[key] != b[key] {
-                diff.push(key);
-            }
-        }
-        panic!(
-            "{label}: observe --raw differs from the wire body; differing keys {diff:?}; observe has {} messages, wire {}",
-            a["messages"].as_array().map_or(0, Vec::len),
-            b["messages"].as_array().map_or(0, Vec::len)
-        );
-    }
+    let before = mock.request_count();
+    let mut args = vec!["run", "--json", "--resume", id];
+    args.extend_from_slice(config_args);
+    args.push("resumed");
+    let out = sandbox.kelir(&mock.base_url(), &args, &[]).await;
+    assert_eq!(out.code, 0, "{label}: {}", out.stderr);
+    let requests = mock.requests();
+    assert!(requests.len() > before, "{label}: the resume sent nothing");
+    let resumed = &requests[requests.len() - 1].raw_body;
+    let wire = message_bytes(&requests[index].raw_body);
+    assert!(
+        message_bytes(resumed).starts_with(wire),
+        "{label}: the resumed request does not extend request {index}\nwire: {wire}\nresumed: {resumed}"
+    );
 }
 
 #[tokio::test]
-async fn observe_equals_the_wire_after_a_source_change() {
-    let gate = Arc::new(tokio::sync::Notify::new());
+async fn the_log_rebuilds_the_wire_after_a_source_change() {
     let mock = Mock::start(vec![
         Reply::Sse(sse(&text_turn("first", 0))),
-        Reply::Gated(gate.clone(), sse(&text_turn("second", 0))),
+        Reply::Sse(sse(&text_turn("second", 0))),
+        Reply::Sse(sse(&text_turn("resumed", 0))),
     ])
     .await;
     let mut live = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
@@ -346,44 +337,44 @@ async fn observe_equals_the_wire_after_a_source_change() {
     live.wait_for("turn_ended").await;
     std::fs::write(live.cwd.join("AGENTS.md"), "RULES v2 changed").unwrap();
     let sandbox = Sandbox::from_live(&live);
+    let id = live.id.clone();
     live.ctl(&["say", "again"]).await;
-    observe_equals(&mock, &sandbox, &live, 1, "source change").await;
-    gate.notify_one();
     live.wait_for("turn_ended").await;
     let (code, stderr) = live.end().await;
     assert_eq!(code, 0, "{stderr}");
+    resume_extends_the_wire(&mock, &sandbox, &id, 1, &[], "source change").await;
 }
 
 #[tokio::test]
-async fn observe_equals_the_wire_after_a_hint() {
-    let gate = Arc::new(tokio::sync::Notify::new());
+async fn the_log_rebuilds_the_wire_after_a_hint() {
     let mock = Mock::start(vec![
         scorer_reply(&[]),
         Reply::Sse(sse(&text_turn("first", 0))),
         scorer_reply(&["sift"]),
-        Reply::Gated(gate.clone(), sse(&text_turn("second", 0))),
+        Reply::Sse(sse(&text_turn("second", 0))),
+        Reply::Sse(sse(&text_turn("resumed", 0))),
     ])
     .await;
     let mut live = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], HINT).await;
     live.wait_for("turn_ended").await;
     write_skill(&live.cwd);
     let sandbox = Sandbox::from_live(&live);
+    let id = live.id.clone();
     live.ctl(&["say", "this log is too long"]).await;
-    observe_equals(&mock, &sandbox, &live, 3, "hint").await;
+    live.wait_for("turn_ended").await;
     let body = mock.requests()[3].body.to_string();
     assert!(body.contains("might be relevant: sift"), "{body}");
-    gate.notify_one();
-    live.wait_for("turn_ended").await;
     let (code, stderr) = live.end().await;
     assert_eq!(code, 0, "{stderr}");
+    resume_extends_the_wire(&mock, &sandbox, &id, 3, &[], "hint").await;
 }
 
 #[tokio::test]
-async fn observe_equals_the_wire_after_a_model_swap() {
-    let gate = Arc::new(tokio::sync::Notify::new());
+async fn the_log_rebuilds_the_wire_after_a_model_swap() {
     let mock = Mock::start(vec![
         Reply::Sse(sse(&text_turn("first", 0))),
-        Reply::Gated(gate.clone(), sse(&text_turn("second", 0))),
+        Reply::Sse(sse(&text_turn("second", 0))),
+        Reply::Sse(sse(&text_turn("resumed", 0))),
     ])
     .await;
     let mut live = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
@@ -391,47 +382,47 @@ async fn observe_equals_the_wire_after_a_model_swap() {
     let swap = live.ctl(&["model", "anthropic/claude-sonnet-4.5"]).await;
     assert_eq!(swap.code, 0, "{}{}", swap.stdout, swap.stderr);
     let sandbox = Sandbox::from_live(&live);
+    let id = live.id.clone();
     live.ctl(&["say", "again"]).await;
-    observe_equals(&mock, &sandbox, &live, 1, "model swap").await;
+    live.wait_for("turn_ended").await;
     assert_eq!(
         mock.requests()[1].body["model"],
         "anthropic/claude-sonnet-4.5"
     );
-    gate.notify_one();
-    live.wait_for("turn_ended").await;
     let (code, stderr) = live.end().await;
     assert_eq!(code, 0, "{stderr}");
+    resume_extends_the_wire(&mock, &sandbox, &id, 1, &[], "model swap").await;
 }
 
 #[tokio::test]
-async fn observe_equals_the_wire_on_a_retry() {
-    let gate = Arc::new(tokio::sync::Notify::new());
+async fn the_log_rebuilds_the_wire_on_a_retry() {
     let mock = Mock::start(vec![
         Reply::Http(503, "{\"error\":\"busy\"}".into()),
-        Reply::Gated(gate.clone(), sse(&text_turn("second", 0))),
+        Reply::Sse(sse(&text_turn("second", 0))),
+        Reply::Sse(sse(&text_turn("resumed", 0))),
     ])
     .await;
     let mut live = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
     let sandbox = Sandbox::from_live(&live);
-    observe_equals(&mock, &sandbox, &live, 1, "retry").await;
+    let id = live.id.clone();
+    live.wait_for("turn_ended").await;
     assert_eq!(
         mock.requests()[0].raw_body,
         mock.requests()[1].raw_body,
         "a retry re-sends the identical body"
     );
-    gate.notify_one();
-    live.wait_for("turn_ended").await;
     let (code, stderr) = live.end().await;
     assert_eq!(code, 0, "{stderr}");
+    resume_extends_the_wire(&mock, &sandbox, &id, 1, &[], "retry").await;
 }
 
 #[tokio::test]
-async fn observe_equals_the_wire_after_a_compaction() {
-    let gate = Arc::new(tokio::sync::Notify::new());
+async fn the_log_rebuilds_the_wire_after_a_compaction() {
     let mock = Mock::start(vec![
         Reply::Sse(sse(&text_turn(&"a long answer ".repeat(400), 0))),
         Reply::Sse(sse(&text_turn("SUMMARY OF EARLIER WORK", 0))),
-        Reply::Gated(gate.clone(), sse(&text_turn("after", 0))),
+        Reply::Sse(sse(&text_turn("after", 0))),
+        Reply::Sse(sse(&text_turn("resumed", 0))),
     ])
     .await;
     let mut live = LiveSession::start(
@@ -449,49 +440,22 @@ async fn observe_equals_the_wire_after_a_compaction() {
         compacted.stdout, compacted.stderr
     );
     let sandbox = Sandbox::from_live(&live);
+    let id = live.id.clone();
     live.ctl(&["say", "continue"]).await;
-    observe_equals(&mock, &sandbox, &live, 2, "compaction").await;
-    gate.notify_one();
     live.wait_for("turn_ended").await;
     let (code, stderr) = live.end().await;
     assert_eq!(code, 0, "{stderr}");
+    resume_extends_the_wire(&mock, &sandbox, &id, 2, &[], "compaction").await;
 }
 
+/// A viewed image (TUI v2 pointer path) and a media note together: the log rebuilds both,
+/// and the image is sent once.
 #[tokio::test]
-async fn observe_on_damaged_or_missing_sessions_fails_cleanly() {
-    let sandbox = Sandbox::new("");
-    let base = "http://127.0.0.1:9/api/v1";
-    // A session dir with no events, one with a torn first line, one with only garbage.
-    for (name, content) in [
-        ("ses_empty", ""),
-        ("ses_torn", "{\"type\":\"session_sta"),
-        ("ses_garbage", "not json\nstill not json\n"),
-    ] {
-        let dir = sandbox.state.join("sessions").join(name);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("events.jsonl"), content).unwrap();
-        let out = sandbox.kelir(base, &["observe", name], &[]).await;
-        assert_ne!(out.code, 0, "{name}: {}", out.stdout);
-        assert!(
-            !out.stderr.contains("panicked"),
-            "{name}: panic: {}",
-            out.stderr
-        );
-        assert!(!out.stderr.trim().is_empty(), "{name}: no explanation");
-    }
-    let out = sandbox.kelir(base, &["observe", "ses_nope"], &[]).await;
-    assert_ne!(out.code, 0);
-    assert!(!out.stderr.contains("panicked"));
-}
-
-/// A viewed image (TUI v2 pointer path) and a media note together: observe still equals the wire,
-/// the image is sent once, and the human view does not dump base64.
-#[tokio::test]
-async fn observe_equals_the_wire_with_an_image_and_a_media_note() {
-    let gate = Arc::new(tokio::sync::Notify::new());
+async fn the_log_rebuilds_the_wire_with_an_image_and_a_media_note() {
     let mock = Mock::start(vec![
         Reply::Sse(sse(&text_turn("first", 0))),
-        Reply::Gated(gate.clone(), sse(&text_turn("second", 0))),
+        Reply::Sse(sse(&text_turn("second", 0))),
+        Reply::Sse(sse(&text_turn("resumed", 0))),
     ])
     .await;
     let mut live = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
@@ -512,23 +476,16 @@ async fn observe_equals_the_wire_with_an_image_and_a_media_note() {
         assert_eq!(answer.code, 0, "{}{}", answer.stdout, answer.stderr);
     }
     let sandbox = Sandbox::from_live(&live);
+    let id = live.id.clone();
     live.ctl(&["say", "look"]).await;
-    observe_equals(&mock, &sandbox, &live, 1, "image + media note").await;
+    live.wait_for("turn_ended").await;
     let body = mock.requests()[1].body.to_string();
     assert_eq!(
         body.matches("data:image").count(),
         1,
         "the image is sent once"
     );
-    let human = sandbox
-        .kelir(&mock.base_url(), &["observe", &live.id], &[])
-        .await;
-    assert!(
-        !human.stdout.contains("base64,"),
-        "observe dumped image bytes"
-    );
-    gate.notify_one();
-    live.wait_for("turn_ended").await;
     let (code, stderr) = live.end().await;
     assert_eq!(code, 0, "{stderr}");
+    resume_extends_the_wire(&mock, &sandbox, &id, 1, &[], "image + media note").await;
 }

@@ -33,7 +33,6 @@ impl Session {
             ctx
         };
         let reopened = prepared.resume.is_some();
-        crate::features::herdr::ctx::note_pane(&prepared.dir);
         let mut session = Session {
             log: Log {
                 writer,

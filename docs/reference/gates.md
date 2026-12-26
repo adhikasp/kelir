@@ -19,8 +19,7 @@ Nothing is enabled by default. Opinions live in gates, not in the core.
 project**: list its directory in the machine config's `trusted_projects` (a
 directory covers everything under it), or set `KELIR_TRUST_PROJECT=1` for one
 run. Otherwise they are skipped, each with an `error` event (`where` `gate`,
-"not started: this project is not trusted"), and `observe` marks them
-`trusted: false`. A project config cannot trust itself (`trusted_projects` there
+"not started: this project is not trusted"). A project config cannot trust itself (`trusted_projects` there
 is ignored with a warning).
 
 ## Declaring a gate (three equivalent ways)
@@ -225,11 +224,11 @@ skipped`), never queued or retried. A spawn failure is one `gate` event with `er
 never a retry. A kelir started by a gate (it inherits `KELIR_GATE_EVENT`) runs **no
 gates**: a gate never triggers gates. An empty command is a config error at load.
 
-**Child sessions** (`kelir run --child`, `kelir brief`) run the same gates with their
+**Child sessions** (`kelir run --child`) run the same gates with their
 own session directory, their own `gate` events, and the same scrubbed environment. The
 cap is per process, so a child is limited to **2** live gate processes (the root keeps
 8): 8 + 16 x 2 = **40** for a whole tree. A prompt a parent hands to a child (`from`
-`parent` or `brief`) is not a human prompt and meets no `prompt_submit` gate.
+`parent`) is not a human prompt and meets no `prompt_submit` gate.
 
 ## What a gate's environment holds
 
@@ -246,9 +245,7 @@ key, no `key_env` variable. A gate that needs a secret is given it in its own
 One `gate` event per run (`gate`, `event`, `decision`, `reason`, `ms`,
 `rewritten?`, `error?`), failed-open runs included. A rewritten input is in the
 `call_started`/`call_settled`, `user` or `turn_ended` event that used it.
-`kelir observe <session>` prints the effective gates (`== gates ==`: commands and
-`env` names only) and their runs (`== gates fired ==`); `kelir ctl <session>
-status` carries `declared`, `runs`, `denied`, `rewritten`, `failed_open` and the
+`kelir ctl <session> status` carries `declared`, `runs`, `denied`, `rewritten`, `failed_open` and the
 `last` run.
 
 ## The example gates (`examples/gates/`)

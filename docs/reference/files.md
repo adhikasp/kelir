@@ -54,8 +54,8 @@ un-settle the job.
 
 Session ids are ULIDs, so the directory names sort into creation order and
 `ctl latest` can pick the newest; `kelir ls` shows them as a tree (a child's
-`session_started` names its `parent`). The id is also the provider's prompt-cache key
-(a `brief` uses its parent's). A child is a session of its own and lives in the same
+`session_started` names its `parent`). The id is also the provider's prompt-cache key.
+A child is a session of its own and lives in the same
 `sessions/` directory as its parent.
 
 ## State root, outside a session
@@ -111,7 +111,6 @@ name (`docs/reference/mcp.md`).
 | `locks/` | `src/governor.rs` | at most N requests in flight per provider |
 | `names/` | `src/names.rs` | named sessions; the session `owner` file |
 | `owner` | `src/names.rs` | the process that owns the session (pid, start) |
-| `pane` | `src/features/herdr/ctx.rs` | the Herdr pane the session's own terminal runs in, read by `kelir peer` |
 | `spool/` | `src/channel.rs` | channel mode's inbound queue and the live `kelir channel` status snapshot (`spool/status.json`) |
 | `names/<name>.*` | `src/namedrun.rs`, `src/names.rs` | name binding, single-flight lock, STATUS |
 

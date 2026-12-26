@@ -2,8 +2,7 @@
 
 All notable changes to kelir are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
-semantic versioning. The milestone-by-milestone evidence (test counts, commit
-ids, reviewer verdicts) is in `docs/PROGRESS.md`.
+semantic versioning.
 
 ## [Unreleased]
 
@@ -633,6 +632,4 @@ ids, reviewer verdicts) is in `docs/PROGRESS.md`.
 
 ## 0.1.0 development history
 
-The first published version. It corresponds to the state of `main` at the
-publication commit recorded in `docs/PUBLISH.md`. The changelog above is the
-release note; the detailed milestone table is in `docs/PROGRESS.md`.
+The first published version.

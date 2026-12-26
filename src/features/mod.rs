@@ -91,8 +91,8 @@ pub(crate) fn early_feature_verb(
         session.mcp_do(|mcp, session| mcp.verb(session, request, reply));
         return Ok(());
     }
-    if request.verb == crate::features::children::VERB || request.verb == "brief" {
-        session.child_or_brief(request, reply);
+    if request.verb == crate::features::children::VERB {
+        session.child_verb(request, reply);
         return Ok(());
     }
     Err((request, reply))

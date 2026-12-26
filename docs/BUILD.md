@@ -234,12 +234,12 @@ one round red.
 | `e2e_m4::a_client_cannot_fabricate_a_background_job` | nextest under load | "end was refused": `LiveSession::end` got a non-zero exit from `kelir ctl <id> end` with empty stdout/stderr |
 | `e2e_tui::a_ctrl_c_before_the_first_message_does_not_stop_the_turn` | nextest, four suites at once | retried: the PTY screen did not show the turn finishing in time |
 | `review_steer1::a_failing_model_list_does_not_fail_the_session` | nextest on Linux | `TRY 2 PASS`, 0.07 s |
-| `review_m4::r12_a_graceful_exit_leaves_a_promoted_job_running` | `cargo test`, previously | "end was refused" (`docs/QUEUE.md`) |
+| `review_m4::r12_a_graceful_exit_leaves_a_promoted_job_running` | `cargo test`, previously | "end was refused" |
 
 **This is not nextest.** Reproduced with the old runner too: five runs of `cargo test --test e2e_m4` under
 six busy loops gave one "end was refused" (runs 1-4 passed, run 5 failed). `a_client_cannot_fabricate_a_background_job`
 passed 8/8 under the same load in isolation and 5/5 with `cargo test`. The failure is the known `ctl end`
-race on a loaded box (STEER-9, `docs/QUEUE.md:61`), not the per-process test model. Nextest only makes it
+race on a loaded box (STEER-9), not the per-process test model. Nextest only makes it
 easier to *see*, because it names the retry.
 
 **Two test groups.** `cargo test` runs one test *binary* at a time, so the PTY tests and the

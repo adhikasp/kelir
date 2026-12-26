@@ -10,12 +10,6 @@ use crate::main_cli::CtlArgs;
 use crate::paths;
 
 pub async fn ctl(args: CtlArgs) -> u8 {
-    // `observe` is a read, not a steer: it needs no boundary, no token and no log line, so it is answered
-    // from the session's log (same as `kelir observe`; `ctl <s> observe raw` prints the exact body).
-    if args.verb == "observe" {
-        let raw = args.args.iter().any(|arg| arg == "raw" || arg == "--raw");
-        return crate::ipc::observe::run(&args.session, raw, None);
-    }
     let flags = verbs::CliFlags {
         now: args.now,
         call: args.call.clone(),
@@ -49,25 +43,11 @@ pub async fn ctl(args: CtlArgs) -> u8 {
         let dir = paths::session_dir(id);
         // The token comes from the session's own `<session dir>/token`, which only its owner can read: a
         // human's terminal knows which session it is steering, so it reads that file rather than the
-        let sent = if args.verb == "brief" {
-            ipc::request_with_token_file_within(
-                &dir,
-                id,
-                &request,
-                crate::features::children::FOREGROUND_WAIT,
-            )
-            .await
-        } else {
-            ipc::request_with_token_file(&dir, id, &request).await
-        };
+        let sent = ipc::request_with_token_file(&dir, id, &request).await;
         match sent {
             Ok(response) => {
                 // `status` reads for a human unless `--json` asks for the line.
                 match (&args.verb[..], &response.state, args.json) {
-                    // A brief's answer is the child's final text.
-                    ("brief", Some(state), false) if response.ok => {
-                        println!("{}", state["result"].as_str().unwrap_or(""));
-                    }
                     ("status", Some(state), false) if response.ok => {
                         println!("{}", crate::provider::usage::render_text(state));
                     }

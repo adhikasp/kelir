@@ -196,7 +196,6 @@ pub async fn child_host() -> u8 {
             return 2;
         }
     };
-    let brief = handoff.kind == crate::features::children::KIND_BRIEF;
     drive(Options {
         json: false,
         // The parent wants the answer on stdout, nothing else.
@@ -211,9 +210,7 @@ pub async fn child_host() -> u8 {
             max_steps: None,
         },
         task: vec![handoff.task.clone()],
-        // A brief is the parent's log, copied and cut: it continues that log
-        // with the question.
-        resume: brief.then(|| handoff.session.clone()),
+        resume: None,
         id: None,
         child: Some(handoff),
         run_options: None,

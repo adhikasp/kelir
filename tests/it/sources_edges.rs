@@ -1,8 +1,7 @@
 //! M5-A review (reviewer's adversarial tests): sources and skills.
 //!
 //! Tests that pass pin behaviour the milestone promises. The ones that once
-//! carried `#[ignore = "FINDING Fn: ..."]` each proved one defect in
-//! docs/reviews/m5a-review.md; the M5-A fixes job un-ignored them and they now
+//! carried `#[ignore = "FINDING Fn: ..."]` each proved one defect; the M5-A fixes job un-ignored them and they now
 //! pass. Where a fix made the old assertion wrong rather than the code, the
 //! assertion was corrected and says so in place (the 3 MB file is now capped,
 //! F7; an edit back is now announced, F1); nothing was loosened. Two tests also

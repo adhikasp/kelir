@@ -3,7 +3,7 @@ Status: analyst note, 2026-11-19. The implementer follows it and may deviate wit
 `docs/DEVIATIONS.md`. Facts below are *observed* unless marked `(recalled)` (not driven in this
 session) or `(source)` (read from kelir's code).
 
-> **Amended by tui3 (`docs/tasks/TUI3-fixes.md`, 2026-11-20).** The maintainer's calm pass changed
+> **Amended by tui3 (2026-11-20).** The maintainer's calm pass changed
 > four things this note describes, and the sections below are corrected where they are now wrong:
 >
 > 1. The **facts row** is `kelir <phase> · model · <n> tok` only. Step count, cache % and cost are

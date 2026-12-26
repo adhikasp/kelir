@@ -32,13 +32,12 @@ improve.
   cached prefix. Large tool outputs stay on disk instead of taking over the
   context window. [Instructions and skills](docs/reference/sources-and-skills.md)
 - **Keep work recoverable.** Sessions live in append-only JSONL logs. Resume
-  from the log, inspect full tool output, or use `kelir observe` to see the
-  model's next request. An interrupted command with an unknown outcome isn't
+  from the log, inspect full tool output. An interrupted command with an unknown outcome isn't
   silently rerun. [How sessions work](docs/reference/files.md)
 - **Handle long jobs and coordination.** Long shell commands can become
   background jobs rather than getting killed at the time limit. Kelir can run
   child sessions, and live sessions on the same machine can message each other
-  with `kelir peer`. [Background jobs](docs/reference/verbs.md) ·
+  with `kelir ctl <session> say`. [Background jobs](docs/reference/verbs.md) ·
   [Child sessions](docs/reference/children.md)
 - **Put policy in your hands.** Optional gates enforce the rules you choose.
   They aren't an OS sandbox, and Kelir has no built-in approval prompts.
@@ -119,7 +118,7 @@ to another program. To reopen a session, use `kelir --resume <session>`.
 | Connect tools or enforce a project rule | [MCP](docs/reference/mcp.md) · [Gates](docs/reference/gates.md) · [Gate examples](examples/gates/) |
 | Run longer jobs without babysitting a terminal | [Background jobs and steering](docs/reference/verbs.md) · [Child sessions](docs/reference/children.md) · [Scheduled jobs](docs/reference/jobs.md) |
 | Connect an external chat interface | [Channel bridges](docs/reference/channels.md) |
-| Understand the design | [Specification](docs/SPEC.md) · [Development notes](docs/retros/) |
+| Understand the design | [Specification](docs/SPEC.md) · [Deviations from it](docs/DEVIATIONS.md) |
 
 The reference also ships in the binary: try `kelir docs` or `kelir docs tui`.
 For recent changes, see the [changelog](CHANGELOG.md). To help build it, see

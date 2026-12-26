@@ -117,15 +117,10 @@ impl Family {
     }
 
     pub(super) fn session_for(&self, task_prefix: &str) -> (String, Vec<Value>) {
-        // A brief's log starts with a copy of its parent's, task included: the
-        // session that is the task's own is the one with no parent.
         let found: Vec<_> = self
             .by_task()
             .into_iter()
-            .filter(|(_, task, log)| {
-                task.starts_with(task_prefix)
-                    && !(log[0]["parent"].is_string() && log[0]["depth"] != 0 && task == "ROOT")
-            })
+            .filter(|(_, task, _)| task.starts_with(task_prefix))
             .collect();
         assert_eq!(
             found.len(),
@@ -320,11 +315,6 @@ async fn outside_a_session_the_child_flags_say_so() {
         .await;
     assert_eq!(out.code, 2, "{}", out.stderr);
     assert!(out.stderr.contains("KELIR_SOCK"), "{}", out.stderr);
-    let out = sandbox
-        .kelir("http://127.0.0.1:9/v1", &["brief", "what?"], &[])
-        .await;
-    assert_eq!(out.code, 2);
-    assert!(out.stderr.contains("no session"), "{}", out.stderr);
     let out = sandbox.kelir("http://127.0.0.1:9/v1", &["kill"], &[]).await;
     assert_eq!(out.code, 2);
     let out = sandbox
@@ -528,7 +518,6 @@ async fn depth_four_is_refused() {
     assert_eq!(started[0]["depth"], 3);
 }
 
-// ------------------------------------------------------------------- brief
 // ----------------------------------------------------------- ls and kill
 // ------------------------------------------------- live sessions: orphans
 // -------------------------------------------------------------- security
@@ -552,13 +541,6 @@ pub(super) async fn wait_gone(pids: &[u32], within: Duration) {
 
 pub(super) fn last_text(request: &Recorded) -> String {
     request.messages().last().map(text_of).unwrap_or_default()
-}
-
-pub(super) fn is_brief(request: &Recorded) -> bool {
-    request
-        .messages()
-        .iter()
-        .any(|message| message["role"] == "user" && text_of(message).starts_with("BRIEFQ"))
 }
 
 /// The live children of a root, from `ctl status --json`.

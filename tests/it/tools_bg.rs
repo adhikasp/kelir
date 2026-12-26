@@ -1,4 +1,4 @@
-//! Reviewer-added adversarial tests for M4 (see docs/reviews/M4-review.md).
+//! Adversarial tests, from review.
 //!
 //! These try to break background jobs rather than mirror the implementation: real
 //! processes, real shims, no mocks of the OS. A failing test here is a real bug;

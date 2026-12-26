@@ -86,10 +86,6 @@ pub enum Verb {
     Cancel {
         id: String,
     },
-    /// `brief <question>`: a side question as a child on a by-value snapshot of the session.
-    Brief {
-        question: String,
-    },
     /// A child of this session settled (or the root reaped it): the session's own bookkeeping, raised by
     /// the task that waited for it.
     Child(Box<crate::features::children::ChildNote>),
@@ -102,7 +98,7 @@ impl Verb {
     /// Every verb `parse` accepts, for the docs drift test.
     pub const NAMES: &'static [&'static str] = &[
         "say", "later", "stop", "model", "tools", "skills", "compact", "view", "bg", "cancel",
-        "brief", "status", "end",
+        "status", "end",
     ];
 
     /// Where the verb is meant to apply; this is what the `verb` event says.
@@ -113,7 +109,6 @@ impl Verb {
             | Verb::End
             | Verb::Bg(..)
             | Verb::Cancel { .. }
-            | Verb::Brief { .. }
             | Verb::Child(..)
             | Verb::Status
             | Verb::View { .. } => "now",
@@ -139,7 +134,6 @@ impl Verb {
             | Verb::Stop { .. }
             | Verb::End
             | Verb::Bg(..)
-            | Verb::Brief { .. }
             | Verb::Child(..)
             | Verb::Status
             | Verb::Cancel { .. } => true,
@@ -305,9 +299,6 @@ pub fn parse(name: &str, args: &Value) -> Result<Verb, String> {
         }
         "end" => Ok(Verb::End),
         "status" => Ok(Verb::Status),
-        "brief" => Ok(Verb::Brief {
-            question: text_arg(args, "brief")?,
-        }),
         // Applies at the next `before_step`: the summary is a provider call and
         // must not land inside a tool batch.
         "compact" => Ok(Verb::Compact {
@@ -329,7 +320,7 @@ pub fn parse(name: &str, args: &Value) -> Result<Verb, String> {
             id: cancel_id(args)?,
         }),
         other => Err(format!(
-            "unknown verb `{other}` (say, later, stop, model, tools, compact, skills, view, end, cancel, status, brief)"
+            "unknown verb `{other}` (say, later, stop, model, tools, compact, skills, view, end, cancel, status)"
         )),
     }
 }
@@ -346,7 +337,6 @@ pub fn loggable_args(name: &str, args: &Value) -> Value {
         "view" => &["path"],
         "compact" => &["focus"],
         "cancel" => &["id", "job"],
-        "brief" => &["text"],
         "bg" => {
             // A job status, re-serialised: only the fields the type knows.
             return serde_json::from_value::<crate::features::bg::Status>(args.clone())
@@ -361,7 +351,7 @@ pub fn loggable_args(name: &str, args: &Value) -> Value {
         Value::String(_)
             if matches!(
                 name,
-                "say" | "later" | "model" | "skills" | "view" | "cancel" | "brief"
+                "say" | "later" | "model" | "skills" | "view" | "cancel"
             ) =>
         {
             args.clone()
@@ -419,8 +409,8 @@ pub fn cli_args(verb: &str, words: &[String], flags: &CliFlags) -> Result<Value,
         None => {
             let text = words.join(" ");
             match verb {
-                "say" | "later" | "brief" if text.trim().is_empty() => json!({}),
-                "say" | "later" | "brief" => json!({"text": text}),
+                "say" | "later" if text.trim().is_empty() => json!({}),
+                "say" | "later" => json!({"text": text}),
                 "stop" => {
                     let mut args = json!({});
                     if !text.trim().is_empty() {

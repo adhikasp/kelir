@@ -1,6 +1,5 @@
 //! Single-flight: one lock per job (`jobs/<name>/lock`).
-//! The design is `scripts/gate-lock.sh`'s, in Rust, with the lessons of
-//! `docs/reviews/buildinfra-review.md` built in:
+//! The design is `scripts/gate-lock.sh`'s, in Rust:
 
 use std::io;
 use std::path::{Path, PathBuf};

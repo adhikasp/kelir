@@ -125,8 +125,7 @@ impl Broker {
         self.0.servers.keys().cloned().collect()
     }
 
-    /// `(name, description)` of every configured server, for the hint and
-    /// `observe`.
+    /// `(name, description)` of every configured server, for the hint.
     pub fn descriptions(&self) -> Vec<(String, String)> {
         self.0
             .servers

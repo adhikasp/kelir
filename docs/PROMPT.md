@@ -3,8 +3,6 @@
 `src/prompt.md` is embedded at build time and is the head of every request's frozen prefix, so it is
 also the one place where a wording change can be measured across sessions. This file holds the
 numbers that argue for the current wording, the command that produced them, and the change itself.
-The brief: `docs/tasks/STEER-12.md`; the reasoning and the defects found on the way:
-`docs/retros/steer12-impl-notes.md`.
 
 ## The measurement
 
@@ -277,8 +275,8 @@ Expected movement, from the brief: read calls down 30-50%, big->cheap share from
 35%, gate outcomes the same or better. If it does not move, the next lever is either a notes-file
 helper (`kelir notes` — a verb that appends to the session's notes file in one call) or a repo-map
 command (`kelir map` — symbols and line ranges for the files a task names), not another prompt
-edit. A job that runs on the new prompt fills the AFTER column here and adds the verdict to
-`docs/PROGRESS.md`.
+edit. A job that runs on the new prompt fills the AFTER column here and adds the verdict
+here.
 
 **The six sessions above are not an AFTER.** None of them ran this prompt (see the table of prompts
 above); compare an AFTER set with the `batch-reads` row for the prompt it replaced, and with all six

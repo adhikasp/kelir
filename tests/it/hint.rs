@@ -15,9 +15,6 @@ mod context_metrics;
 #[path = "hint_herdr.rs"]
 mod hint_herdr;
 
-#[path = "hint_observe.rs"]
-mod hint_observe;
-
 #[path = "hint_herdr_adversarial.rs"]
 mod hint_herdr_adversarial;
 

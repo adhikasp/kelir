@@ -532,7 +532,6 @@ async fn a_denied_command_line_task_ends_the_run_with_a_reason_and_no_request() 
     assert_eq!(probe.seen("session_end")[0]["reason"], "denied");
 }
 
-// ------------------------------------------------------------------- observe
 // ------------------------------------------------------------- secrets (STEER-7)
 // ------------------------------------------------------------ skill-bound gate
 

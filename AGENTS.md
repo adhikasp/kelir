@@ -9,8 +9,8 @@ authoritative; if you must deviate, write the deviation and the reason in `docs/
   the gates, relays findings. Reports to you arrive as `<hc from="...">` messages.
 - **Implementer** (opencode): writes code and tests. Never starts other agents.
 - **Reviewer/tester** (Claude Code, separate pane): reads the diff, runs the unit/e2e suites, and
-  drives the real binary in a Herdr pane against a real model. Writes findings to
-  `docs/reviews/Mn-review.md`.
+  drives the real binary in a Herdr pane against a real model. Reports findings in the
+  pull request.
 
 ## Rules for everyone
 
@@ -31,7 +31,7 @@ into its boundaries. Keep it that way.
   directory; an exception needs a reason in `scripts/shape-allow.txt`.
 - Comments say **what** a piece of code does and why a choice was made, not
   **when** it was written. No milestone, review or retro tags in `src/`: that
-  history belongs in git, `docs/PROGRESS.md` and `docs/DEVIATIONS.md`.
+  history belongs in git and `docs/DEVIATIONS.md`.
 - There is one child-process runner, `src/sys/runner.rs` (plus the bg shim).
   New code calls its helpers; it does not call `Command::new` itself.
 - `#![feature(…)]` appears only in `src/lib.rs` and only for a feature on
@@ -127,8 +127,8 @@ Do not run the stages by hand in parallel with another worker's gate: the lock i
 one desktop from flaking each other (STEER-9). If you must bypass it, `--no-lock` exists for a driver that
 already holds it.
 
-Then reviewer sign-off from layer 3. Record the result in `docs/PROGRESS.md` (one row per milestone: date,
-commit, test counts, live-drive verdict, known gaps).
+Then reviewer sign-off from layer 3. Put the result in the pull request (test counts, live-drive
+verdict, known gaps).
 
 ## Linux gate
 
@@ -161,15 +161,13 @@ which has a console). Incident: 2026-11-19, 160+ stalled `bg-shim` jobs and thei
 
 ## Continuous driving never skips verification
 
-The orchestrator drives M5-A through M11 without pausing for the maintainer's approval between
-milestones. That is the only thing "continuous" removes. Every milestone and every steering job still
+Working without pausing for the maintainer's approval removes the pause and nothing else. Every job still
 ends with: the gates on Windows **and** Linux (`cargo fmt --check`, `clippy -D warnings`, full
 `cargo nextest run` with doctests via `cargo test --doc`, `scripts/gate.sh --linux=<machine>`). Never
 satisfy this with bare `cargo test`: it runs the binaries serially and its parallel mode has flaked on
-this suite; nextest plus the shipped test groups is the verified path. Then a **fresh reviewer's verdict** in `docs/reviews/`
-(PASS, or fixes verified), then the retro pass, and only then the next one starts. A failing gate or a
-FAIL verdict blocks the next item; it is fixed first. Each landed milestone is recorded in
-`docs/PROGRESS.md`.
+this suite; nextest plus the shipped test groups is the verified path. Then a **fresh reviewer's verdict** in the pull request
+(PASS, or fixes verified), and only then the next one starts. A failing gate or a FAIL verdict blocks the
+next item; it is fixed first.
 
 ## Parallel work: worktrees, one writer per worktree
 
@@ -183,10 +181,9 @@ files) because several jobs edit `session.rs`/`config.rs`. Never kill processes 
 ## Docs are part of done
 
 Every job that adds or changes a config key, CLI flag, env var, verb, event, file location or TUI key updates
-`docs/reference/` in the same commit series (a new key/verb/event is a row in `src/docs/tables.rs`, a new env var is
-one in `src/envs.rs`). Run `kelir docs --generate` and then `cargo test --lib docs`: the drift test reads
-the code both ways and fails on anything that is on one side only. Each milestone's Done list says "update
-`docs/reference/`" (docs/tasks/STEER-11.md).
+`docs/reference/` in the same commit series (a new env var is also a row in
+`src/envs.rs`). Then run `cargo nextest run --lib docs`: the drift test reads the code both ways and fails on anything
+that is on one side only.
 
 ## Never broadcast console signals (hard rule)
 

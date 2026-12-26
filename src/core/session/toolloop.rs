@@ -99,12 +99,6 @@ impl Session {
                 Some(ToolOutcome::denied(gate, reason))
             } else if disabled {
                 Some(ToolOutcome::disabled(&name))
-            } else if self.kids.brief && (name == "compact" || name == "edit") {
-                // The tool list is the parent's, byte for byte (that is what lets the prefix hit its cache);
-                // a brief answers, it does not change anything, so these two are refused by result.
-                Some(ToolOutcome::error(format!(
-                    "refused: this is a brief, a read-only side question on a snapshot; `{name}` is not available here. Answer from what you can read with bash"
-                )))
             } else if name == "compact" {
                 let focus = call
                     .args

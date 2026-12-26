@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Per-test failure rates under artificial load (STEER-9, docs/reviews/FLAKES.md).
+# Per-test failure rates under artificial load.
 #
 # usage: scripts/flake-rate.sh [rounds] [busy-loops] [outfile]
 #

@@ -5,10 +5,9 @@ use std::path::Path;
 use tokio::sync::oneshot;
 
 use crate::core::session::types::Session;
-use crate::core::verbs::Verb;
-use crate::features::children::{self, ChildNote, Entry, Handoff, KIND_BRIEF, Registry};
+use crate::features::children::{self, ChildNote, Entry, Handoff, Registry};
 use crate::features::children::{Plan, REMOTE_TEXT, ask_loop, ask_root, internal, state_of};
-use crate::ipc::{Request, Response};
+use crate::ipc::Response;
 
 impl Session {
     /// Kill the live descendants of `asker` that `target` (or `tree`) names.
@@ -192,18 +191,8 @@ pub(crate) async fn run_child(plan: Plan, reply: oneshot::Sender<Response>) {
         }
     };
 
-    // 2. A brief's snapshot.
     let dir = children::session_dir(&session);
-    if let Some((source, events)) = &plan.snapshot
-        && let Err(message) =
-            children::seed_snapshot(source, &dir, events, &session, &plan.me, depth)
-    {
-        let outcome = settle("error".into(), None, message.clone()).await;
-        let _ = outcome;
-        return refuse(&mut reply, message);
-    }
-
-    // 3. The process.
+    // 2. The process.
     let handoff = Handoff {
         kind: plan.kind.to_string(),
         child_id: child_id.clone(),
@@ -219,7 +208,6 @@ pub(crate) async fn run_child(plan: Plan, reply: oneshot::Sender<Response>) {
         root: plan.root.clone(),
         root_sock: plan.root_sock.clone(),
         root_token: plan.root_token.clone(),
-        cache_id: (plan.kind == KIND_BRIEF).then(|| plan.me.clone()),
     };
     let _ = crate::paths::create_private_dir(&dir);
     let mut host = match children::spawn_host(&handoff, &dir.join("host.err")).await {
@@ -423,38 +411,16 @@ pub(crate) async fn settle_child(
 
 impl Session {
     /// Who a task's `user` event says it came from: the command line, the
-    /// parent that started this child, or the parent asking a brief.
+    /// or the parent that started this child.
     pub(crate) fn task_from(&self) -> &'static str {
         if self.kids.root.is_none() {
             if crate::features::channel::is_channel_mode() {
                 return "channel";
             }
             self.run.task_from
-        } else if self.kids.brief {
-            "brief"
         } else {
             "parent"
         }
-    }
-
-    /// The `child` verb, or `brief` as `kelir ctl <session> brief "<question>"`
-    /// (validated by the verb parser, then run like `kelir brief`).
-    pub(crate) fn child_or_brief(&mut self, request: Request, reply: oneshot::Sender<Response>) {
-        if request.verb == "brief" {
-            return match crate::core::verbs::parse("brief", &request.args) {
-                Ok(Verb::Brief { question }) => {
-                    let _ = self.log_verb("brief", &request.args, &request.from, "now", None);
-                    self.sync();
-                    let args = json!({"op": "brief", "task": question});
-                    self.child_start("brief", &args, reply);
-                }
-                Ok(_) => {}
-                Err(message) => {
-                    let _ = reply.send(Response::error(message));
-                }
-            };
-        }
-        self.child_verb(request, reply);
     }
 }
 

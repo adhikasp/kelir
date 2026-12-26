@@ -51,7 +51,7 @@ pub fn fold(events: &[LogEvent], session_dir: &Path) -> Result<Folded, String> {
 }
 
 /// [`fold`] with the image budget named. A caller that wants to show what a smaller budget would do
-/// (tests, and `observe`) uses this; every session path goes through [`fold`].
+/// (the tests) uses this; every session path goes through [`fold`].
 pub fn fold_with_budget(
     events: &[LogEvent],
     session_dir: &Path,
