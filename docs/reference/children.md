@@ -5,7 +5,7 @@
 what the tree looks like in the logs.
 **Read this when:** you are delegating work, reading `call_started{kind:"child"}` / `call_settled{kind:"child"}`,
 wondering why a start was refused (exit 3), or checking what a killed parent leaves
-behind (`src/child.rs`, `src/childcli.rs`, `src/session/children.rs`).
+behind (`src/features/children/mod.rs`, `src/cli/children.rs`, `src/core/features/children.rs`).
 
 There is no spawn tool: the native tools stay `bash`, `edit` and `compact`. A child
 is a kelir process the **session** starts on behalf of a `bash` call, with its own

@@ -1,4 +1,4 @@
-//! M7 end-to-end: children as a CLI (`kelir run --child`, `kelir brief`,
+//! M7 end-to-end: children as a CLI (`kelir run --child`,
 //! `kelir ls`, `kelir kill`) against a routed mock provider.
 //!
 //! Several sessions share one mock, so the mock picks each reply from the

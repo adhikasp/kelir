@@ -35,5 +35,6 @@ Unit tests, e2e against a scripted mock OpenAI-compatible server, and a live dri
 - `docs/SPEC.md` is authoritative; a deviation is recorded with its reason in `docs/DEVIATIONS.md`.
 - Small commits on `main`, never a force-push or history rewrite.
 - Specs under `specs/` describe shipped behaviour and must be updated in the same change that alters it.
+  001 to 010 are the exception: a snapshot of v0.9.0, not kept up (`specs/README.md`).
 
 **Version**: 1.0.0 | **Ratified**: 2026-11-27 | **Last Amended**: 2026-11-27

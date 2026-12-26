@@ -137,9 +137,15 @@ async fn drive(opts: &mut Options) -> Result<u8, Failure> {
     drop(rx);
     served.close().await;
     crate::features::names::release_owner(&session.log.dir);
-    // Last, because a slow reader decides how long this takes.
+    // Last, because a slow reader decides how long this takes (docs/reference/cli.md).
     if let Some(lines) = session.out.json.take() {
-        lines.finish();
+        lines
+            .finish(
+                session.run.told_to_end,
+                crate::util::lines::PATIENCE,
+                crate::sys::signals::interrupted(),
+            )
+            .await;
     }
     if restart && exit.is_ok() {
         return Ok(EXIT_RESTART);

@@ -104,6 +104,7 @@ fn test_session(model: &str) -> Session {
             in_flight: false,
             retryable_failure: false,
             pending_task: String::new(),
+            told_to_end: false,
         },
         cfg: Config {
             provider: String::new(),

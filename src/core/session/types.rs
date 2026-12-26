@@ -160,6 +160,8 @@ pub(crate) struct Run {
     pub(crate) in_flight: bool,
     pub(crate) retryable_failure: bool,
     pub(crate) pending_task: String,
+    /// Somebody ended or stopped this session; it did not finish by itself.
+    pub(crate) told_to_end: bool,
 }
 
 /// The tools frozen at session start and the calls live in this batch.

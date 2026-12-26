@@ -576,7 +576,7 @@ The start flags ask the same question before the first request and take the same
 moves the model in hand (the config's on a start, the log's on a resume) to that provider. On a
 resume both override the log's target for this process only; the next `step_started` records it.
 
-**Key sources, first match wins** — see [`src/credentials.rs`]:
+**Key sources, first match wins** — see [`src/provider/keys.rs`]:
 
 - **`openrouter`**: `OPENROUTER_API_KEY`, then `key_env` (a variable named in the table), then
   `key_cmd = ["cmd", …]` (its trimmed stdout).

@@ -128,5 +128,5 @@
   <!-- bottom: readers -->
   <line x1="24" y1="414" x2="856" y2="414" class="wire" stroke-dasharray="2 4"/>
   <text class="ink" x="28" y="444" font-size="13" font-weight="600">Everything reads the same log:</text>
-  <text class="mute mono" x="250" y="444" font-size="12.5">kelir resume · kelir attach · kelir observe · kelir ls · jq</text>
+  <text class="mute mono" x="250" y="444" font-size="12.5">kelir resume · kelir attach · kelir state · kelir ls · jq</text>
 </svg>

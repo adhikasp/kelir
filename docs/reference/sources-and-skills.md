@@ -4,8 +4,8 @@
 base prompt, `AGENTS.md`/`CLAUDE.md`, skills, memory and attachments — how
 each is found, how big it may be, and how an edit mid-session is announced.
 **Read this when:** the model does not seem to know a rule you wrote down, a skill
-is not being found, or you are changing discovery (`src/sources.rs`,
-`src/attachments.rs`, `src/config.rs`, `src/prompt.md`).
+is not being found, or you are changing discovery (`src/features/sources/mod.rs`,
+`src/features/attachments.rs`, `src/config/mod.rs`, `src/prompt.md`).
 
 ## The base prompt
 

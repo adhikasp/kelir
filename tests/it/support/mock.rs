@@ -292,7 +292,7 @@ fn merge_toml(base: &mut toml::Value, over: toml::Value) {
 
 /// Older tests spell a grouped key flat. The harness translates it so the
 /// tests keep saying what they meant; the binary itself reads only the grouped
-/// spelling (no compatibility aliases in `src/config.rs`).
+/// spelling (no compatibility aliases in `src/config/mod.rs`).
 fn normalize_test_keys(extra: &str) -> String {
     const FLAT: &[(&str, &str, &str)] = &[
         ("auto_compact_at", "compaction", "auto_at"),

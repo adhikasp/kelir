@@ -6,6 +6,39 @@ semantic versioning.
 
 ## [Unreleased]
 
+The inside of kelir is rebuilt: every layer imports only from those below it (checked by
+`scripts/shape.sh`), each provider protocol is one implementation of one interface, and one module
+starts and stops every process. Logs of older versions resume as they are.
+
+### Added
+
+- `kelir state [SESSION…] [--all] [--follow]`: what each session is doing, as one JSON line: turn,
+  last answer, jobs, title, process. With `--follow` a line is printed again when it changes. Programs
+  that read `events.jsonl` to learn whether a session is busy can use this (`kelir docs state`).
+- `instructions` in the config: files read into the system prompt after the machine's `AGENTS.md`.
+- `examples/gates/timebox.py`: the time budget for a turn, as a gate of its own.
+
+### Changed
+
+- A config key or table that kelir does not know is a warning, on stderr, in `kelir doctor` and in the
+  session's log, and no longer stops the session. A known key with a wrong value still does.
+- A gate is logged when it denies, rewrites or fails. A gate that allows leaves no event.
+- `kelir ls`: `state` is `running`, `idle`, `ended` or `crashed`; how a session came out moved to the new
+  field `outcome`.
+
+### Removed
+
+- `kelir observe`, `kelir replay`, `kelir brief` and `kelir peer`. `kelir ctl <session> say` and `kelir ls`
+  do what `peer` did; `kelir run --child` starts a child with a brief.
+- Gates compiled into kelir: `builtin = "timebox"` in a `[gates]` table. Declare
+  `examples/gates/timebox.py` as the gate's `command`.
+
+### Fixed
+
+- With `--json`, a program that stopped reading the output stopped the session too: it answered no verb
+  until the reader went on. Told to end, it now leaves after 3 seconds of that instead of staying forever.
+- `kelir ctl <session> end` could say that the session was not running although it had just ended it.
+
 ## [0.9.0] - 2026-12-25
 
 ### Changed

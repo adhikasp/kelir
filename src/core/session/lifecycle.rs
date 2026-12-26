@@ -106,6 +106,7 @@ impl Session {
                     .unwrap_or(false),
                 retryable_failure: false,
                 pending_task: prepared.task.clone(),
+                told_to_end: false,
             },
             cfg: prepared.cfg.clone(),
             ctx,

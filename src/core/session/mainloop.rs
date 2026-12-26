@@ -46,6 +46,7 @@ impl Session {
             match self.idle(rx).await {
                 Idle::Turn => {}
                 Idle::End => {
+                    self.run.told_to_end = true;
                     self.gates_end("end").await;
                     let _ = self.record(EventBody::SessionEnded {
                         reason: "end".into(),
@@ -199,6 +200,7 @@ impl Session {
                 }
             }
         }
+        self.run.told_to_end = matches!(reason.as_str(), "end" | "stopped");
         self.gates_end(&reason).await;
         // Give detached notify hooks a short grace period before a one-shot process exits: otherwise
         // the runtime is dropped with the hook task still queued and `turn_done` never fires.

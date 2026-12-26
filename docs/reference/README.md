@@ -12,7 +12,7 @@ else has to move with it.
 - Inside a session (anywhere, no checkout needed): `kelir docs --list`,
   `kelir docs config`, `kelir docs --search max steps`.
 - From the repo: the same files under `docs/reference/`.
-- Each file's **source pointer** (`src/config.rs:load`) names the function that
+- Each file's **source pointer** (`src/config/load.rs:load`) names the function that
   reads the knob, not a line number that moves: `git grep -n 'fn load'`.
 
 ## The files

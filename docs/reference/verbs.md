@@ -3,7 +3,7 @@
 **Summary:** every verb a human, a script or a gate can send a running session,
 what its arguments are, the boundary it applies at, and the event it writes.
 **Read this when:** you are steering a session from outside (`kelir ctl`), or you
-are adding a verb (`src/verbs.rs`: `Verb`, `parse`, `Boundary`).
+are adding a verb (`src/core/verbs.rs`: `Verb`, `parse`, `Boundary`).
 
 A verb arrives as `{"verb": "say", "args": {…}}` on the session socket or as
 `kelir ctl <session> <verb> [args]`. It is logged as a `verb` event first, then
@@ -13,7 +13,7 @@ applied at **one named boundary** — never between a tool call and its result.
 
 The socket is newline-delimited JSON: one request line in, exactly one answer
 line out. Both envelopes are strict — an unknown field is refused, not ignored
-(`src/ipc.rs`; the unit test `a_wire_envelope_refuses_unknown_fields` guards it).
+(`src/ipc/mod.rs`; the unit test `a_wire_envelope_refuses_unknown_fields` guards it).
 
 | side | field | meaning |
 |---|---|---|
@@ -29,8 +29,8 @@ line out. Both envelopes are strict — an unknown field is refused, not ignored
 | answer | `error` | the refusal reason, present when `ok` is false |
 
 The other two JSON envelopes are documented where their reader lives: the bg
-status file in `docs/reference/files.md` and `src/bg.rs:Status`, the gate's
-stdin/stdout in `docs/reference/gates.md` and `src/gates.rs:GateInput`. They
+status file in `docs/reference/files.md` and `src/ipc/job.rs:Status`, the gate's
+stdin/stdout in `docs/reference/gates.md` and `src/features/gates/decision.rs:Context`. They
 use the same words for the same idea: `id` for an object's name, `kind` for
 its type, `ok`/`error` for an outcome.
 
@@ -85,6 +85,6 @@ running is an error with exit 1, not a queue: a message to a stopped session is 
 2. Add the new name to `Verb::NAMES`; `Verb::scope` and `Verb::applies_at` say
    where it lands.
 3. Add its row to this file: arguments, boundary and effect in prose.
-4. The apply arm in `src/session.rs` (`apply_verb`) writes the event and says how
+4. The apply arm in `src/core/session.rs` (`apply_verb`) writes the event and says how
    it landed.
 5. `cargo test --lib docs` proves the reference mentions the parser's names.

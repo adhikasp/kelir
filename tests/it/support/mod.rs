@@ -657,7 +657,7 @@ stderr: {}",
     /// process on that console, the test harness and the shell that started it
     /// included (it did exactly that on 2026-11-19). The Windows side of the
     /// signal path is the handler registration itself, covered by the unit test
-    /// in `src/signals.rs`; the wait that consumes it is covered here, since the
+    /// in `src/sys/signals.rs`; the wait that consumes it is covered here, since the
     /// `stop` verb takes the identical branch.
     #[cfg(unix)]
     pub async fn interrupt(&self) {

@@ -3,7 +3,7 @@
 **Summary:** every event type in a session's append-only log, the fields a
 reader (a gate, the TUI, `jq`, the next resume) can count on, and what writes it.
 **Read this when:** you are asserting on `events.jsonl` or NDJSON stdout, writing
-a gate or a metric, or adding an event (`src/event.rs`: `EventBody`, `Payload`).
+a gate or a metric, or adding an event (`src/log/event/mod.rs`: `EventBody`, `Payload`).
 
 One JSON object per line, `{"seq": n, "ts": "<RFC 3339>", "type": …, …}`. `seq`
 is monotonic from 1. A batch is written before anything acts on it, and fsync'd
@@ -32,7 +32,7 @@ Threshold warnings and notification outcomes are both `note`, distinguished by
 `note.kind`.
 
 **Context is always `fold(events.jsonl)`**, the same code path live and on
-resume: `src/fold.rs` renders the frozen system message, then `user`,
+resume: `src/core/fold.rs` renders the frozen system message, then `user`,
 `assistant`, `call_settled.result` and `source` events in `seq` order, with
 `compacted` replacing its range.
 

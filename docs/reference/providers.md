@@ -4,9 +4,9 @@
 each key comes from, what is retried and for how long, the concurrency governor,
 and where a model's context window, vision and effort support come from.
 **Read this when:** a request failed, a key is "missing", a retry waits too long,
-a model's window looks wrong, or you are adding a provider (`src/config.rs`,
-`src/credentials.rs`, `src/provider.rs`, `src/retry.rs`, `src/models.rs`,
-`src/governor.rs`).
+a model's window looks wrong, or you are adding a provider (`src/config/mod.rs`,
+`src/provider/keys.rs`, `src/provider/mod.rs`, `src/provider/retry.rs`, `src/provider/models.rs`,
+`src/provider/governor.rs`).
 
 `--provider` and `provider = "…"` accept the same four names. `local` is a self-hosted
 OpenAI-compatible server (`llama-server`, an engine's own `/v1`); set its

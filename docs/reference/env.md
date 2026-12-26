@@ -94,6 +94,6 @@ the value; `session_started.key_origin` records the same.
   or config: `LOCALAPPDATA`/`APPDATA` (Windows) and `XDG_STATE_HOME`/
   `XDG_CONFIG_HOME` (Linux) still win. To isolate a run, set `KELIR_STATE_DIR`
   and `KELIR_CONFIG_DIR` as well.
-- The two provider keys are read through `src/credentials.rs`, which also reads
+- The two provider keys are read through `src/provider/keys.rs`, which also reads
   opencode's store. That module's precedence rules are in
   `docs/reference/providers.md`.

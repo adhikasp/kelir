@@ -7,7 +7,7 @@ daemon.
 **Read this when:** you want to watch a long turn from a second pane, inspect a finished
 session's transcript, or lightly steer a session with `say`/`stop`.
 
-`src/attach.rs`, `src/tail.rs`.
+`src/cli/attach.rs`, `src/ipc/tail.rs`.
 
 ## What it does
 

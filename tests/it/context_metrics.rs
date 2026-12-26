@@ -6,7 +6,7 @@
 //! anyone: the fixture under `tests/it/fixtures/steer12/` pins the arithmetic.
 //! Second, the base prompt is the head of every request's frozen prefix, so the
 //! batching and notes-file rules it carries stay pinned by
-//! `src/sources.rs`; these tests check the shipped bytes and that the doc that
+//! `src/features/sources/mod.rs`; these tests check the shipped bytes and that the doc that
 //! quotes the numbers agrees with the fixture.
 //!
 //! Only processes started here are Python (no window, own process group) and

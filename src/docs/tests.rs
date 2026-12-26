@@ -207,6 +207,23 @@ fn the_embedded_reference_fits_its_size_budget() {
     assert!(total <= 172 * 1024, "the reference is {total} bytes");
 }
 
+/// The reference points into the source by path, and a moved file must take its mentions along.
+#[test]
+fn every_source_path_the_reference_names_exists() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let is_path = |ch: char| ch.is_ascii_alphanumeric() || "_-./".contains(ch);
+    let mut missing = Vec::new();
+    for entry in TOPICS {
+        for word in entry.body.split(|ch: char| !is_path(ch)) {
+            let path = word.trim_end_matches('.');
+            if path.starts_with("src/") && path.ends_with(".rs") && !root.join(path).is_file() {
+                missing.push(format!("{}: {path}", entry.name));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:#?}");
+}
+
 // ------------------------------------------------------------- the base prompt
 
 #[test]

@@ -4,7 +4,7 @@
 `ctl`, `view`, `bg`, `ls`, `doctor`, `models` and `docs` are the others. The
 agent reaches the CLIs below through `bash`, so none of them costs tool-schema
 text.
-**Read this when:** scripting kelir, or adding a subcommand (`src/cli.rs`,
+**Read this when:** scripting kelir, or adding a subcommand (`src/cli/args.rs`,
 `src/main.rs`).
 
 Every command takes clap's own `--help`, which is the same table one screen
@@ -26,6 +26,11 @@ Run one task to completion. `--ask` prints only the final text; `--resume
 `--json` streams the event
 log as NDJSON on stdout; `--keep` stays alive between turns (accepting
 `say`/`later`/`end`).
+
+A reader of `--json` that is slow or paused never holds the session up: what it has not
+taken yet waits in memory. A run that finishes by itself then waits for its reader. One that
+was stopped, ended or interrupted leaves once the reader has taken nothing for 3 seconds;
+the session's log has every event either way.
 
 ## `kelir ctl <SESSION> <VERB> [ARGS]`
 
@@ -169,28 +174,6 @@ Send a verb to a running session and print its answer
 | `--kind` | `<KIND>` | `skills --kind <skill\|instruction>` (default `skill`) |
 | `--json` | nothing | `status --json`: print the answer as one JSON line instead of text |
 
-### `kelir peer`
-
-`kelir peer ls [--json]` and `kelir peer send <SESSION> <TEXT>...`: coordinate
-with another live kelir session (a sibling, a parent, a child, or an unrelated
-session on the same machine).
-
-- `ls` lists live sessions newest first: id, state, kind, task, cwd, the session
-  `name` when it has one, and the Herdr pane (`pane=address(name)` when `hc` is
-  on PATH). `--json` prints one array; the row for the calling session has
-  `"me": true` (the caller is `KELIR_PARENT`, else `KELIR_ROOT`, else the
-  session dir's basename).
-- `send <SESSION> <TEXT>` sends a `say` whose text is
-  `[peer message from <id>] ... reply with: kelir peer send <id> "<reply>"`
-  and whose log `from` is `peer:<id>` (`peer` outside a session, unattributed).
-  The target may be a session id, a unique prefix, `latest`, a name from the
-  names registry, or a Herdr pane address/terminal name. Sending to itself is
-  refused; missing text is a usage error (exit 2).
-
-Exit codes: `0` the session accepted the message, `1` no such live session or
-the verb was refused, `2` usage. A session's stdout being a terminal is what
-lets it record its Herdr pane in `<session dir>/pane`.
-
 ### `kelir view`
 
 Queue an image for the model's next message (`view <path>`)
@@ -330,7 +313,7 @@ Read kelir's own reference (config, CLI, verbs, files, …)
 
 ## `kelir mcp …`
 
-MCP servers as a CLI. clap only collects the words; `src/mcp/args.rs` parses
+MCP servers as a CLI. clap only collects the words; `src/features/mcp/args.rs` parses
 them, because after `kelir mcp <server> <tool>` the flags belong to the call
 (`--json` means "the arguments, as a JSON object" there and "machine-readable"
 after `kelir mcp ls`).

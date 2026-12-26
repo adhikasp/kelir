@@ -40,7 +40,7 @@ suggests for edition 2024 are stable from 1.88). Both build hosts run 1.99/1.100
   generation, transports we do not use) with its own dependency tree, which the 20 MB / 30 MB
   footprint rules and the build-time budget in `docs/BUILD.md` do not leave room for. The trade-off
   is recorded in `docs/DEVIATIONS.md` (M6); HTTP/SSE transport, the optional stretch, is not built.
-  The base64 decoder for image and blob content is ~25 lines in `src/mcp/render.rs` rather than a
+  The base64 decoder for image and blob content is ~25 lines in `src/features/mcp/render.rs` rather than a
   crate.
 - `toml`, `serde_json`, `ulid`, `tokio` (process, io-util, sync), `libc`/`windows-sys` job objects
   are the existing ones; `config.toml` reuses `toml`.

@@ -54,8 +54,8 @@ use. The Windows side is unchanged (`CREATE_NO_WINDOW` already means no console)
 ## Session-socket hardening (STEER-7, 2026-11-19)
 
 The trust boundary lives in `src/trust.rs`, the
-permissions in `src/perm.rs`, and the two are wired in `src/ipc.rs` (the socket) and
-`src/session.rs` (where a refusal becomes an event). Where the code had to choose:
+permissions in `src/perm.rs`, and the two are wired in `src/ipc/mod.rs` (the socket) and
+`src/core/session.rs` (where a refusal becomes an event). Where the code had to choose:
 
 - **The token is checked at the listener, and a refusal is not logged.** An unauthenticated
   request is answered with a clear error and its connection closed *before* it reaches the
@@ -107,7 +107,7 @@ permissions in `src/perm.rs`, and the two are wired in `src/ipc.rs` (the socket)
 
 ## Retrying provider errors (STEER-5, 2026-11-19)
 
-The policy lives in `src/retry.rs` and the
+The policy lives in `src/provider/retry.rs` and the
 wait itself in `session::stream`. Where this differs from the brief:
 
 - **Attempts are bounded by a waiting budget, plus a finite stand-in for
@@ -373,7 +373,7 @@ wait itself in `session::stream`. Where this differs from the brief:
   notification subscription or an open handle on a process that is already hosting
   someone's desktop, and the recorded set is a handful of small files — one base prompt,
   a few instruction files, one file per skill. The hash is also *exact*: an `mtime` that
-  changed while the body did not is not news. `src/sources.rs::Watch` holds that state
+  changed while the body did not is not news. `src/features/sources/mod.rs::Watch` holds that state
   and a resumed session rebuilds it from the log's `sources[]` **and** its `source`
   events, so it reports exactly the edits a live session would have and no repeats
   (M5-A fixes F8).
@@ -446,7 +446,7 @@ wait itself in `session::stream`. Where this differs from the brief:
 
 The built-in window table is gone. It assumed 128k for every `deepseek` model, so the 1M-token
 model kelir now defaults to would have been compacted at a tenth of its real window (the maintainer,
-2026-11-19). `src/models.rs` parses `GET {base}/models` from both providers into one normalised
+2026-11-19). `src/provider/models.rs` parses `GET {base}/models` from both providers into one normalised
 list (`context`, `tools`, `parallel_calls`, `reasoning_effort`), caches it for 24 hours, and backs
 off for an hour after a failed fetch so an offline box does not pay the timeout on every start.
 
@@ -489,7 +489,7 @@ can start in a test.
 
 ## Two providers, and OpenCode Go's key from opencode itself (STEER-2, 2026-11-19)
 
-The code is `src/credentials.rs` and `src/doctor.rs`. Where
+The code is `src/provider/keys.rs` and `src/doctor.rs`. Where
 this differs from the spec text, or needed a call the brief left open:
 
 - **`kind` is gone from the provider tables.** The brief says a `[providers.<name>]` table only
