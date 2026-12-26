@@ -6,6 +6,8 @@ semantic versioning.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-27
+
 The inside of kelir is rebuilt: every layer imports only from those below it (checked by
 `scripts/shape.sh`), each provider protocol is one implementation of one interface, and one module
 starts and stops every process. Logs of older versions resume as they are.
