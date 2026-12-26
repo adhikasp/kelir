@@ -7,6 +7,8 @@
 mod fold;
 mod watch;
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::io::{BufRead as _, Seek as _};
 use std::path::Path;
 
@@ -22,9 +24,10 @@ use crate::log::event::LogEvent;
 /// The version of the line [`Seen::line`] makes. A field may be added without changing it.
 pub const VERSION: u32 = 1;
 
-/// The stored fold beside the log, and its layout: another number is rebuilt, never read.
+/// The stored reading beside the log: its [`Top`] on one line, its fold on the next. A file of another
+/// layout is rebuilt, never read.
 const FILE: &str = "state.json";
-const LAYOUT: u32 = 1;
+const LAYOUT: u32 = 2;
 
 pub const RUNNING: &str = "running";
 pub const IDLE: &str = "idle";
@@ -50,10 +53,30 @@ impl Stamp {
     }
 }
 
-/// How far a log was read, and what it said up to there.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Reading {
+/// The first line of the stored file: whether it is still true, and the place of the session in its tree.
+/// A listing needs this of every session and the fold only of the few it shows.
+#[derive(Serialize, Deserialize)]
+struct Top<'a> {
     layout: u32,
+    stamp: Stamp,
+    offset: u64,
+    #[serde(borrow)]
+    id: Cow<'a, str>,
+    #[serde(borrow)]
+    parent: Option<Cow<'a, str>>,
+    settled: Cow<'a, BTreeMap<String, String>>,
+}
+
+/// The two lines of a stored file, the first one decoded.
+fn split(stored: &[u8]) -> Option<(Top<'_>, &[u8])> {
+    let end = memchr::memchr(b'\n', stored)?;
+    let top: Top = serde_json::from_slice(&stored[..end]).ok()?;
+    (top.layout == LAYOUT).then_some((top, &stored[end + 1..]))
+}
+
+/// How far a log was read, and what it said up to there.
+#[derive(Debug, Clone)]
+struct Reading {
     stamp: Stamp,
     /// Just after the last whole line read.
     offset: u64,
@@ -61,6 +84,30 @@ struct Reading {
 }
 
 impl Reading {
+    fn from_stored(stored: &[u8]) -> Option<Self> {
+        let (top, fold) = split(stored)?;
+        Some(Self {
+            stamp: top.stamp,
+            offset: top.offset,
+            fold: serde_json::from_slice(fold).ok()?,
+        })
+    }
+
+    fn to_stored(&self) -> Option<Vec<u8>> {
+        let top = Top {
+            layout: LAYOUT,
+            stamp: self.stamp,
+            offset: self.offset,
+            id: Cow::Borrowed(&self.fold.id),
+            parent: self.fold.parent.as_deref().map(Cow::Borrowed),
+            settled: Cow::Borrowed(&self.fold.settled),
+        };
+        let mut bytes = serde_json::to_vec(&top).ok()?;
+        bytes.push(b'\n');
+        serde_json::to_writer(&mut bytes, &self.fold).ok()?;
+        Some(bytes)
+    }
+
     /// Read what `log` says beyond `before` (all of it without one). The stamp is taken first, so a log
     /// that grows meanwhile just looks unread next time.
     fn after(before: Option<Reading>, log: &Path) -> Option<Self> {
@@ -69,7 +116,6 @@ impl Reading {
         let mut reading = before
             .filter(|before| before.offset <= stamp.size)
             .unwrap_or(Self {
-                layout: LAYOUT,
                 stamp,
                 offset: 0,
                 fold: Fold::default(),
@@ -100,8 +146,7 @@ impl Reading {
         let stamp = Stamp::of(&log)?;
         let stored = std::fs::read(dir.join(FILE))
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<Reading>(&bytes).ok())
-            .filter(|stored| stored.layout == LAYOUT);
+            .and_then(|bytes| Self::from_stored(&bytes));
         match stored {
             Some(stored) if stored.stamp == stamp => Some(stored),
             stored => Self::read_on(stored, dir, &log),
@@ -111,7 +156,7 @@ impl Reading {
     /// Continue `stored` to the end of the log and store the result.
     fn read_on(stored: Option<Self>, dir: &Path, log: &Path) -> Option<Self> {
         let reading = Self::after(stored, log)?;
-        if let Ok(bytes) = serde_json::to_vec(&reading) {
+        if let Some(bytes) = reading.to_stored() {
             let _ = crate::sys::atomic::write_atomic_volatile(&dir.join(FILE), &bytes);
         }
         Some(reading)
@@ -123,13 +168,12 @@ pub fn load(dir: &Path) -> Option<Fold> {
     Some(Reading::load(dir)?.fold).filter(Fold::known)
 }
 
-/// The place of a session in its tree. A listing needs this of every session, and the rest only of the
-/// few it shows, so the rest stays undecoded until [`Head::fold`] asks for it.
+/// The place of a session in its tree. The rest stays undecoded until [`Head::fold`] asks for it.
 pub struct Head {
     pub id: String,
     pub parent: Option<String>,
     /// How the children of this session ended, as its own log says.
-    pub settled: std::collections::BTreeMap<String, String>,
+    pub settled: BTreeMap<String, String>,
     rest: Rest,
 }
 
@@ -140,29 +184,13 @@ enum Rest {
 
 impl Head {
     pub fn load(dir: &Path) -> Option<Self> {
-        #[derive(Deserialize)]
-        struct Stored {
-            layout: u32,
-            stamp: Stamp,
-            fold: Place,
-        }
-        #[derive(Deserialize)]
-        struct Place {
-            id: String,
-            parent: Option<String>,
-            settled: std::collections::BTreeMap<String, String>,
-        }
         let stamp = Stamp::of(&dir.join("events.jsonl"))?;
         if let Ok(bytes) = std::fs::read(dir.join(FILE))
-            && let Ok(stored) = serde_json::from_slice::<Stored>(&bytes)
-            && stored.layout == LAYOUT
-            && stored.stamp == stamp
+            && let Some((top, _)) = split(&bytes)
+            && top.stamp == stamp
         {
-            let Place {
-                id,
-                parent,
-                settled,
-            } = stored.fold;
+            let (id, parent) = (top.id.into_owned(), top.parent.map(Cow::into_owned));
+            let settled = top.settled.into_owned();
             return (!id.is_empty()).then_some(Self {
                 id,
                 parent,
@@ -182,7 +210,7 @@ impl Head {
     /// Everything the log says.
     pub fn fold(self) -> Option<Fold> {
         match self.rest {
-            Rest::Stored(bytes) => Some(serde_json::from_slice::<Reading>(&bytes).ok()?.fold),
+            Rest::Stored(bytes) => Some(Reading::from_stored(&bytes)?.fold),
             Rest::Read(fold) => Some(*fold),
         }
     }
