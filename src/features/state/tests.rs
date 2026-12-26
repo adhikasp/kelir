@@ -196,6 +196,32 @@ fn a_job_is_listed_only_while_its_status_says_it_runs() {
 }
 
 #[test]
+fn a_listing_knows_the_same_as_a_reading() {
+    let dir = tempfile::tempdir().unwrap();
+    let info = CallInfo {
+        session: Some("c".into()),
+        ..CallInfo::default()
+    };
+    let bodies = [
+        started("a", Some("p")),
+        call_start("k1", "child", info),
+        call_settle("k1", "child", "killed", CallSettle::default()),
+    ];
+    append(dir.path(), &lines(1, &bodies));
+    // The first reads the log and the second what the first stored.
+    for _ in 0..2 {
+        let head = Head::load(dir.path()).unwrap();
+        assert_eq!((head.id.as_str(), head.parent.as_deref()), ("a", Some("p")));
+        assert_eq!(head.settled["c"], "killed");
+        let whole = |fold: Fold| serde_json::to_value(fold).unwrap();
+        assert_eq!(
+            whole(head.fold().unwrap()),
+            whole(load(dir.path()).unwrap())
+        );
+    }
+}
+
+#[test]
 fn a_log_that_grew_is_read_on_from_where_the_last_reading_stopped() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path();

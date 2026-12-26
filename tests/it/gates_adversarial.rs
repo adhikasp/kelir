@@ -552,7 +552,7 @@ async fn the_three_declarations_are_equivalent() {
 /// Runs one skill-bound script gate from a console-less parent; `Err` says what
 /// went wrong.
 #[cfg(windows)]
-async fn script_gate_detached(file: &str, body: &str, reason: &str) -> Result<(), String> {
+async fn script_gate_detached(file: &str, body: &str) -> Result<(), String> {
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
     let sandbox = Sandbox::new("");
@@ -589,16 +589,14 @@ Body.
         .unwrap()
         .unwrap();
     let log = sandbox.log(&sandbox.only_session());
+    // Only a gate that could not run or answer leaves an event; the script itself leaves a file.
     let runs = gate_events(&log, "turn_end");
-    if output.status.code() == Some(0)
-        && runs.len() == 1
-        && runs[0]["reason"] == reason
-        && runs[0].get("error").is_none()
-    {
+    let ran = skill.join("scripts").join("ran").exists();
+    if output.status.code() == Some(0) && runs.is_empty() && ran {
         Ok(())
     } else {
         Err(format!(
-            "{file}: exit {:?}, gate events {runs:?}",
+            "{file}: exit {:?}, ran {ran}, gate events {runs:?}",
             output.status.code()
         ))
     }
@@ -608,11 +606,9 @@ Body.
 #[cfg(windows)]
 #[tokio::test]
 async fn a_ps1_gate_runs_from_a_console_less_parent() {
-    let body = "$null = [Console]::In.ReadToEnd(); Write-Output '{\"decision\":\"allow\",\"reason\":\"ps-saw\"}'
+    let body = "$null = [Console]::In.ReadToEnd(); Set-Content \"$PSScriptRoot/ran\" 1; Write-Output '{\"decision\":\"allow\"}'
 ";
-    script_gate_detached("turn_end.ps1", body, "ps-saw")
-        .await
-        .unwrap();
+    script_gate_detached("turn_end.ps1", body).await.unwrap();
 }
 
 /// F1: a `.cmd` skill gate is run as `cmd /C "<path>"` through the configured
@@ -621,11 +617,9 @@ async fn a_ps1_gate_runs_from_a_console_less_parent() {
 #[cfg(windows)]
 #[tokio::test]
 async fn a_cmd_gate_runs_from_a_console_less_parent() {
-    let body = "@echo off & echo {\"decision\":\"allow\",\"reason\":\"cmd-saw\"}
+    let body = "@echo off & echo 1 >\"%~dp0ran\" & echo {\"decision\":\"allow\"}
 ";
-    script_gate_detached("turn_end.cmd", body, "cmd-saw")
-        .await
-        .unwrap();
+    script_gate_detached("turn_end.cmd", body).await.unwrap();
 }
 
 // ---------------------------------------------- a gate that talks to its own session

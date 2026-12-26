@@ -2,23 +2,20 @@
 
 use std::time::Duration;
 
-/// Sleep for `time`. `false` as soon as the reader of standard output is gone: a command that has nothing
-/// to write would otherwise outlive it.
+/// Sleep for `time`. `false` when the reader of standard output is gone: a command that has nothing to
+/// write would otherwise outlive it.
 #[cfg(unix)]
 pub fn wait_while_read(time: Duration) -> bool {
+    std::thread::sleep(time);
+    // macOS reports a reader that left only to who asks whether it can write.
     let mut out = libc::pollfd {
         fd: libc::STDOUT_FILENO,
-        events: 0,
+        events: libc::POLLOUT,
         revents: 0,
     };
-    let millis = i32::try_from(time.as_millis()).unwrap_or(i32::MAX);
-    // SAFETY: one valid pollfd, alive for the call.
-    let ready = unsafe { libc::poll(&raw mut out, 1, millis) };
-    if ready < 0 {
-        // Interrupted by a signal that did not end the process: do not spin.
-        std::thread::sleep(time);
-    }
-    ready <= 0
+    // SAFETY: one valid pollfd, alive for the call, which does not wait.
+    let ready = unsafe { libc::poll(&raw mut out, 1, 0) };
+    ready <= 0 || out.revents & (libc::POLLHUP | libc::POLLERR) == 0
 }
 
 /// Sleep for `time`. `false` when the reader of standard output is gone.

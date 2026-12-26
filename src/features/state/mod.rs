@@ -98,19 +98,21 @@ impl Reading {
     fn load(dir: &Path) -> Option<Self> {
         let log = dir.join("events.jsonl");
         let stamp = Stamp::of(&log)?;
-        let file = dir.join(FILE);
-        let stored = std::fs::read(&file)
+        let stored = std::fs::read(dir.join(FILE))
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Reading>(&bytes).ok())
             .filter(|stored| stored.layout == LAYOUT);
-        if let Some(stored) = &stored
-            && stored.stamp == stamp
-        {
-            return stored.clone().into();
+        match stored {
+            Some(stored) if stored.stamp == stamp => Some(stored),
+            stored => Self::read_on(stored, dir, &log),
         }
-        let reading = Self::after(stored, &log)?;
+    }
+
+    /// Continue `stored` to the end of the log and store the result.
+    fn read_on(stored: Option<Self>, dir: &Path, log: &Path) -> Option<Self> {
+        let reading = Self::after(stored, log)?;
         if let Ok(bytes) = serde_json::to_vec(&reading) {
-            let _ = crate::sys::atomic::write_atomic_volatile(&file, &bytes);
+            let _ = crate::sys::atomic::write_atomic_volatile(&dir.join(FILE), &bytes);
         }
         Some(reading)
     }
@@ -119,6 +121,71 @@ impl Reading {
 /// What the log of the session in `dir` says, or `None` when it does not say what session it is.
 pub fn load(dir: &Path) -> Option<Fold> {
     Some(Reading::load(dir)?.fold).filter(Fold::known)
+}
+
+/// The place of a session in its tree. A listing needs this of every session, and the rest only of the
+/// few it shows, so the rest stays undecoded until [`Head::fold`] asks for it.
+pub struct Head {
+    pub id: String,
+    pub parent: Option<String>,
+    /// How the children of this session ended, as its own log says.
+    pub settled: std::collections::BTreeMap<String, String>,
+    rest: Rest,
+}
+
+enum Rest {
+    Stored(Vec<u8>),
+    Read(Box<Fold>),
+}
+
+impl Head {
+    pub fn load(dir: &Path) -> Option<Self> {
+        #[derive(Deserialize)]
+        struct Stored {
+            layout: u32,
+            stamp: Stamp,
+            fold: Place,
+        }
+        #[derive(Deserialize)]
+        struct Place {
+            id: String,
+            parent: Option<String>,
+            settled: std::collections::BTreeMap<String, String>,
+        }
+        let stamp = Stamp::of(&dir.join("events.jsonl"))?;
+        if let Ok(bytes) = std::fs::read(dir.join(FILE))
+            && let Ok(stored) = serde_json::from_slice::<Stored>(&bytes)
+            && stored.layout == LAYOUT
+            && stored.stamp == stamp
+        {
+            let Place {
+                id,
+                parent,
+                settled,
+            } = stored.fold;
+            return (!id.is_empty()).then_some(Self {
+                id,
+                parent,
+                settled,
+                rest: Rest::Stored(bytes),
+            });
+        }
+        let fold = load(dir)?;
+        Some(Self {
+            id: fold.id.clone(),
+            parent: fold.parent.clone(),
+            settled: fold.settled.clone(),
+            rest: Rest::Read(Box::new(fold)),
+        })
+    }
+
+    /// Everything the log says.
+    pub fn fold(self) -> Option<Fold> {
+        match self.rest {
+            Rest::Stored(bytes) => Some(serde_json::from_slice::<Reading>(&bytes).ok()?.fold),
+            Rest::Read(fold) => Some(*fold),
+        }
+    }
 }
 
 /// A background job that is really running.

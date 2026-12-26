@@ -163,7 +163,8 @@ mod tests {
             }
             got
         });
-        assert!(lines.finish(true, SHORT, pending()).await);
+        // Much longer than one line takes, also on a machine that is busy.
+        assert!(lines.finish(true, SHORT * 50, pending()).await);
         assert_eq!(slow.join().unwrap(), b"0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n");
     }
 

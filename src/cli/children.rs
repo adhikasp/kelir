@@ -341,25 +341,26 @@ const NEWEST_ROOTS: usize = 10;
 
 /// `kelir ls [--json] [--all]`.
 pub fn ls(args: &LsArgs) -> u8 {
-    let folds: Vec<state::Fold> = crate::paths::sessions_newest_first()
+    let found: Vec<state::Head> = crate::paths::sessions_newest_first()
         .iter()
-        .filter_map(|id| state::load(&crate::paths::session_dir(id)))
+        .filter_map(|id| state::Head::load(&crate::paths::session_dir(id)))
         .collect();
-    let heads: Vec<(String, Option<String>)> = folds
+    let heads: Vec<(String, Option<String>)> = found
         .iter()
-        .map(|fold| (fold.id.clone(), fold.parent.clone()))
+        .map(|head| (head.id.clone(), head.parent.clone()))
         .collect();
     let settled: HashMap<String, String> =
-        folds.iter().flat_map(|fold| fold.settled.clone()).collect();
+        found.iter().flat_map(|head| head.settled.clone()).collect();
     let in_tree = crate::envs::var("KELIR_ROOT").filter(|root| !root.is_empty());
     let wanted: HashSet<String> = select(&heads, in_tree.as_deref(), args.all)
         .into_iter()
         .collect();
     // Oldest first inside a tree so a parent reads before what it started.
-    let nodes = folds
+    let nodes = found
         .into_iter()
         .rev()
-        .filter(|fold| wanted.contains(&fold.id))
+        .filter(|head| wanted.contains(&head.id))
+        .filter_map(state::Head::fold)
         .map(|fold| {
             let (id, dir) = (fold.id.clone(), crate::paths::session_dir(&fold.id));
             state::Seen::new(fold, &dir, None, |_| settled.get(&id).cloned()).into()
