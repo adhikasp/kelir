@@ -555,7 +555,8 @@ impl App {
         if call.out_path.is_empty() {
             return String::new();
         }
-        view::read_tail(std::path::Path::new(&call.out_path), view::TAIL_BYTES).unwrap_or_default()
+        crate::core::ui::read_tail(std::path::Path::new(&call.out_path), view::TAIL_BYTES)
+            .unwrap_or_default()
     }
 
     pub fn expand(&mut self, which: Option<u64>) {

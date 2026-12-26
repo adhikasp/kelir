@@ -3,14 +3,10 @@
 //! Request: `{"verb": "say", "args": {"text": "hi"}, "from": "ctl", "token": "…"}`.
 //! Answer: one line, `{"ok": true, …}` or `{"ok": false, "error": "…"}`.
 
-pub mod attach;
-pub mod ctl;
-pub mod doctor;
-pub mod models;
-pub mod observe;
-pub mod peer;
-pub mod replay;
+mod address;
+pub mod job;
 pub mod tail;
+pub mod trust;
 
 use std::path::Path;
 #[cfg(unix)]
@@ -18,34 +14,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-#[cfg(not(windows))]
-use interprocess::local_socket::GenericFilePath;
-#[cfg(windows)]
-use interprocess::local_socket::GenericNamespaced;
+pub use address::*;
 use interprocess::local_socket::tokio::prelude::*;
 use interprocess::local_socket::tokio::{Listener as LocalListener, Stream as LocalStream};
-use interprocess::local_socket::{ConnectOptions, ListenerOptions, Name};
+use interprocess::local_socket::{ConnectOptions, ListenerOptions};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 
-/// The socket's file name on Unix; on Windows the pipe name carries the id.
-pub const SOCKET_FILE: &str = "sock";
 pub const LOCK_FILE: &str = "session.lock";
-/// A Unix socket path must fit in `sun_path` (108 bytes on Linux, 104 on the
-/// BSDs and macOS); this leaves the last byte for the terminator.
-#[cfg(all(unix, any(target_os = "linux", target_os = "android")))]
-const MAX_SOCKET_PATH: usize = 107;
-#[cfg(all(unix, not(any(target_os = "linux", target_os = "android"))))]
-const MAX_SOCKET_PATH: usize = 103;
-/// Where a session records the socket path it bound when that is not
-/// `<session dir>/sock` (see [`socket_path`]).
-#[cfg(unix)]
-pub const SOCKET_POINTER_FILE: &str = "sock.path";
-/// Named-pipe prefix on Windows.
-#[cfg(windows)]
-const PIPE_PREFIX: &str = "kelir-";
 /// How long a client waits for a connection or an answer.
 pub const IO_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -70,7 +48,7 @@ pub struct Request {
     /// Who sent it: `ctl`, `tui`, `gate`…
     #[serde(default = "default_from")]
     pub from: String,
-    /// The session's token ([`crate::sys::trust::TOKEN_ENV`]).
+    /// The session's token ([`crate::ipc::trust::TOKEN_ENV`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
 }
@@ -159,101 +137,7 @@ pub struct Incoming {
 #[derive(Debug)]
 pub enum Action {
     /// A status file in this session's `bg/` started or settled.
-    Note(crate::features::bg::Status),
-}
-
-// The address: a path on Unix, a name on Windows.
-
-/// True when `path` fits in `sun_path`.
-#[cfg(unix)]
-fn fits(path: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt as _;
-    path.as_os_str().as_bytes().len() <= MAX_SOCKET_PATH
-}
-
-/// A short place for a socket whose session dir path does not fit: `$XDG_RUNTIME_DIR` (per- user, 0700)
-/// when it exists, else the temp dir.
-#[cfg(unix)]
-fn fallback_path(id: &str) -> PathBuf {
-    let base = crate::envs::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_dir())
-        .unwrap_or_else(std::env::temp_dir);
-    base.join(format!("kelir-{id}.sock"))
-}
-
-#[cfg(unix)]
-fn socket_path(dir: &Path, id: &str) -> PathBuf {
-    if let Ok(recorded) = std::fs::read_to_string(dir.join(SOCKET_POINTER_FILE)) {
-        let recorded = PathBuf::from(recorded.trim());
-        if !recorded.as_os_str().is_empty() {
-            return recorded;
-        }
-    }
-    let canonical = dir.join(SOCKET_FILE);
-    if fits(&canonical) {
-        canonical
-    } else {
-        fallback_path(id)
-    }
-}
-
-/// Record the socket path when it is not the canonical one, so `kelir ctl` and
-/// every bash child holding `KELIR_SOCK` open the socket that was really bound.
-#[cfg(unix)]
-fn record_socket_path(dir: &Path, path: &Path) {
-    let pointer = dir.join(SOCKET_POINTER_FILE);
-    if path == dir.join(SOCKET_FILE) {
-        let _ = std::fs::remove_file(pointer);
-    } else {
-        let _ = std::fs::write(pointer, crate::util::path_string(path));
-    }
-}
-
-/// The address of a session's socket, for `KELIR_SOCK`, error messages and the
-/// client.
-#[cfg(unix)]
-pub fn value(dir: &Path, id: &str) -> String {
-    crate::util::path_string(&socket_path(dir, id))
-}
-#[cfg(windows)]
-pub fn value(_dir: &Path, id: &str) -> String {
-    format!(r"\\.\pipe\{PIPE_PREFIX}{id}")
-}
-
-#[cfg(not(any(unix, windows)))]
-pub fn value(dir: &Path, _id: &str) -> String {
-    crate::util::path_string(&dir.join(SOCKET_FILE))
-}
-
-fn name(dir: &Path, id: &str) -> Result<Name<'static>, String> {
-    #[cfg(unix)]
-    {
-        let path = socket_path(dir, id);
-        if !fits(&path) {
-            return Err(format!(
-                "the session socket path {} is {} bytes and a Unix socket takes at most \
-                 {MAX_SOCKET_PATH}; set KELIR_STATE_DIR to a shorter directory",
-                crate::util::path_string(&path),
-                path.as_os_str().len(),
-            ));
-        }
-        path.to_fs_name::<GenericFilePath>()
-            .map_err(|error| format!("cannot name the session socket: {error}"))
-    }
-    #[cfg(windows)]
-    {
-        let _ = dir;
-        format!("{PIPE_PREFIX}{id}")
-            .to_ns_name::<GenericNamespaced>()
-            .map_err(|error| format!("cannot name the session pipe: {error}"))
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let path = dir.join(SOCKET_FILE);
-        path.to_fs_name::<GenericFilePath>()
-            .map_err(|error| format!("cannot name the session socket: {error}"))
-    }
+    Note(job::Status),
 }
 
 pub struct SessionLock {
@@ -268,9 +152,14 @@ pub struct SessionLock {
 /// conversation in one process) nothing else would ever close it.
 pub struct Served {
     stop: Option<tokio::sync::oneshot::Sender<tokio::sync::oneshot::Sender<()>>>,
+    /// Yields `None` once no connection still has an answer to write.
+    answering: mpsc::Receiver<()>,
     #[cfg(unix)]
     path: Option<PathBuf>,
 }
+
+/// How long the end of a session waits for answers it already gave to reach their clients.
+const LAST_ANSWERS: Duration = Duration::from_secs(1);
 
 impl Served {
     /// Stop accepting and wait until the listener is dropped, then (on Unix)
@@ -288,6 +177,9 @@ impl Served {
             let _ = closed.await;
         }
         self.unlink();
+        // The process exits after this: an answer the session gave (`end`) but its connection has
+        // not written yet would be lost, and the client told that the session was not running.
+        let _ = tokio::time::timeout(LAST_ANSWERS, self.answering.recv()).await;
     }
 
     /// The `Drop` path: ask the loop to stop, without waiting (a destructor
@@ -389,10 +281,11 @@ pub fn serve(
     dir: &Path,
     id: &str,
     listener: LocalListener,
-    trust: Arc<crate::sys::trust::Trust>,
+    trust: Arc<crate::ipc::trust::Trust>,
     tx: mpsc::UnboundedSender<Incoming>,
 ) -> Served {
     let (stop, mut stopped) = oneshot::channel::<oneshot::Sender<()>>();
+    let (busy, answering) = mpsc::channel::<()>(1);
     #[cfg(unix)]
     let path = Some(socket_path(dir, id));
     // A TPipe needs no path, so on Windows the address is not used at all.
@@ -413,7 +306,8 @@ pub fn serve(
                     Ok(stream) => {
                         let tx = tx.clone();
                         let trust = trust.clone();
-                        tokio::spawn(async move { connection(stream, trust, tx).await });
+                        let busy = busy.downgrade();
+                        tokio::spawn(async move { connection(stream, trust, tx, busy).await });
                     }
                     // The listener only fails for good reasons (the pipe name was taken, the runtime is going
                     // away); retry so one bad accept cannot stop the session from being reachable.
@@ -424,6 +318,7 @@ pub fn serve(
     });
     Served {
         stop: Some(stop),
+        answering,
         #[cfg(unix)]
         path,
     }
@@ -431,8 +326,9 @@ pub fn serve(
 
 async fn connection(
     stream: LocalStream,
-    trust: Arc<crate::sys::trust::Trust>,
+    trust: Arc<crate::ipc::trust::Trust>,
     tx: mpsc::UnboundedSender<Incoming>,
+    busy: mpsc::WeakSender<()>,
 ) {
     let (read, mut write) = tokio::io::split(stream);
     let mut lines = BufReader::new(read);
@@ -455,6 +351,8 @@ async fn connection(
         if trimmed.is_empty() {
             continue;
         }
+        // Held until the answer is written; `Served::close` waits for it.
+        let _busy = busy.upgrade();
         let mut close = false;
         let response = match serde_json::from_str::<Request>(trimmed) {
             Ok(request) => match trust.accepts(&request) {
@@ -606,13 +504,13 @@ pub async fn request_with_token_file(
         Some(_) => request.clone(),
         None => request
             .clone()
-            .with_token(crate::sys::trust::read_token(dir)),
+            .with_token(crate::ipc::trust::read_token(dir)),
     };
     connect_and_send(dir, id, &sent).await
 }
 
 /// [`request_with_token_file`] with its own wait for the answer, for a verb
-/// that is slow by nature (`brief` waits for a model).
+/// that is slow by nature.
 pub async fn request_with_token_file_within(
     dir: &Path,
     id: &str,
@@ -623,7 +521,7 @@ pub async fn request_with_token_file_within(
         Some(_) => request.clone(),
         None => request
             .clone()
-            .with_token(crate::sys::trust::read_token(dir)),
+            .with_token(crate::ipc::trust::read_token(dir)),
     };
     let stream = connect(dir, id).await?;
     round_trip(stream, &sent, wait).await
@@ -643,7 +541,7 @@ pub async fn request_value(address: &str, request: &Request) -> Result<Response,
         Some(_) => request.clone(),
         None => request
             .clone()
-            .with_token(crate::sys::trust::token_from_env()),
+            .with_token(crate::ipc::trust::token_from_env()),
     };
     request_value_within(address, &sent, io_timeout())
         .await
@@ -683,7 +581,7 @@ pub async fn request_value_within(
         Some(_) => request.clone(),
         None => request
             .clone()
-            .with_token(crate::sys::trust::token_from_env()),
+            .with_token(crate::ipc::trust::token_from_env()),
     };
     let stream = connect_value(address)
         .await
@@ -704,7 +602,7 @@ pub async fn request_value_unbounded(
         Some(_) => request.clone(),
         None => request
             .clone()
-            .with_token(crate::sys::trust::token_from_env()),
+            .with_token(crate::ipc::trust::token_from_env()),
     };
     let stream = connect_value(address)
         .await
@@ -765,28 +663,7 @@ async fn round_trip_wait(
 /// Windows pipe name (`\\.\pipe\kelir-<id>`).
 pub async fn connect_value(address: &str) -> Result<LocalStream, String> {
     let address = address.trim();
-    #[cfg(unix)]
-    let options = {
-        let name = Path::new(address)
-            .to_fs_name::<GenericFilePath>()
-            .map_err(|error| format!("cannot name the session socket: {error}"))?;
-        ConnectOptions::new().name(name)
-    };
-    #[cfg(windows)]
-    let options = {
-        let pipe = address.trim_start_matches(r"\\.\pipe\").to_string();
-        let name = pipe
-            .to_ns_name::<GenericNamespaced>()
-            .map_err(|error| format!("cannot name the session pipe: {error}"))?;
-        ConnectOptions::new().name(name)
-    };
-    #[cfg(not(any(unix, windows)))]
-    let options = {
-        let name = Path::new(address)
-            .to_fs_name::<GenericFilePath>()
-            .map_err(|error| format!("cannot name the session socket: {error}"))?;
-        ConnectOptions::new().name(name)
-    };
+    let options = ConnectOptions::new().name(parse(address)?);
     let connect = options.connect_tokio();
     match tokio::time::timeout(io_timeout(), connect).await {
         Ok(Ok(stream)) => Ok(stream),
@@ -1003,7 +880,7 @@ mod tests {
     /// Bind, answer one request, and return the answer.
     #[cfg(unix)]
     async fn round_trip(dir: &Path, id: &str) -> Response {
-        let trust = Arc::new(crate::sys::trust::Trust::create(dir.to_path_buf()).unwrap());
+        let trust = Arc::new(crate::ipc::trust::Trust::create(dir.to_path_buf()).unwrap());
         let token = trust.token().to_string();
         let listener = bind(dir, id).unwrap();
         let (tx, mut rx) = mpsc::unbounded_channel::<Incoming>();
@@ -1020,11 +897,60 @@ mod tests {
             .await
             .unwrap_or_else(|_| {
                 assert_eq!(
-                    crate::sys::trust::read_token(dir).as_deref(),
+                    crate::ipc::trust::read_token(dir).as_deref(),
                     Some(token.as_str())
                 );
                 panic!("round trip failed")
             })
+    }
+
+    /// The session answers `end` and is gone right after: the answer still arrives. The runtime is
+    /// dropped as soon as `close` returns, which is what the end of the process does.
+    #[test]
+    fn an_answer_given_before_close_reaches_the_client() {
+        let id = "ses_ipc_last";
+        let dir = temp_dir("last").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        let runtime = || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+        };
+        let session = runtime();
+        let trust = Arc::new(crate::ipc::trust::Trust::create(dir.clone()).unwrap());
+        let (tx, mut rx) = mpsc::unbounded_channel::<Incoming>();
+        let mut served = {
+            let _in = session.enter();
+            serve(&dir, id, bind(&dir, id).unwrap(), trust, tx)
+        };
+        let client = {
+            let dir = dir.clone();
+            std::thread::spawn(move || {
+                runtime().block_on(request_with_token_file(
+                    &dir,
+                    id,
+                    &Request::new("end", json!({}), "ctl"),
+                ))
+            })
+        };
+        session.block_on(async {
+            let incoming = rx.recv().await.unwrap();
+            let answer = Response::ok("end", 1, "now", json!({}));
+            drop(rx);
+            // The connection gets to write only after the listener is gone, as on a busy machine.
+            let late = async {
+                for _ in 0..20 {
+                    tokio::task::yield_now().await;
+                }
+                incoming.reply.send(answer).unwrap();
+            };
+            tokio::join!(served.close(), late);
+        });
+        drop(session);
+        let answer = client.join().unwrap().expect("the answer to `end`");
+        assert!(answer.ok, "{answer:?}");
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 
     /// A state dir deeper than `sun_path` still gets a working socket: the
@@ -1058,18 +984,10 @@ mod tests {
         let id = "ses_ipc_token";
         let dir = temp_dir("token").join(id);
         std::fs::create_dir_all(&dir).unwrap();
-        let trust = Arc::new(crate::sys::trust::Trust::create(dir.clone()).unwrap());
+        let trust = Arc::new(crate::ipc::trust::Trust::create(dir.clone()).unwrap());
         let listener = bind(&dir, id).unwrap();
         let (tx, mut rx) = mpsc::unbounded_channel::<Incoming>();
         let _served = serve(&dir, id, listener, trust, tx);
-        let seen = tokio::spawn(async move {
-            // Nothing should ever arrive; the test ends the task.
-            tokio::time::timeout(Duration::from_secs(2), rx.recv())
-                .await
-                .ok()
-                .flatten()
-                .map(|incoming| incoming.request.verb)
-        });
 
         for request in [
             Request::new("say", json!({"text": "hi"}), "ctl"),
@@ -1083,7 +1001,9 @@ mod tests {
             assert!(error.contains("refused"), "{error}");
             assert!(!error.contains("a-token-from-another-session"));
         }
-        assert_eq!(seen.await.unwrap(), None, "the session saw the request");
+        // A request is handed to the session before it is answered, so one that
+        // got through would be here by now.
+        assert!(rx.try_recv().is_err(), "the session saw a request");
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 

@@ -216,7 +216,7 @@ impl Attempt {
         }
         if !query
             .get("state")
-            .is_some_and(|s| crate::sys::trust::same(s, &self.state))
+            .is_some_and(|s| crate::ipc::trust::same(s, &self.state))
         {
             return None;
         }
@@ -409,7 +409,7 @@ fn check_identity(
             !claims
                 .nonce
                 .as_deref()
-                .is_some_and(|n| crate::sys::trust::same(n, nonce))
+                .is_some_and(|n| crate::ipc::trust::same(n, nonce))
         })
     {
         return Err(invalid());

@@ -127,7 +127,7 @@ async fn no_secret_is_exposed_on_a_shims_argv_or_environment() {
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
     let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
     session.wait_for("turn_ended").await;
-    let token = kelir::sys::trust::read_token(&session.session_dir).unwrap();
+    let token = kelir::ipc::trust::read_token(&session.session_dir).unwrap();
     let sandbox = Sandbox::from_live(&session);
     let started = sandbox
         .kelir(

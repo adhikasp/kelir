@@ -63,7 +63,6 @@ standard library are not verified.
 | 7. Tool output discarded a whole line when the byte window already started on a newline boundary. | Tail bound and preservation of an aligned start are proved; output regression. |
 | 8. A clipped styled prefix skipped a wide glyph and drew text from a later span. | No skipping past the first glyph outside the width budget is proved; styled-prefix regression. |
 | 9. A huge Go-style reset duration could panic before the cap was applied. | Regression-tested; floating-point conversion is outside the proof. |
-| 10. Unicode lowercasing could shift byte offsets and hide an English timebox cue. | ASCII-only fold contract; Unicode prompt regression. |
 | 11. Go durations rejected the two Unicode microsecond spellings. | Exact bounded UTF-8 unit match is proved; parser regressions. |
 
 ## Running the checks
@@ -83,5 +82,6 @@ The lock file `scripts/verus.lock` pins the official archive and checksum.
 `rust-toolchain.toml` pins the same stable compiler for Kelir and Verus. The
 installer leaves the developer's default compiler alone.
 Verus uses `--no-cheating`; it checks the marked contracts and ordinary Rust in
-the real source files. The verification gate runs on Linux before the CI and release matrices start;
+the real source files. The verification gate runs on Linux: beside the other jobs in CI, and before the
+release matrix starts;
 macOS and Windows builds do not install Verus.

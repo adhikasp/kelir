@@ -2,8 +2,7 @@
 //! "secrets are never printed" guarantee, and the "no orphan servers" rule.
 //! Reviewer-owned. Server: `tests/it/support/m6b_server.py`.
 //!
-//! Tests carrying `#[ignore = "m6b-Fn"]` prove a finding of
-//! `docs/reviews/m6b-review.md`; run them with `--run-ignored all`.
+//! Tests carrying `#[ignore = "m6b-Fn"]` prove a finding of that review; run them with `--run-ignored all`.
 
 // Test crates target behaviour, not pedantic style (#23).
 #![allow(clippy::pedantic, clippy::nursery)]
@@ -171,8 +170,8 @@ async fn another_sessions_token_and_a_missing_key_are_refused() {
         LiveSession::start_with_mcp(&mock_b, &["run", "--keep", "--json", "go"], "", &toml).await;
     a.wait_for("turn_ended").await;
     b.wait_for("turn_ended").await;
-    let token_a = kelir::sys::trust::read_token(&a.session_dir).unwrap();
-    let token_b = kelir::sys::trust::read_token(&b.session_dir).unwrap();
+    let token_a = kelir::ipc::trust::read_token(&a.session_dir).unwrap();
+    let token_b = kelir::ipc::trust::read_token(&b.session_dir).unwrap();
     assert_ne!(token_a, token_b);
     let call = json!({"op": "call", "server": "s", "tool": "echo", "args": {"text": "x"}});
     // B's token against A's socket.

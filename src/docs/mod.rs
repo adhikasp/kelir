@@ -60,6 +60,7 @@ pub const TOPICS: &[Topic] = &[
     topic("gates", include_str!("../../docs/reference/gates.md")),
     topic("children", include_str!("../../docs/reference/children.md")),
     topic("jobs", include_str!("../../docs/reference/jobs.md")),
+    topic("state", include_str!("../../docs/reference/state.md")),
     topic(
         "providers",
         include_str!("../../docs/reference/providers.md"),
@@ -228,7 +229,7 @@ pub fn search(query: &str) -> Vec<Hit> {
 }
 
 /// `kelir docs [topic]`, `--list`, `--search <words>`, `--skill <name>`.
-pub fn cli(args: &crate::main_cli::DocsArgs) -> u8 {
+pub fn cli(args: &crate::cli::args::DocsArgs) -> u8 {
     if let Some(name) = &args.skill {
         return print_skill(name);
     }

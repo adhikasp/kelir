@@ -9,7 +9,7 @@
 // Test crates target behaviour, not pedantic style (#23).
 #![allow(clippy::pedantic, clippy::nursery)]
 
-use crate::hint::hint_core::of_type;
+use crate::context::context_core::of_type;
 use crate::support::*;
 use serde_json::{Value, json};
 
@@ -253,11 +253,7 @@ async fn the_flag_overrides_the_config_and_zero_lifts_a_cap() {
 #[tokio::test]
 async fn the_verb_state_reports_the_turn_count_and_the_cap() {
     let mock = Mock::start(vec![
-        Reply::Sse(sse(&tool_turn(
-            "call_1",
-            "bash",
-            &json!({"command": "sleep 1"}),
-        ))),
+        Reply::Sse(sse(&tool_turn("call_1", "bash", &json!({"command": HOLD})))),
         Reply::Sse(sse(&text_turn("done", 0))),
     ])
     .await;
@@ -273,6 +269,7 @@ async fn the_verb_state_reports_the_turn_count_and_the_cap() {
     let state = &answer.response()["state"];
     assert_eq!(state["max_steps"], 4, "the cap is reported");
     assert_eq!(state["turn_steps"], 1, "one step of this turn has started");
+    session.release();
     session.wait_for("turn_ended").await;
 
     // With no cap, the same fields say so rather than inventing a number.

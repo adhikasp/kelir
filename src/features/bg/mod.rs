@@ -4,25 +4,26 @@
 //! The shim owns the command's process tree: on Unix both are in the shim's process group
 //! (`setsid` for a job), on Windows the command is assigned to a named Job Object the shim keeps
 
-pub mod cli;
+pub mod argv;
+pub mod cancel;
 pub mod launch;
 pub mod shim;
-pub mod status;
 pub mod text;
 pub mod warm;
 
-pub use cli::*;
+pub use crate::ipc::job::*;
+pub use argv::BgShimArgs;
+pub use cancel::cancel_in;
 pub use launch::*;
 pub use shim::*;
-pub use status::*;
 pub use text::*;
 pub use warm::*;
 
 #[cfg(test)]
 mod tests {
-    use super::cli::CancelMarker;
-    use super::status::pid_identity;
+    use super::cancel::CancelMarker;
     use super::*;
+    use crate::ipc::job::pid_identity;
     use crate::util::path_string;
     use std::path::PathBuf;
     use std::time::Duration;

@@ -3,5 +3,3 @@
 pub mod source;
 
 pub use source::*;
-mod feature;
-pub(crate) use feature::*;

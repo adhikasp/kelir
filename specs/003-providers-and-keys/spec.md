@@ -71,14 +71,14 @@ A person writes a machine `config.toml` and a project `.kelir/config.toml`; the 
 
 **Why this priority**: Every other area reads configuration; silent fallbacks would hide mistakes.
 
-**Independent Test**: Load configs with an unknown key, a third provider name, `cap_ms < base_ms`, and an invalid `reasoning_effort`; each fails with an ordinary error and nothing is sent.
+**Independent Test**: Load configs with a third provider name, `cap_ms < base_ms`, and an invalid `reasoning_effort`; each fails with an ordinary error and nothing is sent. Load one with an unknown key; the session runs and the key is named.
 
 **Acceptance Scenarios**:
 
 1. **Given** a machine file and a project file, **When** config loads, **Then** tables merge deeply and the project's value wins per key.
 2. **Given** `KELIR_CONFIG` or `--config` names a file, **When** config loads, **Then** that file replaces the machine layer and the project layer still applies.
-3. **Given** `provider = "other"`, `--provider other` or a `[providers.other]` table, **When** config loads, **Then** it is a usage error naming `openrouter` and `opencode-go`.
-4. **Given** an unknown key (including a literal `key = "…"` secret), **When** config loads, **Then** the error is the ordinary "unknown field" error and never quotes the value.
+3. **Given** `provider = "other"`, or `--provider other`, **When** config loads, **Then** it is a usage error naming `openrouter` and `opencode-go`.
+4. **Given** an unknown key (including a literal `key = "…"` secret), **When** config loads, **Then** the key is ignored, a warning names it and its file, and the value is never quoted.
 5. **Given** `KELIR_BASE_URL`, **When** a provider is resolved, **Then** its base URL is replaced (a proxy or mock server).
 
 ---
@@ -172,7 +172,7 @@ kelir learns each model's context window, vision, tool, parallel-call and reason
 
 - **FR-001**: System MUST support exactly two providers, `openrouter` and `opencode-go`; `provider`, `--provider` and any `[providers.<name>]` table naming another MUST be a usage error that names both.
 - **FR-002**: System MUST merge config as machine layer then nearest `.kelir/config.toml` walking up from the cwd, project winning per key; `KELIR_CONFIG`/`--config` replaces only the machine layer.
-- **FR-003**: System MUST reject unknown keys in every typed table with an "unknown field" error that never quotes the value; `[notify]` hook names MUST be validated by the reader with the same wording.
+- **FR-003**: System MUST ignore an unknown key in any table, `[notify]` hook names included, with a warning that names the key and never quotes the value.
 - **FR-004**: System MUST ignore (with a warning) `trusted_projects` in a project layer, and keep a project layer's `gates` out of the machine merge.
 - **FR-005**: System MUST default to provider `openrouter` and model `deepseek/deepseek-v4.1-flash-1017`, with base URLs `https://openrouter.ai/api/v1` and `https://opencode.ai/inference/go/v1`.
 - **FR-006**: System MUST let `KELIR_BASE_URL` replace the base URL of whichever provider is resolved.
@@ -266,7 +266,6 @@ kelir learns each model's context window, vision, tool, parallel-call and reason
 - `docs/reference/providers.md:59` says the lock file is `<state>/locks/<provider>-<slot>`; the governor is named by the base URL with `://` stripped, sanitised (`src/core/session/boot.rs:530-537`, `src/provider/governor.rs:61-66`).
 - `docs/reference/providers.md:80` says `parallel_tool_calls` goes only to models that advertise it; for a model absent from the list, a known family name (`src/provider/models.rs:376-409`) also qualifies.
 - `docs/reference/config.md:39` describes `window` as used "when a provider publishes none"; the code applies `window` before the provider's number (`src/config/resolve.rs:178`, `src/provider/models.rs:420-427`). `providers.md` states the code's order.
-- `docs/SPEC.md:545` says a literal `key = "…"` is "refused with a warning"; the code gives the ordinary `unknown field` usage error, no tailored warning (`src/config/mod.rs:75-88`, `tests/it/providers_secrets.rs:300-310`).
 - `docs/SPEC.md:560` says `doctor` exits 0 "when every provider checked has a usable key"; the code exits 1 only for the session's provider or an expired credential (`src/ipc/doctor.rs:42-48`).
 - `docs/SPEC.md:560` calls `doctor` offline; it runs the same resolution as a session, so a configured `key_cmd`, `opencode auth export` or `refresh_cmd` runs (`src/ipc/doctor.rs:93`).
 - `docs/reference/providers.md` (Retries section) omits the internal 60-attempt safety cap on every budget (`src/provider/retry.rs:20-21,111-118`).

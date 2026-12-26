@@ -4,46 +4,17 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::config::{DRAIN, STDERR_TAIL};
+use super::config::STDERR_TAIL;
 use super::decision::split_answer;
-#[cfg(windows)]
-use super::limits::JOBS;
-use super::limits::{Slot, run_token};
+use super::limits::Slot;
 use super::*;
-#[cfg(windows)]
-use std::sync::atomic::Ordering;
-
-/// A built-in implemented in Rust. `run` is bounded by the gate timeout by the
-/// runner, just like an external gate.
-pub trait BuiltinGate: Send + Sync {
-    fn events(&self) -> &[Event];
-    fn run<'a>(
-        &'a mut self,
-        input: &'a GateInput,
-        ctx: &'a GateCtx<'a>,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<GateAnswer, String>> + Send + 'a>>;
-}
-
-fn make_builtin(name: &str, def: &GateDef) -> Result<Box<dyn BuiltinGate>, String> {
-    Ok(match name {
-        "hint" => Box::new(builtin::hint::Hint::new(def)?),
-        "timebox" => Box::new(builtin::timebox::Timebox::new(def)?),
-        "task_budget" => Box::new(builtin::task_budget::TaskBudget(
-            builtin::task_budget::seconds(&def.options)?,
-        )),
-        _ => return Err(format!("unknown built-in `{name}`")),
-    })
-}
+use crate::sys::runner::{self, Spec, Stdin};
 
 // ------------------------------------------------------------------- runner
 
 /// The session's gates and what a run needs to know about the session.
 pub struct Runner {
     defs: Vec<GateDef>,
-    /// Key by declaration so two gates of the same type retain their own settings.
-    builtins: tokio::sync::Mutex<Vec<(usize, Box<dyn BuiltinGate>)>>,
-    /// Notes a built-in wrote while the session was borrowed.
-    notes: std::sync::Mutex<Vec<String>>,
     shell: Vec<String>,
     cwd: PathBuf,
     session_id: String,
@@ -52,11 +23,6 @@ pub struct Runner {
 }
 
 impl Runner {
-    /// Take the notes a built-in left for the session to record.
-    pub fn take_notes(&self) -> Vec<String> {
-        std::mem::take(&mut self.notes.lock().unwrap_or_else(|e| e.into_inner()))
-    }
-
     pub fn new(
         defs: Vec<GateDef>,
         shell: Vec<String>,
@@ -66,8 +32,6 @@ impl Runner {
     ) -> Runner {
         Runner {
             defs,
-            builtins: tokio::sync::Mutex::new(Vec::new()),
-            notes: std::sync::Mutex::new(Vec::new()),
             shell,
             cwd,
             session_id,
@@ -96,14 +60,12 @@ impl Runner {
 
     /// Run every gate bound to `event` (for `tool`), in declaration order. A rewrite is seen by
     /// the gates after it; the first `deny` ends the chain (where `deny` means something).
-    /// External and built-in gates meet here: both produce the same decision object.
     pub async fn run_event(
         &self,
         event: Event,
         tool: Option<&str>,
         turn: u32,
         mut payload: Value,
-        ctx: Option<&GateCtx<'_>>,
     ) -> Chain {
         let mut chain = Chain::allow();
         let mut rewritten: Option<Value> = None;
@@ -111,91 +73,22 @@ impl Runner {
             if def.event != event || !def.matches(tool) {
                 continue;
             }
-            let input = GateInput::new(
-                event,
-                turn,
-                &payload,
-                &self.session_id,
-                &self.session_dir,
-                &self.cwd,
-            );
+            let stdin = self.stdin_for(event, turn, &payload);
             let started = Instant::now();
-            let outcome = if let Some(name) = def.builtin.as_deref() {
-                let slot = match Slot::take() {
-                    Ok(slot) => slot,
-                    Err(error) => {
-                        let mut run = Self::empty_run(def, event, started, 0);
-                        run.error = Some(error);
-                        chain.runs.push(run);
-                        continue;
-                    }
-                };
-                let answer = {
-                    let mut slots = self.builtins.lock().await;
-                    let slot_index = if let Some(pos) = slots.iter().position(|(n, _)| *n == index)
-                    {
-                        pos
-                    } else {
-                        let gate = match make_builtin(name, def) {
-                            Ok(gate) => gate,
-                            Err(why) => {
-                                drop(slots);
-                                let mut run = Self::empty_run(def, event, started, 0);
-                                run.error = Some(why);
-                                chain.runs.push(run);
-                                continue;
-                            }
-                        };
-                        slots.push((index, gate));
-                        slots.len() - 1
-                    };
-                    let gate = &mut slots[slot_index].1;
-                    let note_sink = &self.notes;
-                    let note: &(dyn Fn(&str) + Sync) = &|message| {
-                        note_sink
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .push(message.to_string());
-                    };
-                    let ctx_with_notes =
-                        ctx.map(|ctx| crate::features::gates::GateCtx { note, ..*ctx });
-                    match ctx_with_notes.as_ref() {
-                        Some(ctx) => {
-                            tokio::time::timeout(self.timeout, gate.run(&input, ctx)).await
-                        }
-                        None => {
-                            drop(slots);
-                            drop(slot);
-                            let mut run = Self::empty_run(def, event, started, 0);
-                            run.error = Some("a built-in gate needs a session context".into());
-                            chain.runs.push(run);
-                            continue;
-                        }
-                    }
-                };
-                drop(slot);
-                match answer {
-                    Ok(Ok(answer)) => Ok((builtin::to_stdout(&answer), None)),
-                    Ok(Err(why)) => Err((why, None)),
-                    Err(_) => Err((
-                        format!("timed out after {} ms", self.timeout.as_millis()),
-                        None,
-                    )),
-                }
-            } else {
-                match self.execute(index, def, &input.0.to_string()).await {
-                    Ok(stdout) => Ok((stdout, None)),
-                    Err(error) => Err((error, None)),
-                }
-            };
+            let outcome = self.execute(index, def, &stdin).await;
             let ms = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
-            let mut run = Self::empty_run(def, event, started, ms);
-            let (stdout, usage) = match outcome {
-                Ok(value) => value,
-                Err((error, usage)) => {
-                    if let Some(usage) = usage {
-                        chain.usages.push((def.name.clone(), usage));
-                    }
+            let mut run = Run {
+                gate: def.name.clone(),
+                event: event.name().into(),
+                decision: "allow".into(),
+                reason: String::new(),
+                ms,
+                rewritten: false,
+                error: None,
+            };
+            let stdout = match outcome {
+                Ok(stdout) => stdout,
+                Err(error) => {
                     run.error = Some(error);
                     chain.runs.push(run);
                     continue;
@@ -209,14 +102,11 @@ impl Runner {
                     continue;
                 }
             };
-            if let Some(usage) = usage {
-                chain.usages.push((def.name.clone(), usage));
-            }
-            let (context, parsed_usage) = split_answer(&mut parsed);
+            let (context, usage) = split_answer(&mut parsed);
             if let Some(context) = context {
                 chain.contexts.push(context);
             }
-            if let Some(usage) = parsed_usage {
+            if let Some(usage) = usage {
                 chain.usages.push((def.name.clone(), usage));
             }
             match parsed {
@@ -260,18 +150,6 @@ impl Runner {
             chain.verdict = Verdict::Rewrite(value);
         }
         chain
-    }
-
-    fn empty_run(def: &GateDef, event: Event, _started: Instant, ms: u64) -> Run {
-        Run {
-            gate: def.name.clone(),
-            event: event.name().into(),
-            decision: "allow".into(),
-            reason: String::new(),
-            ms,
-            rewritten: false,
-            error: None,
-        }
     }
 
     /// The JSON a gate reads on stdin: the session's fields, then the event's.
@@ -322,7 +200,6 @@ impl Runner {
                 gate_args.append(&mut script_args);
             }
         }
-        let token = run_token();
         let mut extra: BTreeMap<String, String> = BTreeMap::new();
         extra.insert(
             "KELIR_SESSION_DIR".into(),
@@ -330,106 +207,28 @@ impl Runner {
         );
         extra.insert("KELIR_GATE_EVENT".into(), def.event.name().into());
         extra.insert("KELIR_GATE_NAME".into(), def.name.clone());
-        extra.insert(RUN_ENV.into(), token.clone());
         extra.extend(def.env.iter().map(|(k, v)| (k.clone(), v.clone())));
-        #[cfg(windows)]
-        let job_name = {
-            let n = JOBS.fetch_add(1, Ordering::SeqCst);
-            Some(crate::features::bg::job_name(
-                &self.session_id,
-                &format!("gate-{}-{n}", std::process::id()),
-            ))
-        };
-        #[cfg(not(windows))]
-        let job_name = None;
-        let spec = crate::sys::runner::Spec {
+        let finished = runner::run(Spec {
             cwd: Some(self.cwd.clone()),
-            env: crate::sys::runner::Env::Scrubbed { extra },
-            stdin: crate::sys::runner::Stdin::Bytes(stdin.as_bytes().to_vec()),
+            env: extra,
+            stdin: Stdin::Bytes(stdin.as_bytes().to_vec()),
             timeout: Some(self.timeout),
             output_cap: OUTPUT_MAX,
-            stderr_cap: 8 * 1024,
-            no_window: true,
-            job_name,
-            unix_guard: None,
-            ..crate::sys::runner::Spec::new(program, gate_args)
-        };
-        let (mut command, group) = crate::sys::runner::command(&spec)?;
-        let mut child = crate::sys::runner::start(&mut command, &group)?;
-        crate::sys::runner::feed_stdin(&spec, &mut child);
-        #[cfg(unix)]
-        let mut reaper = reap::Reaper::start(
-            child.id().ok_or("the gate exited at once")?,
-            &token,
-            self.timeout + Duration::from_secs(15),
-        );
-        let stdout = child.stdout.take().ok_or("no stdout pipe")?;
-        let stderr = child.stderr.take().ok_or("no stderr pipe")?;
-        let out_task = tokio::spawn(crate::sys::runner::read_capped(stdout, OUTPUT_MAX));
-        let err_task = tokio::spawn(crate::sys::runner::read_capped(stderr, 8 * 1024));
-
-        let limit = self.timeout;
-        let waited = tokio::time::timeout(limit, child.wait()).await;
-        // The tree dies with the gate whatever happened: a gate that left a
-        // background process behind leaves nothing.
-        group.kill();
-        // Whatever left the group (setsid, a double fork) goes too; the guard
-        // that would have done it for a killed session is retired.
-        #[cfg(unix)]
-        reaper.reap(false);
-        let status = match waited {
-            Ok(Ok(status)) => status,
-            Ok(Err(error)) => return Err(format!("cannot wait for the gate: {error}")),
-            Err(_) => {
-                let _ = tokio::time::timeout(DRAIN, child.wait()).await;
-                out_task.abort();
-                err_task.abort();
-                return Err(format!("timed out after {} ms", limit.as_millis()));
-            }
-        };
-        let (out, overflow) = out_task.await.unwrap_or_default();
-        let (err, _) = err_task.await.unwrap_or_default();
-        if !status.success() {
-            let tail = String::from_utf8_lossy(&err);
-            let tail = tail.trim();
-            let code = status
-                .code()
-                .map(|code| code.to_string())
-                .unwrap_or_else(|| "a signal".into());
-            return Err(if tail.is_empty() {
-                format!("exited with {code}")
-            } else {
-                format!(
-                    "exited with {code}: {}",
-                    crate::util::truncate_chars(&tail.replace(['\r', '\n'], " "), STDERR_TAIL)
-                )
-            });
+            sweep: true,
+            ..Spec::new(program, gate_args)
+        })
+        .await?;
+        if finished.timed_out {
+            return Err(format!("timed out after {} ms", self.timeout.as_millis()));
         }
-        if overflow {
+        if let Some(failure) = finished.failure(STDERR_TAIL) {
+            return Err(failure);
+        }
+        if finished.stdout_over {
             return Err(format!("output over {OUTPUT_MAX} bytes"));
         }
-        Ok(String::from_utf8_lossy(&out).into_owned())
+        Ok(String::from_utf8_lossy(&finished.stdout).into_owned())
     }
-}
-
-// ----------------------------------------------------------------- describe
-
-/// The effective gate configuration as `observe` prints it: one line per
-/// gate, never an environment value (the `env` table is named by key only).
-pub fn describe(defs: &[GateDef]) -> Vec<Value> {
-    defs.iter()
-        .map(|def| {
-            json!({
-                "name": def.name,
-                "event": def.event.name(),
-                "origin": def.origin,
-                "builtin": def.builtin,
-                "command": crate::util::truncate_chars(&def.command, 200),
-                "tools": def.tools,
-                "env": def.env.keys().collect::<Vec<_>>(),
-            })
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -458,8 +257,6 @@ mod tests {
             name: name_from_command(command),
             event,
             command: command.to_string(),
-            builtin: None,
-            options: toml::Table::new(),
             tools: Vec::new(),
             env: BTreeMap::new(),
             origin: "test".into(),
@@ -495,7 +292,7 @@ mod tests {
         let command = answers(temp.path(), "gate.sh", body);
         runner(temp.path(), vec![def(event, &command)])
             .with_timeout(timeout)
-            .run_event(event, None, 1, json!({}), None)
+            .run_event(event, None, 1, json!({}))
             .await
     }
 
@@ -523,7 +320,7 @@ mod tests {
             ],
         );
         let chain = runner
-            .run_event(Event::PromptSubmit, None, 1, json!({"text": "first"}), None)
+            .run_event(Event::PromptSubmit, None, 1, json!({"text": "first"}))
             .await;
         assert_eq!(chain.runs.len(), 2, "{:?}", chain.runs);
         assert_eq!(chain.runs[0].decision, "rewrite");
@@ -571,7 +368,6 @@ mod tests {
                 Some("bash"),
                 1,
                 json!({"tool":"bash","input":{}}),
-                None,
             )
             .await;
         assert_eq!(chain.verdict, Verdict::Allow);
@@ -609,7 +405,7 @@ mod tests {
             .with_timeout(Duration::from_millis(800));
         let started = Instant::now();
         let chain = runner
-            .run_event(Event::TurnEnd, None, 1, json!({"final_text": "x"}), None)
+            .run_event(Event::TurnEnd, None, 1, json!({"final_text": "x"}))
             .await;
         assert!(
             started.elapsed() < Duration::from_secs(10),
@@ -624,7 +420,8 @@ mod tests {
                 .unwrap()
                 .contains("timed out")
         );
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // Killed at 0.8 s; a survivor would write 2 s after the start.
+        tokio::time::sleep(Duration::from_millis(1900)).await;
         assert!(
             !temp.path().join("flag.txt").exists(),
             "the gate's tree outlived its timeout"
@@ -636,7 +433,7 @@ mod tests {
         for (event, body) in [
             (
                 Event::SessionEnd,
-                "(sleep 2; echo alive > flag.txt) >/dev/null 2>&1 &\necho '{\"decision\":\"allow\"}'\n",
+                "(sleep 1; echo alive > flag.txt) >/dev/null 2>&1 &\necho '{\"decision\":\"allow\"}'\n",
             ),
             (
                 Event::SessionStart,
@@ -647,7 +444,7 @@ mod tests {
             let temp = tempfile::tempdir().unwrap();
             let command = answers(temp.path(), "gate.sh", body);
             let chain = runner(temp.path(), vec![def(event, &command)])
-                .run_event(event, None, 1, json!({}), None)
+                .run_event(event, None, 1, json!({}))
                 .await;
             if event == Event::SessionStart {
                 assert!(
@@ -661,22 +458,12 @@ mod tests {
                 continue;
             }
             assert_eq!(chain.runs[0].error, None, "{:?}", chain.runs[0]);
-            tokio::time::sleep(Duration::from_secs(3)).await;
+            tokio::time::sleep(Duration::from_millis(1700)).await;
             assert!(
                 !temp.path().join("flag.txt").exists(),
                 "a leftover child survived the gate"
             );
         }
-    }
-
-    #[test]
-    fn descriptions_name_environment_variables_but_never_their_values() {
-        let mut gate = def(Event::TurnEnd, "sh x.sh");
-        gate.env
-            .insert("SECRET_THING".into(), "hunter2-canary".into());
-        let text = serde_json::to_string(&describe(&[gate])).unwrap();
-        assert!(text.contains("SECRET_THING"));
-        assert!(!text.contains("hunter2-canary"), "{text}");
     }
 
     #[test]
@@ -707,7 +494,7 @@ mod tests {
             let runner = runner.clone();
             tasks.push(tokio::spawn(async move {
                 runner
-                    .run_event(Event::SessionEnd, None, 1, json!({}), None)
+                    .run_event(Event::SessionEnd, None, 1, json!({}))
                     .await
             }));
         }
@@ -749,12 +536,12 @@ sleep 1
         gate.env.insert("DEPTH".into(), "0".into());
         let runner = runner(temp.path(), vec![gate]).with_timeout(Duration::from_millis(600));
         let chain = runner
-            .run_event(Event::SessionEnd, None, 1, json!({}), None)
+            .run_event(Event::SessionEnd, None, 1, json!({}))
             .await;
         assert_eq!(chain.runs.len(), 1);
         assert_eq!(live(), 0);
         // The script's own sleeps determine when a survivor would write `flag.txt`: 1 s in the gate and 2 s in the detached child.
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        tokio::time::sleep(Duration::from_millis(2200)).await;
         assert!(
             !temp.path().join("flag.txt").exists(),
             "a descendant of the gate survived"

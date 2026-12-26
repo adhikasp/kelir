@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -53,7 +51,7 @@ pub(crate) fn split_answer(
     }
 }
 
-/// Parse the optional `context` field shared by external and built-in gates.
+/// Parse the optional `context` field.
 fn answer_context(object: &serde_json::Map<String, Value>) -> Result<Option<Context>, String> {
     let Some(value) = object.get("context").filter(|v| !v.is_null()) else {
         return Ok(None);
@@ -181,6 +179,25 @@ pub enum Verdict {
     Rewrite(Value),
 }
 
+impl Run {
+    /// The log line for this run, when it did something. A gate that only said
+    /// "allow" leaves no trace: it changed nothing, and on a busy machine such
+    /// lines were most of the log.
+    pub fn event(&self) -> Option<crate::log::event::EventBody> {
+        (self.decision != "allow" || self.rewritten || self.error.is_some()).then(|| {
+            crate::log::event::EventBody::Gate {
+                gate: self.gate.clone(),
+                event: self.event.clone(),
+                decision: self.decision.clone(),
+                reason: self.reason.clone(),
+                ms: self.ms,
+                rewritten: self.rewritten,
+                error: self.error.clone(),
+            }
+        })
+    }
+}
+
 /// Every run of one event, and what they add up to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chain {
@@ -188,7 +205,7 @@ pub struct Chain {
     pub verdict: Verdict,
     /// `context` from every gate that answered with one, in declaration order.
     pub contexts: Vec<Context>,
-    /// Token usage a built-in reported from its own provider call.
+    /// Token usage a gate reported from a model call of its own.
     pub usages: Vec<(String, crate::provider::stream::Usage)>,
 }
 
@@ -260,114 +277,6 @@ pub fn apply_rewrite(
         }
         Event::SessionStart | Event::SessionEnd => {
             Err(format!("{} has nothing to rewrite", event.name()))
-        }
-    }
-}
-
-/// The event document a gate sees. The JSON shape is the same for an external
-/// gate reading stdin and a built-in reading its context: the six common keys
-/// plus the event's own fields.
-#[derive(Debug, Clone, PartialEq)]
-pub struct GateInput(pub Value);
-
-impl GateInput {
-    pub fn new(
-        event: Event,
-        turn: u32,
-        payload: &Value,
-        session: &str,
-        session_dir: &Path,
-        cwd: &Path,
-    ) -> GateInput {
-        let mut object = serde_json::Map::new();
-        object.insert("event".into(), json!(event.name()));
-        object.insert("session".into(), json!(session));
-        object.insert(
-            "session_dir".into(),
-            json!(crate::util::path_string(session_dir)),
-        );
-        object.insert(
-            "log".into(),
-            json!(crate::util::path_string(&session_dir.join("events.jsonl"))),
-        );
-        object.insert("cwd".into(), json!(crate::util::path_string(cwd)));
-        object.insert("turn".into(), json!(turn));
-        if let Some(fields) = payload.as_object() {
-            for (key, value) in fields {
-                object.insert(key.clone(), value.clone());
-            }
-        }
-        GateInput(Value::Object(object))
-    }
-
-    pub fn as_value(&self) -> &Value {
-        &self.0
-    }
-
-    pub fn text(&self) -> Option<&str> {
-        self.0.get("text").and_then(Value::as_str)
-    }
-
-    pub fn from(&self) -> Option<&str> {
-        self.0.get("from").and_then(Value::as_str)
-    }
-
-    pub fn event_name(&self) -> Option<&str> {
-        self.0.get("event").and_then(Value::as_str)
-    }
-}
-
-/// What a built-in may use that an external gate cannot: a provider client for
-/// its own call, the log so far (read-only) and the session directory.
-pub struct GateCtx<'a> {
-    pub client: &'a crate::provider::Client,
-    pub provider: &'a crate::config::ProviderConfig,
-    pub config: &'a crate::config::Config,
-    pub provider_name: &'a str,
-    /// A line to record in the session log (a note from this built-in).
-    pub note: &'a (dyn Fn(&str) + Sync),
-    pub events: &'a [crate::log::event::LogEvent],
-    pub dir: &'a Path,
-    /// Where skills are discovered, from the session's config.
-    pub skills_dirs: &'a [std::path::PathBuf],
-    /// The machine config dir, for machine-level skills.
-    pub config_dir: Option<&'a Path>,
-    /// The session's cwd (also on `GateInput`, but typed here).
-    pub cwd: &'a Path,
-}
-
-/// One built-in gate's answer. The same three fields the external runner parses
-/// from JSON, plus a usage event the built-in's own provider call reported.
-pub struct GateAnswer {
-    pub reason: String,
-    pub decision: &'static str,
-    pub input: Option<Value>,
-    pub context: Option<Context>,
-    pub usage: Option<crate::provider::stream::Usage>,
-    /// `deny` only: how many times this turn the deny may be enforced. Zero
-    /// means the default of one.
-    pub max_denies: u32,
-}
-
-impl GateAnswer {
-    pub fn allow() -> GateAnswer {
-        GateAnswer {
-            reason: String::new(),
-            decision: "allow",
-            input: None,
-            context: None,
-            usage: None,
-            max_denies: 0,
-        }
-    }
-
-    /// A `deny`, enforced once when the answer does not raise the budget.
-    pub fn deny(reason: impl Into<String>) -> GateAnswer {
-        GateAnswer {
-            reason: reason.into(),
-            decision: "deny",
-            max_denies: 0,
-            ..GateAnswer::allow()
         }
     }
 }

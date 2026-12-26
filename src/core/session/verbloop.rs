@@ -5,6 +5,14 @@
 use super::types::*;
 use super::*;
 
+/// A verb that is accepted and logged, with what its answer needs.
+struct Taken {
+    pending: Pending,
+    name: String,
+    scope: &'static str,
+    reply: tokio::sync::oneshot::Sender<Response>,
+}
+
 impl Session {
     pub(crate) fn accept(&mut self, incoming: Incoming) -> Option<Pending> {
         self.accept_as(incoming, None)
@@ -17,13 +25,41 @@ impl Session {
         incoming: Incoming,
         applies: Option<&'static str>,
     ) -> Option<Pending> {
+        let taken = self.take_in(incoming, applies)?;
+        let answer = Response::ok(&taken.name, taken.pending.seq, taken.scope, self.state());
+        let _ = taken.reply.send(answer);
+        Some(taken.pending)
+    }
+
+    /// `accept` for a verb a wait is about to apply at once (`say --now`, `model`): the answer goes
+    /// out *after* the verb landed, so its state is what the next request will really see.
+    pub(crate) async fn accept_at_once(&mut self, incoming: Incoming) -> AtOnce {
+        let Some(taken) = self.take_in(incoming, Some("now")) else {
+            // A refusal changes nothing, so the wait it arrived in goes on.
+            return AtOnce::Rejected;
+        };
+        let seq = taken.pending.seq;
+        let mut end: Option<StreamEnd> = None;
+        let answer = match self.apply_one(taken.pending, &mut end).await {
+            Ok(()) => Response::ok(&taken.name, seq, taken.scope, self.state()),
+            Err(message) => Response::error(message),
+        };
+        // The answer goes out either way: a client must not wait on a reply nobody kept.
+        let _ = taken.reply.send(answer);
+        AtOnce::Applied(end.map(Box::new))
+    }
+
+    /// The one way in for everything that arrives on the inbox: answer what needs no log entry,
+    /// parse the rest, log it, and refuse what does not parse. What comes back is accepted and on
+    /// disk, and still has to be answered.
+    fn take_in(&mut self, incoming: Incoming, applies: Option<&'static str>) -> Option<Taken> {
         let Incoming {
             request,
             reply,
             action,
         } = incoming;
         if let Some(pending) = self.note_own(action) {
-            // The session's own watcher, not a client: nothing to log and nobody to answer, but the note still
+            // The session's own watcher, not a client: nobody to answer.
             self.scheduler.push(pending);
             return None;
         }
@@ -33,18 +69,11 @@ impl Session {
             let _ = reply.send(self.status_answer());
             return None;
         }
-        let (request, reply) = match crate::features::early_feature_verb(self, request, reply) {
-            Ok(()) => return None,
-            Err(parts) => parts,
-        };
-        // `bg-spawn` is the one thing a job cannot do itself: on Windows a `kelir bg run` inside a call sits
-        // in the call's Job Object, which forbids breakaway (it has to — an escapable job cannot be
+        let (request, reply) =
+            crate::core::features::early_feature_verb(self, request, reply).err()?;
+        // The one thing a job cannot do itself: on Windows a `kelir bg run` inside a call sits in
+        // the call's Job Object, which it cannot leave, so the session starts the job for it.
         if name == "bg-spawn" {
-            let answer = self.bg_spawn_answer(&from, &request);
-            let _ = reply.send(answer);
-            return None;
-        }
-        if name == "bg-claim" {
             let answer = self.bg_spawn_answer(&from, &request);
             let _ = reply.send(answer);
             return None;
@@ -62,96 +91,25 @@ impl Session {
         } else {
             self.log_verb(&name, &request.args, &from, scope, error)
         };
-        // The ack must not outrun the log: a crash right after `{"ok": true}`
-        // may not lose a verb the client believes was accepted.
+        // The answer must not outrun the log: a crash right after `{"ok": true}` may not lose a
+        // verb the client believes was accepted.
         self.sync();
         match (parsed, recorded) {
-            (Ok(verb), Ok(event)) => {
-                let pending = Pending {
+            (Ok(verb), Ok(event)) => Some(Taken {
+                pending: Pending {
                     seq: event.seq,
-                    verb: verb.clone(),
+                    verb,
                     from,
-                };
-                let _ = reply.send(Response::ok(&name, event.seq, scope, self.state()));
-                Some(pending)
-            }
-            (Ok(_), Err(message)) => {
-                let _ = reply.send(Response::error(message));
-                None
-            }
-            (Err(message), _) => {
-                let _ = reply.send(Response::error(message));
-                None
-            }
-        }
-    }
-
-    /// `accept` for a verb a wait is about to apply at once (`say --now`, `model`): the answer goes out
-    /// *after* the verb landed, so it says `applies: "now"` and `state.model` (or the queued text) is what
-    pub(crate) async fn accept_at_once(&mut self, incoming: Incoming) -> AtOnce {
-        let Incoming {
-            request,
-            reply,
-            action,
-        } = incoming;
-        if let Some(pending) = self.note_own(action) {
-            self.scheduler.push(pending);
-            return AtOnce::Rejected;
-        }
-        let from = request.from.clone();
-        let name = request.verb.clone();
-        if name == "status" {
-            let _ = reply.send(self.status_answer());
-            return AtOnce::Rejected;
-        }
-        let (request, reply) = match crate::features::early_feature_verb(self, request, reply) {
-            Ok(()) => return AtOnce::Rejected,
-            Err(parts) => parts,
-        };
-        if name == "bg-spawn" {
-            let answer = self.bg_spawn_answer(&from, &request);
-            let _ = reply.send(answer);
-            return AtOnce::Rejected;
-        }
-        if name == "bg-claim" {
-            let answer = self.bg_spawn_answer(&from, &request);
-            let _ = reply.send(answer);
-            return AtOnce::Rejected;
-        }
-        let parsed = self.parse_verb(&request, &from);
-        let boundary = if parsed.is_ok() { "now" } else { "rejected" };
-        let error = parsed.as_ref().err().cloned();
-        // The refusal budget applies here too: a token holder naming foreign jobs one by one gets
-        // its answer either way, and the log grows by no more than the budget.
-        let recorded = if error.is_some() && !self.trust.may_record_refusal() {
-            Err("the refusal budget is spent".to_string())
-        } else {
-            self.log_verb(&name, &request.args, &from, boundary, error)
-        };
-        self.sync();
-        let (verb, event) = match (parsed, recorded) {
-            (Ok(verb), Ok(event)) => (verb, event),
+                },
+                name,
+                scope,
+                reply,
+            }),
             (Ok(_), Err(message)) | (Err(message), _) => {
                 let _ = reply.send(Response::error(message));
-                // A refusal changes nothing, so the wait it arrived in goes on.
-                return AtOnce::Rejected;
+                None
             }
-        };
-        let pending = Pending {
-            seq: event.seq,
-            verb,
-            from,
-        };
-        let mut end: Option<StreamEnd> = None;
-        let applied = self.apply_one(pending, &mut end).await;
-        let answer = match applied {
-            Ok(()) => Response::ok(&name, event.seq, "now", self.state()),
-            Err(message) => Response::error(message),
-        };
-        // The answer goes out either way: the verb has landed (or the log said
-        // why it could not), and a client must not wait on a reply nobody kept.
-        let _ = reply.send(answer);
-        AtOnce::Applied(end.map(Box::new))
+        }
     }
 
     /// The `bg-spawn` answer: the shim only ever answers a job, and a job is the only sender allowed to
@@ -159,9 +117,6 @@ impl Session {
     pub(crate) fn bg_spawn_answer(&mut self, from: &str, request: &Request) -> Response {
         if from != "job" {
             return Response::error("bg-spawn: an internal verb; jobs report themselves");
-        }
-        if request.verb == "bg-claim" {
-            return self.bg_claim_answer();
         }
         if let Err(error) = self.trust.check_spawn(request) {
             return match self.refuse_verb("bg-spawn", &request.args, from, &error) {
@@ -172,20 +127,11 @@ impl Session {
         // Only `cmd`, `shell`, `cwd` and a filtered `env` are the caller's; the kind, the socket,
         // the token, the job name and the call are the session's own.
         let call_is_live = |call: &str| self.tools.live_calls.iter().any(|live| live == call);
-        match crate::sys::trust::spawn_request(request).and_then(|spawn| {
+        match crate::ipc::trust::spawn_request(request).and_then(|spawn| {
             let spawn = spawn.pinned(&self.ctx.sock, &self.ctx.token, call_is_live);
             crate::features::bg::spawn_shim_for_client(&self.trust, &spawn)
         }) {
             Ok(spawned) => Response::ok("bg-spawn", 0, "now", json!({"id": spawned.id})),
-            Err(error) => Response::error(error),
-        }
-    }
-
-    /// `bg-claim`, retired: nothing sends it, so it answers an id and nothing else, from a small
-    /// budget of its own (it must not use the one `bg-spawn` mints from).
-    pub(crate) fn bg_claim_answer(&mut self) -> Response {
-        match self.trust.claim_ack() {
-            Ok(id) => Response::ok("bg-claim", 0, "now", json!({"id": id})),
             Err(error) => Response::error(error),
         }
     }
@@ -255,7 +201,7 @@ impl Session {
 
     /// Apply the verbs due at `boundary`.
     pub(crate) async fn apply(&mut self, boundary: Boundary) -> Result<Applied, String> {
-        crate::features::flush_features(self);
+        crate::core::features::flush_features(self);
         let mut applied = Applied::default();
         for pending in self.scheduler.due(boundary) {
             self.apply_pending(pending, &mut applied).await?;
@@ -319,14 +265,7 @@ impl Session {
                     // A bad model must not kill the session: it is recorded and
                     // the old one keeps working.
                     if let Err(message) = self.swap_model(&target) {
-                        self.record(EventBody::Error {
-                            location: "verb".into(),
-                            message,
-                            retryable: false,
-                            status: None,
-                            attempt: None,
-                            retry_in_ms: None,
-                        })?;
+                        self.record(EventBody::problem("verb", message))?;
                     }
                 }
                 Verb::Tools { disable, enable } => {
@@ -346,14 +285,7 @@ impl Session {
                             self.sync();
                         }
                         Err(message) => {
-                            self.record(EventBody::Error {
-                                location: "view".into(),
-                                message,
-                                retryable: false,
-                                status: None,
-                                attempt: None,
-                                retry_in_ms: None,
-                            })?;
+                            self.record(EventBody::problem("view", message))?;
                             self.sync();
                         }
                     }
@@ -386,8 +318,6 @@ impl Session {
                         applied.messages += 1;
                     }
                 }
-                // Answered where it arrives (`child_or_brief`).
-                Verb::Brief { .. } => {}
                 // Answered where it arrives; it never gets this far.
                 Verb::Status => {}
                 // A job of this session's own, killed on request.
@@ -395,14 +325,10 @@ impl Session {
                     match crate::features::bg::cancel_in(&self.trust.bg_dir(), &id).await {
                         Ok(text) => self.ui_note(format!("· {text}")),
                         Err(text) => {
-                            self.record(EventBody::Error {
-                                location: "verb".into(),
-                                message: format!("cancel {id}: {text}"),
-                                retryable: false,
-                                status: None,
-                                attempt: None,
-                                retry_in_ms: None,
-                            })?;
+                            self.record(EventBody::problem(
+                                "verb",
+                                format!("cancel {id}: {text}"),
+                            ))?;
                         }
                     }
                 }
@@ -414,49 +340,7 @@ impl Session {
                     path,
                     text,
                 } => {
-                    let Self {
-                        log:
-                            Log {
-                                writer,
-                                blobs,
-                                events,
-                                dir,
-                                id,
-                                ..
-                            },
-                        provider:
-                            Provider {
-                                model,
-                                provider_name,
-                                client,
-                                active_provider,
-                                governor,
-                                ..
-                            },
-                        out: Out { ui, json, .. },
-                        cfg,
-                        ctx,
-                        tally,
-                        features,
-                        ..
-                    } = self;
-                    let mut cx = Cx {
-                        writer,
-                        blobs,
-                        events,
-                        ui,
-                        cfg,
-                        dir,
-                        id,
-                        model,
-                        provider_name,
-                        client,
-                        active_provider,
-                        governor,
-                        ctx,
-                        tally,
-                        json: *json,
-                    };
+                    let (mut cx, features) = self.split();
                     match features.sources.apply_skills(
                         kind,
                         &name,
@@ -468,14 +352,7 @@ impl Session {
                         // A bad source must not kill the session: it is
                         // recorded and the turn continues.
                         Err(message) => {
-                            self.record(EventBody::Error {
-                                location: "verb".into(),
-                                message,
-                                retryable: false,
-                                status: None,
-                                attempt: None,
-                                retry_in_ms: None,
-                            })?;
+                            self.record(EventBody::problem("verb", message))?;
                         }
                     }
                 }

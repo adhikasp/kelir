@@ -5,8 +5,8 @@
 recipes for cron, a systemd timer and Windows Task Scheduler.
 **Read this when:** you want a scheduler to run a task in a named session, you
 are debugging a run that skipped (exit 75) or timed out (exit 124), or you read
-`<state>/names/<name>.status.json` from a script (`src/namedrun.rs`,
-`src/names.rs`, `src/joblock.rs`).
+`<state>/names/<name>.status.json` from a script (`src/cli/named_run.rs`,
+`src/features/names/mod.rs`, `src/sys/joblock.rs`).
 
 kelir has no daemon, no scheduler and no job configuration file. A scheduled
 run is just `kelir run --name <name>` with scheduling flags; something else
@@ -38,7 +38,7 @@ kelir ls forget <name>
   holder).
 - `kelir ls sessions` lists named sessions and the newest unnamed roots: name, id,
   state, last activity, tokens and cache-hit ratio, and (for a named run) `outcome`. `--json` adds
-  `model`, `steps` and `pid`.
+  `model`, `steps` and `pid`. The states are those of `state.md`.
 
 ## Flags
 

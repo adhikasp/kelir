@@ -14,45 +14,9 @@ use crate::provider::body::Rope;
 use crate::provider::chat::ChatMessage;
 use crate::provider::{BuiltRequest, Client};
 
-/// The summary prompt, embedded; `[compaction] prompt` in the config (or
-/// `compact.md` in the config dir) replaces it.
-pub const DEFAULT_COMPACT_PROMPT: &str = "\
-You are now compacting the conversation above, which belongs to an autonomous coding \
-agent, so it can keep working in a smaller context. Do not call any tool.
-
-Write a dense, factual summary of the conversation above: the task and \
-its constraints, what was decided, what was changed and where, what was verified \
-and how, what failed and why, and what is still open. Keep file paths, command \
-lines and identifiers exact; do not invent anything. Do not address the agent, do \
-not add advice, and do not use headings — plain prose, under 400 words.";
-
-/// The window used when neither the config nor the provider's model list
-/// states one. Provider metadata: [`crate::provider::models`].
-pub const DEFAULT_WINDOW: u64 = 128_000;
-/// Compaction is triggered when the context passes this fraction of the window.
-pub const AUTO_FRACTION: f64 = 0.8;
-/// Messages kept verbatim after the summary, so the model still sees what it was
-/// doing; `[compaction] keep` in the config overrides it.
-pub const DEFAULT_KEEP: usize = 4;
-
-/// Compaction is triggered once the context passes this many tokens, whatever the window is — unless
-/// the window-based trigger is smaller.
-pub const DEFAULT_SOFT_TARGET: u64 = 150_000;
-
-/// The fraction of the automatic threshold at which the summary starts in the background, so the
-/// turn rarely waits for it: by the time the context reaches the threshold the summary is usually
-/// in. `[compaction] background_at` overrides it; `0` turns it off.
-pub const DEFAULT_BACKGROUND_AT: f64 = 0.9;
-
-/// Compaction is also triggered once the request body the fold builds passes this many bytes, whatever
-/// its token count says.
-///
-/// The provider's `prompt_tokens` counts an image cheaply, so a context that is 124k tokens by its own
-/// count can still be a request body a gateway refuses (48 MiB decoded, met on OpenCode Go): 107
-/// screenshots cost 131 MB of base64 and almost no tokens, so the token trigger never fires. This one
-/// measures the bytes actually sent, and it is set well under the smallest cap met in practice so a
-/// summary starts before a request is refused rather than after.
-pub const DEFAULT_AT_BYTES: u64 = 24 * 1024 * 1024;
+pub use crate::config::defaults::*;
+pub use crate::log::event::{IMAGE_TOKENS, human_typed};
+pub use crate::provider::models::DEFAULT_WINDOW;
 
 /// The token count at which the auto trigger fires: the window-based threshold (`window * at`) capped
 /// by the absolute soft target.
@@ -90,18 +54,6 @@ pub fn request_bytes(messages: &[ChatMessage]) -> u64 {
     list.len() + 2 + (messages.len() as u64).saturating_sub(1)
 }
 
-/// What one image costs, in tokens, when its bytes are not to be counted.
-///
-/// A provider charges an image a flat, small amount (on `opencode-go` a measured median of 850 tokens
-/// for a 1.2 MB game screenshot), while the wire carries it as a base64 `data:` URL — about 1.33 bytes
-/// of JSON per pixel file. Four-bytes-per-token over that JSON therefore priced one screenshot at
-/// ~400k tokens instead of ~850, and an image-heavy context read two orders of magnitude above what
-/// the provider billed: a resumed session compacted at a real 52k because the estimate said 253k.
-///
-/// This is a bound, not a measurement: a provider's own `usage.prompt_tokens` is what the auto trigger
-/// prefers, and the estimate only stands in for it (the first step, and the step after a compaction).
-pub const IMAGE_TOKENS: u64 = 1_000;
-
 /// A token estimate for a request: four bytes per token over the JSON the provider will receive, with
 /// every image charged [`IMAGE_TOKENS`] instead of its base64 length.
 pub fn estimate_tokens(messages: &[ChatMessage]) -> u64 {
@@ -130,12 +82,6 @@ fn bears_a_message(event: &LogEvent) -> bool {
         &event.body,
         EventBody::User { .. } | EventBody::Source { .. } | EventBody::Assistant { .. }
     ) || matches!(&event.body, EventBody::CallSettled(settle) if settle.kind == "tool")
-}
-
-/// A message typed by a human (as opposed to a job wake, a gate note or a
-/// source). Those are the ones compaction pins.
-pub fn human_typed(from: &str) -> bool {
-    matches!(from, "tui" | "ctl" | "cli" | "channel")
 }
 
 /// Work out the next compaction, or `None` when there is nothing to summarise.
@@ -272,14 +218,7 @@ pub fn summarise_request(
     messages.push(ChatMessage::user(user));
     let mut request = client.build_with(model, &messages, tools, parallel_calls);
     if !tools.is_empty() {
-        if client.provider_name() == crate::config::ProviderKind::ChatGpt {
-            request.body.clear_lead();
-            request.body.remove("parallel_tool_calls");
-        } else {
-            request
-                .body
-                .set("tool_choice", serde_json::Value::String("none".into()));
-        }
+        client.forbid_tools(&mut request);
     }
     request
 }

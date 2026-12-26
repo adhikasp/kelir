@@ -7,6 +7,7 @@ pub mod decode;
 mod journal;
 pub mod log;
 pub mod payload;
+pub mod pointers;
 pub mod size;
 pub mod slice;
 pub mod spill;

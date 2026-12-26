@@ -156,7 +156,7 @@ impl App {
         self.tail_scroll = None;
         self.tail = match self.output_call() {
             Some(call) if !call.out_path.is_empty() => {
-                view::read_tail(std::path::Path::new(&call.out_path), view::TAIL_BYTES)
+                crate::core::ui::read_tail(std::path::Path::new(&call.out_path), view::TAIL_BYTES)
                     .unwrap_or_else(|error| format!("Could not read the saved output: {error}"))
             }
             Some(call) => call.tail.clone(),

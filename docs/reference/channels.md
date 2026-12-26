@@ -6,7 +6,7 @@ one named session per conversation, single-flight, bounded concurrency, rate
 limits, fallback replies and `/stop`.
 **Read this when:** you are configuring a channel bridge (`config.toml` with
 `channel = true`), debugging why a message was dropped or answered twice, or
-reading `spool/<server>.jsonl` after a crash (`src/channel.rs`, `src/mcp/`).
+reading `spool/<server>.jsonl` after a crash (`src/features/channel/mod.rs`, `src/mcp/`).
 
 A message that arrives while its conversation's turn is running is not queued behind it: the
 driver sends it to that session as a `say` (applied at the turn's next boundary, never cutting a

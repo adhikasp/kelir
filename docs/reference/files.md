@@ -6,8 +6,8 @@ attachments, locks, model caches — per OS, plus the config search order and th
 environment variables that move each of them.
 **Read this when:** you are reading a session's log by hand, cleaning a state
 dir up, or writing a test that must not touch the machine's own files
-(`src/paths.rs`, `src/event.rs`, `src/bg.rs`, `src/models.rs`, `src/governor.rs`,
-`src/ipc.rs`).
+(`src/paths.rs`, `src/log/event/mod.rs`, `src/features/bg/mod.rs`, `src/provider/models.rs`, `src/provider/governor.rs`,
+`src/ipc/mod.rs`).
 
 ## Roots, per OS
 
@@ -25,7 +25,7 @@ variables above still win when set. Isolate a run with the two `*_DIR` variables
 ```text
 <state>/sessions/<ses_ulid>/
   events.jsonl            # append-only, monotonic seq: the only source of truth
-  ls-summary.json         # `kelir ls` row cache, keyed on events.jsonl size+mtime; safe to delete
+  state.json              # what `kelir ls` and `kelir state` read from the log so far; safe to delete
   events.jsonl.torn       # the fragment of a torn last line, kept when it was cut off
   sock                    # the session socket (a pipe name on Windows)
   token                   # 64-hex per-session socket token, owner-only; read by kelir ctl
@@ -54,8 +54,8 @@ un-settle the job.
 
 Session ids are ULIDs, so the directory names sort into creation order and
 `ctl latest` can pick the newest; `kelir ls` shows them as a tree (a child's
-`session_started` names its `parent`). The id is also the provider's prompt-cache key
-(a `brief` uses its parent's). A child is a session of its own and lives in the same
+`session_started` names its `parent`). The id is also the provider's prompt-cache key.
+A child is a session of its own and lives in the same
 `sessions/` directory as its parent.
 
 ## State root, outside a session
@@ -64,7 +64,7 @@ Session ids are ULIDs, so the directory names sort into creation order and
 <state>/
   sessions/<id>/…         # above
   names/<name>            # a named session: {"session","created","updated"} (owner-only dir)
-  spool/<server>.jsonl     # channel mode's fsync'd, append-only inbound queue (src/channel.rs)
+  spool/<server>.jsonl     # channel mode's fsync'd, append-only inbound queue (src/features/channel/mod.rs)
   spool/status.json       # live channel driver status snapshot, beside its spool
   models-<endpoint>.json  # one endpoint's model list, cached for a day, written temp-then-rename
   locks/<provider>-<slot> # the concurrency governor's advisory locks
@@ -74,7 +74,7 @@ Session ids are ULIDs, so the directory names sort into creation order and
 
 `locks/` holds OS file locks, not pid files: a kelir that crashes leaks nothing
 because the kernel releases the lock. Each `bg/<id>/<id>.status` is one JSON
-object (`src/bg.rs:Status`): `id`, `kind`, `state`, `cmd`, `out` and the pids,
+object (`src/ipc/job.rs:Status`): `id`, `kind`, `state`, `cmd`, `out` and the pids,
 written temp-then-rename. `models-<endpoint>.json` is named after the
 *endpoint* (provider name plus a hash of the normalised base URL), so a proxy or
 a second gateway sharing a state dir never inherits another server's numbers.
@@ -97,23 +97,22 @@ name (`docs/reference/mcp.md`).
 
 | path | owner | what it is |
 |---|---|---|
-| `events.jsonl` | `src/event.rs` | the log (`docs/reference/events.md`) |
-| `blobs/` | `src/event.rs` | a payload too big to be inline |
-| `calls/<call-id>/out` | `src/tools/bash.rs`, `src/spill.rs` | a tool call's whole output |
-| `calls/mcp_<ulid>/` | `src/mcp/broker.rs`, `src/mcp/mod.rs` | a `kelir mcp` call's text and decoded blobs |
-| `gates/` | `src/gates.rs` | the script each gate's command string is run from |
-| `calls/<id>/` | `src/bg.rs`, `src/tools/bash.rs` | one session job: status, output, markers (they outlive the session on purpose) |
-| `host.err` | `src/child.rs` | a child session's stderr (written by its parent's spawn) |
-| `attachments/` | `src/attachments.rs` | images `kelir view` queued |
+| `events.jsonl` | `src/log/event/mod.rs` | the log (`docs/reference/events.md`) |
+| `blobs/` | `src/log/event/mod.rs` | a payload too big to be inline |
+| `calls/<call-id>/out` | `src/tools/bash.rs`, `src/log/spill.rs` | a tool call's whole output |
+| `calls/mcp_<ulid>/` | `src/features/mcp/broker.rs`, `src/features/mcp/mod.rs` | a `kelir mcp` call's text and decoded blobs |
+| `gates/` | `src/features/gates/mod.rs` | the script each gate's command string is run from |
+| `calls/<id>/` | `src/features/bg/mod.rs`, `src/tools/bash.rs` | one session job: status, output, markers (they outlive the session on purpose) |
+| `host.err` | `src/features/children/mod.rs` | a child session's stderr (written by its parent's spawn) |
+| `attachments/` | `src/features/attachments.rs` | images `kelir view` queued |
 | `scratch/` | `src/paths.rs` | the model's own throwaway scripts and notes, named in the system prompt's session block (kelir only makes the directory) |
-| `sock` | `src/ipc.rs` | verbs in, status out |
-| `models-*.json` | `src/models.rs` | the provider's model metadata |
-| `locks/` | `src/governor.rs` | at most N requests in flight per provider |
-| `names/` | `src/names.rs` | named sessions; the session `owner` file |
-| `owner` | `src/names.rs` | the process that owns the session (pid, start) |
-| `pane` | `src/features/herdr/ctx.rs` | the Herdr pane the session's own terminal runs in, read by `kelir peer` |
-| `spool/` | `src/channel.rs` | channel mode's inbound queue and the live `kelir channel` status snapshot (`spool/status.json`) |
-| `names/<name>.*` | `src/namedrun.rs`, `src/names.rs` | name binding, single-flight lock, STATUS |
+| `sock` | `src/ipc/mod.rs` | verbs in, status out |
+| `models-*.json` | `src/provider/models.rs` | the provider's model metadata |
+| `locks/` | `src/provider/governor.rs` | at most N requests in flight per provider |
+| `names/` | `src/features/names/mod.rs` | named sessions; the session `owner` file |
+| `owner` | `src/features/names/mod.rs` | the process that owns the session (pid, start) |
+| `spool/` | `src/features/channel/mod.rs` | channel mode's inbound queue and the live `kelir channel` status snapshot (`spool/status.json`) |
+| `names/<name>.*` | `src/cli/named_run.rs`, `src/features/names/mod.rs` | name binding, single-flight lock, STATUS |
 
 ## Cleaning up, safely
 

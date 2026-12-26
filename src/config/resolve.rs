@@ -1,6 +1,7 @@
 //! Resolution of raw config into typed runtime values.
 use crate::config::{raw::*, types::*};
 use crate::paths;
+use crate::provider::settings::ProviderConfig;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -26,16 +27,6 @@ pub(super) fn notify(raw: &RawNotify) -> Result<crate::features::notify::Config,
     }
     let mut hooks = BTreeMap::new();
     for (kind, entry) in &raw.hooks {
-        if !crate::features::notify::KINDS.contains(&kind.as_str()) {
-            return Err(ConfigError(format!(
-                "unknown field `{kind}` in `[notify]`, expected one of {}",
-                crate::features::notify::KINDS
-                    .iter()
-                    .map(|name| format!("`{name}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
-        }
         let commands: Vec<String> = match entry {
             toml::Value::String(one) => vec![one.clone()],
             toml::Value::Array(list) => list
@@ -151,20 +142,8 @@ pub(super) fn promote_after(configured: Option<u64>) -> Result<std::time::Durati
 
 impl Config {
     pub fn provider(&self, name: &str) -> Result<ProviderConfig, ConfigError> {
-        let mut provider = self
-            .providers
-            .get(name)
-            .cloned()
-            .ok_or_else(|| unknown_provider(name))?;
-        // A stand-in for either provider (the mock server in tests, a proxy).
-        if provider.kind != ProviderKind::ChatGpt
-            && let Some(url) = crate::envs::var_os("KELIR_BASE_URL")
-                .map(|url| url.to_string_lossy().trim().to_string())
-                .filter(|url| !url.is_empty())
-        {
-            provider.base_url = url;
-        }
-        Ok(provider)
+        crate::provider::settings::lookup(&self.providers, name)
+            .ok_or_else(|| unknown_provider(name))
     }
 
     /// How much hidden reasoning to ask the current provider/model for: the configured `reasoning_effort`,
@@ -355,7 +334,7 @@ pub(super) fn load_compact_prompt(configured: Option<&str>) -> Result<String, Co
         return std::fs::read_to_string(&candidate)
             .map_err(|error| ConfigError(format!("cannot read {}: {error}", candidate.display())));
     }
-    Ok(crate::core::compact::DEFAULT_COMPACT_PROMPT.to_string())
+    Ok(crate::config::defaults::DEFAULT_COMPACT_PROMPT.to_string())
 }
 
 /// The shell used when the config names none.

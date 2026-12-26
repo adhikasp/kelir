@@ -1,4 +1,4 @@
-//! Reviewer-added adversarial tests for M3 (see docs/reviews/M3-review.md).
+//! Adversarial tests, from review.
 //!
 //! These try to break durability, resume and compaction rather than mirror the
 //! implementation. A failing test here is a real bug; each names its finding.

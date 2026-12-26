@@ -1,5 +1,5 @@
 //! Owner-only creation of the session socket, pipe and token file. The token
-//! ([`crate::sys::trust`]) authenticates a caller; these permissions keep unrelated
+//! ([`crate::ipc::trust`]) authenticates a caller; these permissions keep unrelated
 //! users from reaching the listener in the first place. There is no read-back
 //! proof: the creation calls are the boundary.
 
@@ -12,7 +12,7 @@ pub fn pipe_descriptor()
 }
 
 /// Give one file — the session's token — the same owner-only DACL the pipe gets
-/// (`D:P(A;;FA;;;<user>)`). Used by [`crate::sys::trust::restrict_to_owner`].
+/// (`D:P(A;;FA;;;<user>)`). Used by [`crate::ipc::trust::restrict_to_owner`].
 #[cfg(windows)]
 pub fn restrict_file_to_owner(path: &std::path::Path) -> Result<(), String> {
     win::restrict_file_to_owner(path)

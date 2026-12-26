@@ -33,8 +33,7 @@ impl Session {
                 Verb::Bg(status) => woke |= self.note_bg(&status).unwrap_or(false),
                 Verb::Child(note) => woke |= self.note_child(&note).unwrap_or(false),
                 Verb::End => end = true,
-                Verb::Brief { .. }
-                | Verb::Stop { .. }
+                Verb::Stop { .. }
                 | Verb::Status
                 | Verb::Cancel { .. }
                 | Verb::Model { .. }

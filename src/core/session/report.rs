@@ -24,7 +24,7 @@ impl Session {
         if !continuing {
             return Ok(());
         }
-        let folded = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
+        let folded = crate::core::fold::fold(&self.log.events, &self.log.dir)?;
         if folded.messages.last().map(|message| message.role) != Some("assistant") {
             return Ok(());
         }
@@ -71,30 +71,8 @@ impl Session {
         Some((crate::util::path_string(&out), partial.bytes, partial.lines))
     }
 
-    /// The gate's read-only view of this session, borrowed from the core.
-    pub(crate) fn gate_ctx(&self) -> crate::features::gates::GateCtx<'_> {
-        crate::features::gates::GateCtx {
-            client: &self.provider.client,
-            provider: &self.provider.active_provider,
-            config: &self.cfg,
-            provider_name: &self.provider.provider_name,
-            note: &|_message| {},
-            events: &self.log.events,
-            dir: &self.log.dir,
-            skills_dirs: &self.cfg.skills_dirs,
-            config_dir: Some(&self.log.config_dir),
-            cwd: &self.ctx.cwd,
-        }
-    }
-
-    /// Append one event. Oversized payloads go to `blobs/` first, named by the
-    /// seq the event is about to get.
+    /// Append one event and show it. The first prompt also names the session.
     pub(crate) fn record(&mut self, body: EventBody) -> Result<LogEvent, String> {
-        let seq = self
-            .log
-            .writer
-            .next_seq()
-            .map_err(|error| error.to_string())?;
         let title = if !self.log.titled
             && let EventBody::User { text, from, .. } = &body
             && from != "cli"
@@ -105,39 +83,14 @@ impl Session {
         } else {
             None
         };
-        let body = spill_payloads(body, &self.log.blobs, seq)?;
-        let event = self
-            .log
-            .writer
-            .append(body)
-            .map_err(|error| format!("cannot append to the event log: {error}"))?;
-        // Completion is a durability boundary: do not publish the event or
-        // notify anyone until the journal has been synced.
-        if matches!(event.body, EventBody::TurnEnded { .. }) {
-            self.log
-                .writer
-                .sync()
-                .map_err(|error| format!("cannot sync the event log: {error}"))?;
-        }
+        let event = self.split().0.record(body)?;
         // One place to append and to publish: the live TUI and `attach` now
         // consume the very same event, with no translation layer between.
-        self.emit(crate::tui::View::Log(event.clone()));
-        if self.out.json {
-            let stdout = std::io::stdout();
-            let mut lock = stdout.lock();
-            let _ = writeln!(
-                lock,
-                "{}",
-                serde_json::to_string(&event).unwrap_or_default()
-            );
-            let _ = lock.flush();
-        }
+        self.emit(crate::core::ui::View::Log(event.clone()));
         if let EventBody::SessionTitle { title } = &event.body {
             self.log.titled = true;
             self.report_title(title);
         }
-        self.tally.observe(event.seq, &event.body);
-        self.log.events.push(event.clone());
         // Name the session from its first prompt: deterministic, no model call.
         if let Some(title) = title {
             self.record(EventBody::SessionTitle { title })?;
@@ -159,7 +112,7 @@ impl Session {
                 text: warning.message.clone(),
             }));
             self.ui_note(format!("» warning: {}", warning.message));
-            if !self.out.json && !self.out.tui {
+            if self.out.json.is_none() && !self.out.tui {
                 eprintln!("kelir: warning: {}", warning.message);
             }
         }
@@ -216,9 +169,9 @@ impl Session {
 
     /// Tell the UI what happened. A closed UI is not an error: the session is
     /// the source of truth and keeps working headless.
-    pub(crate) fn emit(&self, event: crate::tui::View) {
+    pub(crate) fn emit(&self, event: crate::core::ui::View) {
         match &event {
-            crate::tui::View::Live(crate::tui::Live::Retrying {
+            crate::core::ui::View::Live(crate::core::ui::Live::Retrying {
                 until,
                 status,
                 attempt,
@@ -229,7 +182,9 @@ impl Session {
                 *attempt,
                 *attempt == 0 && status.is_none(),
             ))),
-            crate::tui::View::Live(crate::tui::Live::RetryingDone) => self.retry_wait.set(None),
+            crate::core::ui::View::Live(crate::core::ui::Live::RetryingDone) => {
+                self.retry_wait.set(None)
+            }
             _ => {}
         }
         if let Some(ui) = &self.out.ui {
@@ -244,7 +199,9 @@ impl Session {
         };
         let state = crate::features::herdr::state_for(state, herdr.telegram());
         if self.out.tui {
-            self.emit(crate::tui::View::Live(crate::tui::Live::Herdr { state }));
+            self.emit(crate::core::ui::View::Live(crate::core::ui::Live::Herdr {
+                state,
+            }));
         } else if let Some(herdr) = &mut self.out.herdr {
             herdr.report(state);
         }
@@ -255,12 +212,16 @@ impl Session {
     /// A human-only line: it goes to the view, never to the durable log. The
     /// log keeps facts, not every UI announcement (the existing log-count tests depend on it), so this is a synthetic event with no sequence number.
     pub(crate) fn ui_note(&mut self, text: impl Into<String>) {
-        self.emit(crate::tui::View::Log(crate::tui::note_event(text)));
+        self.emit(crate::core::ui::View::Log(crate::core::ui::note_event(
+            text,
+        )));
     }
 
     /// An error the UI must show, also without adding a log record.
     pub(crate) fn ui_error(&mut self, message: impl Into<String>) {
-        self.emit(crate::tui::View::Log(crate::tui::error_event(message)));
+        self.emit(crate::core::ui::View::Log(crate::core::ui::error_event(
+            message,
+        )));
     }
 
     pub(crate) fn report_title(&mut self, title: &str) {
@@ -317,9 +278,9 @@ impl Session {
     }
 
     pub(crate) fn print_result(&self, exit_code: u8, error: Option<&str>) {
-        if !self.out.json {
+        let Some(lines) = &self.out.json else {
             return;
-        }
+        };
         let steps = self
             .log
             .events
@@ -340,7 +301,7 @@ impl Session {
                 })
                 .unwrap_or("done")
         };
-        print_result_event(
+        lines.send(result_line(
             outcome,
             exit_code,
             if error.is_some() {
@@ -351,7 +312,7 @@ impl Session {
             steps,
             Some((&self.log.id, &self.log.dir)),
             error,
-        );
+        ));
     }
 
     pub(crate) fn state(&self) -> Value {

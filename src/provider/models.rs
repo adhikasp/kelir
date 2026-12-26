@@ -12,6 +12,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+/// The window used when neither the config nor the provider's model list
+/// states one.
+pub const DEFAULT_WINDOW: u64 = 128_000;
+
 /// How long a fetched list is trusted before it is fetched again.
 pub const CACHE_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 /// The cache's shape. A file written by an older kelir (a lower or missing number) lacks fields this one
@@ -581,7 +585,7 @@ pub fn resolve(
     if let Some(window) = cache.and_then(|cache| cache.context_for(model)) {
         return (window, if fetched_now { "api" } else { "cache" });
     }
-    (crate::core::compact::DEFAULT_WINDOW, "default")
+    (DEFAULT_WINDOW, "default")
 }
 
 /// A fetch failure in a few words, for `state` and the banner.
@@ -983,11 +987,11 @@ mod tests {
         );
         assert_eq!(
             resolve(None, Some(&cache), true, "unknown/model"),
-            (crate::core::compact::DEFAULT_WINDOW, "default")
+            (DEFAULT_WINDOW, "default")
         );
         assert_eq!(
             resolve(None, None, false, "unknown/model"),
-            (crate::core::compact::DEFAULT_WINDOW, "default")
+            (DEFAULT_WINDOW, "default")
         );
         // A zero is not a window; the next source answers.
         assert_eq!(

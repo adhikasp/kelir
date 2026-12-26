@@ -1,4 +1,4 @@
-//! Reviewer's tests for BUILD-INFRA (docs/reviews/buildinfra-review.md).
+//! Tests for the build-infra scripts.
 //!
 //! Each test here proves one finding of that review and failed on the reviewed
 //! code (the `ignore` came off in the commit that fixed the finding). They are

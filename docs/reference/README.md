@@ -12,7 +12,7 @@ else has to move with it.
 - Inside a session (anywhere, no checkout needed): `kelir docs --list`,
   `kelir docs config`, `kelir docs --search max steps`.
 - From the repo: the same files under `docs/reference/`.
-- Each file's **source pointer** (`src/config.rs:load`) names the function that
+- Each file's **source pointer** (`src/config/load.rs:load`) names the function that
   reads the knob, not a line number that moves: `git grep -n 'fn load'`.
 
 ## The files
@@ -28,9 +28,10 @@ else has to move with it.
 | `channels` | `kelir channel`, the bridge protocol, spool, fallback replies, `/stop` |
 | `gates` | `[gates]`, skill-bound gates, the six events, allow/deny/rewrite, fail-open, the example gates |
 | `jobs` | named sessions, `kelir run --name --single-flight`, the name lock, STATUS, scheduler recipes |
-| `children` | `kelir run --child`, `brief`, `ls`, `kill`: children, caps, the tree, the trust model |
+| `state` | `kelir state`: what every session is doing now, as JSON lines, once or followed |
+| `children` | `kelir run --child`, `ls`, `kill`: children, caps, the tree, the trust model |
 | `providers` | the three providers: key sources, retries, limits, model metadata |
-| `sources-and-skills` | instruction files, skills, hints, memory, attachments |
+| `sources-and-skills` | instruction files, skills, memory, attachments |
 | `files` | the state dir, a session dir, the event log, blobs, bg, locks, config search |
 | `events` | every event type in `events.jsonl` and the fields to count on |
 | `tui` | the interactive session: rows, keys, `/` commands, status states |

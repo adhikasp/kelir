@@ -20,7 +20,7 @@ mod cli;
 
 mod gates;
 
-mod hint;
+mod context;
 
 mod jobs;
 
@@ -35,8 +35,6 @@ mod loop_;
 mod mcp;
 
 mod notify;
-
-mod peer;
 
 mod platform;
 

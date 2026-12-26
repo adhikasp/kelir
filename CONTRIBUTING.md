@@ -99,7 +99,7 @@ provides (the pattern file lives outside the repository):
 bash scripts/scrub-check.sh <pattern-file>
 ```
 
-For publication, the scrub must also cover all history; see `docs/PUBLISH.md`.
+For publication, the scrub must also cover all history.
 
 ## Releasing
 

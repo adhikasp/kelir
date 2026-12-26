@@ -156,7 +156,6 @@ async fn a_project_config_gate_does_not_run_in_an_untrusted_project() {
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert!(!rec.path().join("ran").exists(), "an untrusted gate ran");
     let log = sandbox.log(&sandbox.only_session());
-    assert!(log.iter().all(|e| e["type"] != "gate"), "{log:?}");
     let notes = notes(&sandbox);
     assert!(
         notes
@@ -168,17 +167,11 @@ async fn a_project_config_gate_does_not_run_in_an_untrusted_project() {
 
 #[tokio::test]
 async fn kelir_trust_project_lets_the_project_gate_run() {
-    let (sandbox, out, rec) = project_run("", PROJECT_GATE, &[("KELIR_TRUST_PROJECT", "1")]).await;
+    let (_sandbox, out, rec) = project_run("", PROJECT_GATE, &[("KELIR_TRUST_PROJECT", "1")]).await;
     assert_eq!(out.code, 0, "{}", out.stderr);
     assert!(
         rec.path().join("ran").exists(),
         "a trusted gate did not run"
-    );
-    assert!(
-        sandbox
-            .log(&sandbox.only_session())
-            .iter()
-            .any(|e| e["type"] == "gate")
     );
 }
 

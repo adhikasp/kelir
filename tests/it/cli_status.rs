@@ -1,4 +1,4 @@
-//! Reviewer-added tests for M2 (see docs/reviews/M2-review.md).
+//! Adversarial tests, from review.
 //!
 //! R1 drives the real binary in a pty through many short turns and checks the
 //! terminal byte stream itself: the Herdr status writer runs on the session task

@@ -117,7 +117,7 @@ async fn a_call_past_the_limit_is_promoted_and_wakes_the_model_when_it_settles()
         Reply::Sse(sse(&tool_turn(
             "call_p",
             "bash",
-            &json!({"command": "sleep 2; echo the-job-ran"}),
+            &json!({"command": hold_then("echo the-job-ran")}),
         ))),
         Reply::Sse(sse(&text_turn("carrying on while it runs", 0))),
         Reply::Sse(sse(&text_turn("noted: the job finished", 0))),
@@ -146,13 +146,14 @@ async fn a_call_past_the_limit_is_promoted_and_wakes_the_model_when_it_settles()
     assert_eq!(started["id"], id.as_str(), "{started}");
 
     assert!(
-        text_of(&started["info"], "cmd").contains("sleep 2"),
+        text_of(&started["info"], "cmd").contains("kelir-release"),
         "the job's command line is not in the log: {started}"
     );
 
     // The turn carries on while the job runs.
     let ended = live.wait_for("turn_ended").await;
     assert_eq!(ended["outcome"], "done");
+    live.release();
 
     // ...and the job's completion wakes the model as a message from `job`.
     let settled_event = live.wait_for("call_settled").await;
@@ -217,7 +218,7 @@ async fn a_promoted_job_survives_a_killed_session_and_resume_folds_it_in() {
         Reply::Sse(sse(&tool_turn(
             "call_j",
             "bash",
-            &json!({"command": "sleep 3; echo from-the-job > job.txt; echo done"}),
+            &json!({"command": hold_then("echo from-the-job > job.txt; echo done")}),
         ))),
         Reply::Sse(sse(&text_turn("waiting for the job", 0))),
         Reply::Sse(sse(&text_turn("the job is done", 0))),
@@ -248,6 +249,7 @@ async fn a_promoted_job_survives_a_killed_session_and_resume_folds_it_in() {
         pid_alive(pid),
         "the promoted job died with the session (pid {pid})"
     );
+    std::fs::write(sandbox.cwd.join("kelir-release"), "go").unwrap();
 
     // No session to ask: the CLI finds the job through the state dir.
     let waited = sandbox
@@ -315,7 +317,7 @@ async fn a_job_started_inside_a_call_is_recorded_and_wakes_the_model() {
         Reply::Sse(sse(&tool_turn(
             "call_bg",
             "bash",
-            &json!({"command": "\"$KELIR_BIN\" bg run 'sleep 2; echo job-output'"}),
+            &json!({"command": format!("\"$KELIR_BIN\" bg run '{}'", hold_then("echo job-output"))}),
         ))),
         Reply::Sse(sse(&text_turn("started it, carrying on", 0))),
         Reply::Sse(sse(&text_turn("the background job finished", 0))),
@@ -339,6 +341,7 @@ async fn a_job_started_inside_a_call_is_recorded_and_wakes_the_model() {
     assert_eq!(started["id"], id.as_str(), "{started}");
 
     live.wait_for("turn_ended").await;
+    live.release();
 
     let settled_event = live.wait_for("call_settled").await;
     assert_eq!(settled_event["id"], id.as_str(), "{settled_event}");

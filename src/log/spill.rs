@@ -540,9 +540,9 @@ mod tests {
     fn a_marker_in_the_middle_of_a_successful_output_is_not_truncation() {
         // A marker inside a long successful output is not evidence of truncation.
         let mut lines = vec![
-            "src/spill.rs:33: const TRUNCATION_MARKERS: [&str; 3] = [".to_string(),
-            "src/spill.rs:34: \"delimited by end-of-file\",".to_string(),
-            "src/spill.rs:35: \"unexpected EOF\",".to_string(),
+            "src/log/spill.rs:33: const TRUNCATION_MARKERS: [&str; 3] = [".to_string(),
+            "src/log/spill.rs:34: \"delimited by end-of-file\",".to_string(),
+            "src/log/spill.rs:35: \"unexpected EOF\",".to_string(),
         ];
         for index in 0..20 {
             lines.push(format!("docs/book.md:{index}: prose about EOF handling"));

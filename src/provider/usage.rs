@@ -14,7 +14,7 @@ use crate::{
 /// The prompt size above which the session warns (`warn_prompt_tokens`).
 pub const DEFAULT_WARN_PROMPT_TOKENS: u64 = 150_000;
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LastUsage {
     pub prompt: u64,
     pub cached: u64,
@@ -33,7 +33,7 @@ impl From<&Usage> for TokenCounts {
 }
 
 /// The most recent `error` event.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct LastError {
     pub seq: u64,
     pub location: String,
@@ -44,7 +44,7 @@ pub struct LastError {
 }
 
 /// What a session used and what it is doing, derived from the log.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Tally {
     /// Model requests that reported usage (summaries not counted).
     pub requests: u32,
@@ -76,32 +76,15 @@ impl Tally {
     /// Fold a whole log (what a resumed session starts from). No warning fires
     /// for a state the log was already in: the threshold is armed against it.
     pub fn from_events(events: &[crate::log::event::LogEvent], warn: Warn) -> Self {
-        let own = crate::features::children::own_start(events);
         let mut tally = Tally {
             state: "idle".into(),
             ..Tally::default()
         };
-        for (index, event) in events.iter().enumerate() {
-            if index == own {
-                // A brief's log begins with a copy of its parent's: those tokens are
-                // the parent's, already counted there. Keep only the last request
-                // (the context the brief starts from), not the sums.
-                tally.reset_usage();
-            }
+        for event in events {
             tally.observe(event.seq, &event.body);
         }
         let _ = tally.warnings(warn);
         tally
-    }
-
-    fn reset_usage(&mut self) {
-        self.requests = 0;
-        self.prompt = 0;
-        self.completion = 0;
-        self.cached = 0;
-        self.cache_write = 0;
-        self.cost_usd = None;
-        self.cost_requests = 0;
     }
 
     pub fn observe(&mut self, seq: u64, body: &EventBody) {
@@ -455,7 +438,7 @@ pub fn render_text(state: &Value) -> String {
             ));
         }
     }
-    if num(&["gates", "declared"]) > 0 || num(&["gates", "runs"]) > 0 {
+    if num(&["gates", "declared"]) > 0 {
         let last = get(&["gates", "last"]);
         let last = match (last["gate"].as_str(), last["decision"].as_str()) {
             (Some(gate), Some(decision)) => format!(
@@ -465,9 +448,8 @@ pub fn render_text(state: &Value) -> String {
             _ => String::new(),
         };
         lines.push(format!(
-            "gates     {} declared · {} run(s) · {} denied · {} rewritten · {} failed open{last}",
+            "gates     {} declared · {} denied · {} rewritten · {} failed open{last}",
             num(&["gates", "declared"]),
-            num(&["gates", "runs"]),
             num(&["gates", "denied"]),
             num(&["gates", "rewritten"]),
             num(&["gates", "failed_open"]),

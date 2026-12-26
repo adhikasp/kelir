@@ -37,7 +37,7 @@ fn forged(id: &str, out: &std::path::Path, token: &str) -> Value {
 async fn settle_and_collect(session: &LiveSession) -> Vec<Value> {
     // A status round-trip is the barrier: the idle loop answers it only after
     // applying whatever the forged verb queued, so no fixed sleep is needed.
-    let token = kelir::sys::trust::read_token(&session.session_dir).unwrap();
+    let token = kelir::ipc::trust::read_token(&session.session_dir).unwrap();
     let _ = raw(session, json!({"verb": "status", "token": token})).await;
     session.log()
 }
@@ -56,7 +56,7 @@ async fn a_child_cannot_invent_a_job_by_making_a_commands_dir() {
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
     let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
     session.wait_for("turn_ended").await;
-    let token = kelir::sys::trust::read_token(&session.session_dir).unwrap();
+    let token = kelir::ipc::trust::read_token(&session.session_dir).unwrap();
     let dir = session.session_dir.join("calls").join("bg_fake_by_child");
     std::fs::create_dir_all(&dir).unwrap();
     let _ = raw(
@@ -79,7 +79,7 @@ async fn a_child_cannot_invent_a_job_by_dropping_a_status_file() {
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
     let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
     session.wait_for("turn_ended").await;
-    let token = kelir::sys::trust::read_token(&session.session_dir).unwrap();
+    let token = kelir::ipc::trust::read_token(&session.session_dir).unwrap();
     let bg = job_root(&session.session_dir);
     let out = job_out_path(&session.session_dir, "bg_fake_status");
     std::fs::create_dir_all(out.parent().unwrap()).unwrap();

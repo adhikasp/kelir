@@ -1,4 +1,4 @@
-//! Reviewer-added adversarial tests for M0 (see docs/reviews/M0-review.md).
+//! Adversarial tests, from review.
 //!
 //! These try to break the loop rather than mirror the implementation. Each test
 //! names the finding it proves; a failing test here is a real bug.

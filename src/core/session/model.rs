@@ -66,48 +66,32 @@ impl Session {
 
     /// Build the request from the complete recorded conversation or surface the journal error.
     pub(crate) fn logged_step_request(&self) -> Result<provider::BuiltRequest, String> {
-        let folded = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
+        let folded = crate::core::fold::fold(&self.log.events, &self.log.dir)?;
         Ok(self.step_request(&folded.request_messages()))
     }
 
     /// Apply what this provider/model actually takes: `reasoning_effort` only where the provider advertises
     /// it or the config asked for it on an unknown model, and nothing this session already saw a 400 for.
-    pub(crate) fn capabilities(&self, request: provider::BuiltRequest) -> provider::BuiltRequest {
-        let mut request = request;
-        if self.provider.client.provider_name() == crate::config::ProviderKind::ChatGpt {
-            if !self.effort_allowed() {
-                request = request.without_field("reasoning");
-            }
-            for field in &self.provider.refused_fields {
-                request = request.without_field(field);
-            }
-            return request;
-        }
-        if !self.effort_allowed() {
-            request = request.without_field("reasoning_effort");
-        } else if let Some(wanted) = request
-            .body
-            .get("reasoning_effort")
-            .and_then(|effort| effort.as_str())
-            .map(str::to_string)
-        {
-            let effort = crate::provider::models::effort_for(
-                self.features
-                    .models
-                    .models
-                    .as_ref()
-                    .map(|cache| cache.models.as_slice()),
+    pub(crate) fn capabilities(
+        &self,
+        mut request: provider::BuiltRequest,
+    ) -> provider::BuiltRequest {
+        let listed = self.features.models.models.as_ref();
+        let fit = |wanted: &str| {
+            crate::provider::models::effort_for(
+                listed.map(|cache| cache.models.as_slice()),
                 &self.provider.model,
-                &wanted,
-            );
-            if effort != wanted {
-                request
-                    .body
-                    .set("reasoning_effort", serde_json::Value::String(effort));
-            }
-        }
+                wanted,
+            )
+        };
+        let fit: Option<&dyn Fn(&str) -> String> = if self.effort_allowed() {
+            Some(&fit)
+        } else {
+            None
+        };
+        self.provider.client.limit_effort(&mut request, fit);
         for field in &self.provider.refused_fields {
-            request = request.without_field(field);
+            request.drop_field(field);
         }
         request
     }

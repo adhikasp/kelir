@@ -4,7 +4,7 @@
 //! names a *model*, and the providers' cached lists decide who carries it.
 
 use crate::config::ProviderConfig;
-use crate::tui::complete::ModelRow;
+use crate::core::ui::ModelRow;
 use std::collections::BTreeMap;
 
 /// Every configured provider's models, from the lists cached on disk. The current
@@ -220,7 +220,7 @@ pub fn override_target(
 mod tests {
     use super::{find_row, resolve_target};
     use crate::config::ProviderConfig;
-    use crate::tui::complete::ModelRow;
+    use crate::core::ui::ModelRow;
     use std::collections::BTreeMap;
 
     fn providers() -> BTreeMap<String, ProviderConfig> {

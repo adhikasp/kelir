@@ -95,7 +95,6 @@ mod linux {
     use tokio::process::Child;
 
     use super::{Launch, MAX_SPARES, Spare, Warm};
-    use crate::main_cli::{Cli, Command};
     use crate::sys::proc::ProcessGroup;
 
     impl Warm {
@@ -253,13 +252,9 @@ mod linux {
             }
             return 0;
         };
-        let words = ["kelir", "bg-shim"].into_iter().map(str::to_string);
-        match <Cli as clap::Parser>::try_parse_from(words.chain(args)) {
-            Ok(Cli {
-                command: Some(Command::BgShim(args)),
-                ..
-            }) => super::super::run_shim(args, ready).await,
-            _ => 1,
+        match super::super::argv::parse(args) {
+            Some(args) => super::super::run_shim(args, ready).await,
+            None => 1,
         }
     }
 

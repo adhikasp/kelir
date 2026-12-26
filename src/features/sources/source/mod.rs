@@ -40,6 +40,7 @@ mod tests {
     #[allow(dead_code)]
     fn places_in(root: &Path) -> Places {
         Places {
+            instructions: Vec::new(),
             memory_dir: None,
             config_dir: Some(root.join("config")),
             machine_claude: Some(root.join("machine-claude")),

@@ -4,30 +4,6 @@
 
 use super::*;
 
-pub(crate) struct Options {
-    pub(crate) json: bool,
-    pub(crate) ask: bool,
-    pub(crate) keep: bool,
-    /// Interactive: an inline viewport owns the terminal and every turn is
-    /// rendered through `tui::View`s instead of stdout.
-    pub(crate) tui: bool,
-    pub(crate) common: CommonArgs,
-    /// The task words from the command line (`run`, `ask`); empty for the TUI.
-    pub(crate) task: Vec<String>,
-    /// Continue this session (id or unique prefix) from its log.
-    pub(crate) resume: Option<String>,
-    /// A bound name's session id for a fresh run; otherwise a new id is minted.
-    pub(crate) id: Option<String>,
-    /// This process is a child session: who started it, where the root is.
-    pub(crate) child: Option<crate::features::children::Handoff>,
-    /// A scheduled run's explicit options and pre-task sources, or `None` for
-    /// an ordinary interactive/CLI run.
-    pub(crate) run_options: Option<(
-        crate::features::names::namedrun::RunOptions,
-        Vec<(String, EventBody)>,
-    )>,
-}
-
 pub(crate) enum Failure {
     /// Exit 2: bad invocation or configuration.
     Usage(String),
@@ -65,25 +41,11 @@ pub(crate) struct Prepared {
     pub(crate) dir: PathBuf,
     pub(crate) task: String,
     pub(crate) cwd: PathBuf,
-    /// The file named by `--config`, if any: MCP's broker must read the same
-    /// file the rest of the session was built from.
-    pub(crate) config_path: Option<PathBuf>,
     /// The frozen system prompt: the text, its hash, and the sources that went
     /// in (`session_started.system` and `sources[]`).
     pub(crate) system: crate::features::sources::source::Rendered,
-    pub(crate) sock: String,
-    pub(crate) json: bool,
-    pub(crate) ask: bool,
-    pub(crate) keep: bool,
-    pub(crate) tui: bool,
     pub(crate) herdr: Option<Herdr>,
     pub(crate) resume: Option<Reopened>,
-    /// Sources a scheduled run passes in explicitly.
-    pub(crate) run_sources: Vec<EventBody>,
-    pub(crate) task_from: &'static str,
-    pub(crate) step_cap: Option<u32>,
-    /// Set when this process is a child session.
-    pub(crate) child: Option<crate::features::children::Handoff>,
     /// The window compaction measures against, and where it came from
     /// (`config`, `api`, `cache`, `default`).
     pub(crate) window: u64,
@@ -122,7 +84,6 @@ pub(crate) struct Reopened {
     /// The sources the frozen system was rendered from, as `session_started`
     /// recorded them: the watcher re-checks exactly these.
     pub(crate) sources: Vec<crate::log::event::SourceInfo>,
-    pub(crate) cwd: PathBuf,
     /// What opening the log for append still has to do, from the same read: taken by
     /// [`Session::open`] so the log is decoded once, not twice.
     pub(crate) append: Option<crate::log::event::AppendPlan>,
@@ -153,11 +114,12 @@ pub(crate) struct Provider {
 
 /// Where a session's output goes: stdout shapes, the UI sink and the Herdr status.
 pub(crate) struct Out {
-    pub(crate) json: bool,
+    /// The NDJSON stream of `--json`, when it was asked for.
+    pub(crate) json: Option<crate::util::lines::Lines>,
     pub(crate) echo_assistant: bool,
     pub(crate) keep: bool,
     pub(crate) tui: bool,
-    pub(crate) ui: Option<mpsc::UnboundedSender<crate::tui::View>>,
+    pub(crate) ui: Option<mpsc::UnboundedSender<crate::core::ui::View>>,
     pub(crate) herdr: Option<Herdr>,
 }
 
@@ -198,6 +160,8 @@ pub(crate) struct Run {
     pub(crate) in_flight: bool,
     pub(crate) retryable_failure: bool,
     pub(crate) pending_task: String,
+    /// Somebody ended or stopped this session; it did not finish by itself.
+    pub(crate) told_to_end: bool,
 }
 
 /// The tools frozen at session start and the calls live in this batch.
@@ -223,13 +187,13 @@ pub(crate) struct Session {
     pub(crate) tools: ToolState,
     pub(crate) run: Run,
     /// Every feature's state, dispatched through the `Feature` boundaries.
-    pub(crate) features: crate::features::Features,
+    pub(crate) features: crate::core::features::Features,
     /// This session's socket trust boundary: its token and the jobs it owns.
-    pub(crate) trust: std::sync::Arc<crate::sys::trust::Trust>,
+    pub(crate) trust: std::sync::Arc<crate::ipc::trust::Trust>,
     /// What this session has spent, folded from the log as it is written.
     pub(crate) tally: crate::provider::usage::Tally,
     /// This session's place in the family of sessions and its registry of children.
-    pub(crate) kids: crate::features::children::Kids,
+    pub(crate) kids: crate::core::features::children::Kids,
     /// The retry or slot wait in progress, for `status`.
     pub(crate) retry_wait: std::cell::Cell<Option<RetryWait>>,
 }

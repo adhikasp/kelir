@@ -54,15 +54,10 @@ session_start = {{ name = 'again', command = '{} \"{}\" \"{}\"' }}
         2,
         "the gate's kelir should have made a second session"
     );
-    let with_gates = ids
-        .iter()
-        .filter(|id| sandbox.log(id).iter().any(|e| e["type"] == "gate"))
-        .count();
-    assert_eq!(with_gates, 1, "only the outer session runs gates");
 }
 
 #[tokio::test]
-async fn a_child_session_runs_its_own_scrubbed_gates_and_status_and_observe_show_them() {
+async fn a_child_session_runs_its_own_scrubbed_gates_and_status_shows_them() {
     let mock = Mock::start(vec![
         Reply::Sse(sse(&tool_turn(
             "c1",
@@ -99,16 +94,14 @@ async fn a_child_session_runs_its_own_scrubbed_gates_and_status_and_observe_show
         .map(|id| (id.clone(), done.sandbox.log(id)))
         .collect();
     for (id, log) in &logs {
-        let fired: Vec<&Value> = log.iter().filter(|e| e["type"] == "gate").collect();
-        assert!(
-            fired.iter().any(|e| e["event"] == "session_start"),
-            "{id} never ran its session_start gate"
-        );
-        assert!(fired.iter().any(|e| e["event"] == "session_end"), "{id}");
-        assert!(
-            fired.iter().all(|e| e.get("error").is_none()),
-            "{id}: {fired:?}"
-        );
+        for event in ["session_start", "session_end"] {
+            assert!(
+                probe.seen(event).iter().any(|seen| seen["session"] == **id),
+                "{id} never ran its {event} gate"
+            );
+        }
+        // Every gate allowed and none failed, so there is nothing to log.
+        assert!(log.iter().all(|e| e["type"] != "gate"), "{id}: {log:?}");
     }
     // The last session_start the probe saw is the child's: its own session dir,
     // and nothing secret in its environment.
@@ -148,19 +141,7 @@ async fn a_child_session_runs_its_own_scrubbed_gates_and_status_and_observe_show
             )
         });
     assert!(
-        status.contains("3 declared") && status.contains("run(s)"),
+        status.contains("3 declared") && status.contains("0 failed open"),
         "{status}"
-    );
-    // `observe` on the child lists what fired in it.
-    let out = done
-        .sandbox
-        .kelir(&mock.base_url(), &["observe", &child_id], &[])
-        .await;
-    assert_eq!(out.code, 0, "{}", out.stderr);
-    assert!(out.stdout.contains("== gates fired"), "{}", out.stdout);
-    assert!(
-        out.stdout.contains("session_start gate_probe"),
-        "{}",
-        out.stdout
     );
 }

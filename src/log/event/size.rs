@@ -1,8 +1,19 @@
 //! How much context an event is: the `tok` and `ctx` fields of the log envelope.
 use serde_json::Value;
 
-use crate::core::compact::IMAGE_TOKENS;
 use crate::log::event::*;
+
+/// What one image costs, in tokens, when its bytes are not to be counted.
+///
+/// A provider charges an image a flat, small amount (on `opencode-go` a measured median of 850 tokens
+/// for a 1.2 MB game screenshot), while the wire carries it as a base64 `data:` URL — about 1.33 bytes
+/// of JSON per pixel file. Four-bytes-per-token over that JSON therefore priced one screenshot at
+/// ~400k tokens instead of ~850, and an image-heavy context read two orders of magnitude above what
+/// the provider billed: a resumed session compacted at a real 52k because the estimate said 253k.
+///
+/// This is a bound, not a measurement: a provider's own `usage.prompt_tokens` is what the auto trigger
+/// prefers, and the estimate only stands in for it (the first step, and the step after a compaction).
+pub const IMAGE_TOKENS: u64 = 1_000;
 
 /// The estimate's rule, the same one a request is estimated with: four bytes per token.
 const BYTES_PER_TOKEN: u64 = 4;
@@ -11,7 +22,7 @@ const BYTES_PER_TOKEN: u64 = 4;
 /// adds nothing.
 ///
 /// An answer's reasoning is counted, although only some providers read it back on the next request:
-/// a reader that knows the provider's own counts scales the estimate per session (`kelir replay`).
+/// a reader that knows the provider's own counts scales the estimate per session.
 pub fn context_tokens(body: &EventBody) -> Option<u64> {
     let bytes = match body {
         EventBody::SessionStarted { system, .. } => payload_bytes(&system.text),

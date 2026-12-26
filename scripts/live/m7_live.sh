@@ -2,7 +2,7 @@
 # M7 live drive (real model through OpenRouter, cheap model). Run in a Herdr pane with the env
 # file sourced INSIDE the pane command (never printed):
 #   hc run --bg --name live-m7-x --cwd <scratch> "<git-bash>" -c 'set -a; . <envfile>; set +a; bash m7_live.sh <scn> <scratch>'
-# scn: two-bg | depth3 | orphan | brief
+# scn: two-bg | depth3 | orphan
 set -u
 D="$(cd "$(dirname "$0")" && pwd)"
 export PATH="$D/../../target/release:$PATH"

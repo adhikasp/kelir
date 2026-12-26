@@ -267,7 +267,7 @@ async fn r3_steer_refuses_other_verbs_and_empty_say() {
         ],
     );
     let mut err = String::new();
-    for command in ["end", "observe", "say", "say hello from the viewer"] {
+    for command in ["end", "compact", "say", "say hello from the viewer"] {
         let a = attach_in(
             &state,
             &cwd,
@@ -282,7 +282,7 @@ async fn r3_steer_refuses_other_verbs_and_empty_say() {
         err.contains("only `say <text>` and `stop`"),
         "no refusal: {err}"
     );
-    for name in ["end", "observe"] {
+    for name in ["end", "compact"] {
         assert!(
             err.contains(&format!("got `{name}`")),
             "{name} not refused: {err}"
@@ -353,8 +353,7 @@ async fn r5_a_settled_bg_job_fires_its_notify_hook() {
     let temp = tempfile::tempdir().unwrap();
     let marker = temp.path().join("bg-notify.txt");
     // Use the config's default shell: the gate's env may not put `bash` on
-    // PATH. `sleep 2` is long enough for promotion to win the race on both
-    // Windows and Linux (`sleep 1` sometimes finishes first on Linux).
+    // PATH. The command is held until it was promoted.
     let config = format!(
         "promote_after = 1\n[notify]\nbg_settled = '{}'\n",
         hook_touch_command(&marker)
@@ -363,13 +362,16 @@ async fn r5_a_settled_bg_job_fires_its_notify_hook() {
         Reply::Sse(sse(&tool_turn(
             "call_p",
             "bash",
-            &json!({"command": "sleep 2; echo the-job-ran"}),
+            &json!({"command": hold_then("echo the-job-ran")}),
         ))),
         Reply::Sse(sse(&text_turn("carrying on while it runs", 0))),
         Reply::Sse(sse(&text_turn("noted: the job finished", 0))),
     ])
     .await;
     let mut live = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], &config).await;
+    let promoted = live.wait_for("call_settled").await;
+    assert_eq!(promoted["outcome"], "promoted", "{promoted}");
+    live.release();
     let settled = live.wait_for_call("call_settled", "bg").await;
     assert_eq!(settled["state"], "exited", "{settled}");
     let started = Instant::now();
@@ -404,20 +406,22 @@ async fn r5_a_settled_bg_job_fires_its_notify_hook() {
 async fn r9_a_settled_job_and_its_turn_notify_once_each() {
     init();
     let _slot = slot();
-    // The default shell and a long enough command: promotion must win the
-    // race on both OSes (see r5).
+    // The default shell, and a command held until it was promoted (see r5).
     let config = "promote_after = 1\n[notify]\nbg_settled = 'true'\nturn_done = 'true'\n";
     let mock = Mock::start(vec![
         Reply::Sse(sse(&tool_turn(
             "call_dual",
             "bash",
-            &json!({"command": "sleep 2; echo dual-job"}),
+            &json!({"command": hold_then("echo dual-job")}),
         ))),
         Reply::Sse(sse(&text_turn("carrying on", 0))),
         Reply::Sse(sse(&text_turn("noted", 0))),
     ])
     .await;
     let mut live = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], config).await;
+    let promoted = live.wait_for("call_settled").await;
+    assert_eq!(promoted["outcome"], "promoted", "{promoted}");
+    live.release();
     let settled = live.wait_for_call("call_settled", "bg").await;
     assert_eq!(settled["state"], "exited", "{settled}");
     let started = Instant::now();

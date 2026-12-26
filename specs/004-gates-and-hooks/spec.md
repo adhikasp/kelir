@@ -6,7 +6,7 @@
 
 **Status**: Reverse-engineered from main e1cd8ea
 
-**Input**: User description: "Reverse-build the spec for kelir's gates: executables or built-in Rust gates that run at six named session events and may allow, deny or rewrite, with fail-open behaviour, trust rules, bounded process counts and a scrubbed environment."
+**Input**: User description: "Reverse-build the spec for kelir's gates: executables that run at six named session events and may allow, deny or rewrite, with fail-open behaviour, trust rules, bounded process counts and a scrubbed environment."
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -70,9 +70,9 @@ A gate brought by a repository (its `.kelir/config.toml` `[gates]`, or a skill u
 
 ---
 
-### User Story 4 - Declare gates three ways, plus a built-in (Priority: P2)
+### User Story 4 - Declare gates three ways (Priority: P2)
 
-A gate can be declared as an inline command string, as a table with options, or as a script bound by a skill's front matter; and a named built-in (`hint`) can be declared in place of a command.
+A gate can be declared as an inline command string, as a table with options, or as a script bound by a skill's front matter.
 
 **Why this priority**: Packaging gates in skills and filtering by tool makes gates practical to share.
 
@@ -85,7 +85,6 @@ A gate can be declared as an inline command string, as a table with options, or 
 3. **Given** a skill whose `metadata` has `kelir-gate: turn_end`, **When** sources are discovered, **Then** `scripts/turn_end.*` (else `scripts/turn-end.*`, else `scripts/gate.*`, else the only file in `scripts/`) is bound and the gate is named `<skill>.turn_end`.
 4. **Given** `kelir-gate: turn_end=scripts/check.py; after_tool=scripts/note.py`, **When** discovered, **Then** the named files are used; a path that is absolute or contains `..` is refused with a note.
 5. **Given** two gates with the same name, **When** config loads, **Then** later ones are renamed `-2`, `-3`.
-6. **Given** `[gates.x] builtin = "hint"` with a `model`, **When** a human prompt is submitted, **Then** the built-in runs in-process through the same runner, logs the same `gate` event and, when it finds useful skills, contributes a `context` naming them.
 
 ---
 
@@ -126,7 +125,7 @@ The person can see which gates are in force and what they decided.
 
 ### User Story 7 - Ready-made example gates (Priority: P3)
 
-Five generic Python scripts ship under `examples/gates/` to copy. None is enabled by default.
+Six generic Python scripts ship under `examples/gates/` to copy. None is enabled by default.
 
 **Why this priority**: They document the contract by example and are exercised by tests.
 
@@ -147,7 +146,6 @@ Five generic Python scripts ship under `examples/gates/` to copy. None is enable
 - **Empty or blank command**: a config error at load (`an empty command`), not a runtime fail-open.
 - **Unknown table key** in a gate table: config error naming the allowed keys; `tools` on an event other than `before_tool`/`after_tool` is a config error.
 - **Invalid name or env variable name**: config error (`name` is letters, digits, `-`, `_`, `.`, at most 64 characters).
-- **Unknown built-in or unsupported event**: config error listing the known built-ins (`hint`) or the supported event.
 - **`reason` over 2000 characters**: cut to 2000 in the log and what the model reads.
 - **`context` over 32 KiB**: cut; it is recorded as a `source` event of the answer's `kind` (default `gate`, at most 64 characters). At `prompt_submit` it is appended after the user message, elsewhere at the tail, so the cached prefix is unchanged.
 - **`usage` answer** (object): recorded as a usage event whose `kind` is the gate's name; a non-object `usage`, non-string `reason` or non-string `context` fails the run open.
@@ -159,7 +157,6 @@ Five generic Python scripts ship under `examples/gates/` to copy. None is enable
 - **Hard kill of the session**: `session_end` gates do not fire.
 - **Windows**: `.cmd`/`.ps1` gates work with a matching shell; no console window opens; the tree is owned by a kill-on-close job object.
 - **macOS / other Unix**: the leftover sweep uses `ps` on macOS; on other Unix only the process group is killed. A gate that clears its own environment before detaching, or crosses `ssh` or a container, can escape the sweep.
-- **`hint` built-in** with no key or an unreachable scorer: allows, and a note explains it is off or skipped; an empty prompt is allowed without a call.
 
 ## Requirements *(mandatory)*
 
@@ -171,7 +168,7 @@ Five generic Python scripts ship under `examples/gates/` to copy. None is enable
 - **FR-004**: The event fields MUST be: `session_start` → `provider`, `model`, `resumed`; `prompt_submit` → `text`, `from`; `before_tool` → `tool`, `call_id`, `input`; `after_tool` → `tool`, `call_id`, `input`, `result`, `outcome`, `exit_code`, `out_path`; `turn_end` → `final_text`, `tool_calls`, `steps`, `blocked`, `blocked_gates`; `session_end` → `reason`. `tool` is the native name or `mcp:<server>.<tool>`.
 - **FR-005**: System MUST read a gate's answer as one JSON object with `decision` of `allow`, `deny` or `rewrite`; empty output is `allow`; `rewrite` requires an `input` object.
 - **FR-006**: `deny` MUST be enforced only at `prompt_submit`, `before_tool` and `turn_end`; `rewrite` MUST be applied only at the four events that carry a payload, replacing: prompt text, tool input object, `{"result"}`/`{"note"}` for `after_tool`, final text for `turn_end`.
-- **FR-007**: A `turn_end` deny MUST send the model back at most once per turn **by default**; a gate that raises its own budget (the `max_denies` field of its answer, spec 009's `timebox`) is enforced up to that many times, its own budget and not another gate's. `blocked` says whether any gate blocked this turn and `blocked_gates` names them; a deny past a gate's budget is logged, not enforced.
+- **FR-007**: A `turn_end` deny MUST send the model back at most once per turn **by default**; a gate that raises its own budget (the `max_denies` field of its answer, the example `timebox.py`) is enforced up to that many times, its own budget and not another gate's. `blocked` says whether any gate blocked this turn and `blocked_gates` names them; a deny past a gate's budget is logged, not enforced.
 - **FR-008**: System MUST fail open: start failure, non-zero exit, timeout (30 s), invalid or oversized (over 1 MiB) output, and malformed rewrites all yield `allow` with the cause in the run's `error`.
 - **FR-009**: A timed-out or finished gate's process tree MUST be killed; on Unix this includes any process still carrying the run's `KELIR_GATE_RUN` token; on Windows the tree is held by a job object; no console window may open.
 - **FR-010**: On Unix, a `gate-guard` process started beside each gate MUST kill the gate's tree if kelir dies mid-gate.
@@ -185,8 +182,6 @@ Five generic Python scripts ship under `examples/gates/` to copy. None is enable
 - **FR-018**: A `before_tool`/`after_tool` gate with `tools` MUST run only for matching tools: exact name, `mcp:<server>` for all tools of that server, or a trailing-`*` prefix; with no `tools` it runs for every tool.
 - **FR-019**: A skill MUST be able to bind a script as a gate via `metadata: {kelir-gate: ...}`; scripts MUST stay inside the skill directory; the interpreter follows the extension (`.py`, `.sh`, `.js`, `.ps1`, `.cmd`/`.bat`).
 - **FR-020**: The command MUST run through the configured shell (adapted for `cmd.exe` or PowerShell).
-- **FR-021**: A built-in gate MUST be declarable with `builtin = "<name>"`, produce the same `gate` event and obey the same fail-open and timeout rules; only `hint` exists, supports only `prompt_submit`, and requires `model`.
-- **FR-022**: The `hint` built-in MUST accept `event`, `model`, `provider`, `endpoint`, `timeout_ms` (alias `timeout`), `max_names` (positive integers), `tools`, `name`; default timeout 2000 ms, default `max_names` 3, at most 64 candidate skills, scored by a provider call whose usage is logged with `kind` `hint`.
 - **FR-023**: A gate answer's optional `context` (≤ 32 KiB) MUST be recorded as a `source` event after the user message at `prompt_submit` and at the tail otherwise; `reason` MUST be cut to 2000 characters.
 - **FR-024**: `prompt_submit` MUST apply only to human prompts (command-line task, TUI, `ctl say`, channel) and MUST NOT apply to `job`, `gate`, `parent`, `brief` or `child` prompts.
 - **FR-025**: A prompt dropped by a gate MUST show `prompt dropped by gate <name>[: <reason>]` to the person (stderr outside the TUI, even under `--json`).
@@ -195,11 +190,11 @@ Five generic Python scripts ship under `examples/gates/` to copy. None is enable
 - **FR-028**: System MUST record one `gate` event per run, including failed-open and skipped runs, and expose gate counts and the last run in `status`, and effective gates and runs in `observe` (env values never printed).
 - **FR-029**: Problems found while reading gate declarations (bad skill binding, untrusted skip) MUST be logged once as `error` events and never abort the session.
 - **FR-030**: `session_start` gates MUST run before the command-line task reaches `prompt_submit`; `session_end` gates MUST run just before the session ends, including with reason `denied`.
-- **FR-031**: The repo MUST ship five example gates (`verify_before_claim`, `note_check`, `git_sync`, `numbered_answers`, `load_project_agents`) in `examples/gates/`, Python 3 standard library only.
+- **FR-031**: The repo MUST ship six example gates (`verify_before_claim`, `note_check`, `git_sync`, `numbered_answers`, `load_project_agents`, `timebox`) in `examples/gates/`, Python 3 standard library only.
 
 ### Key Entities
 
-- **Gate definition**: name, event, command or built-in name, built-in options, tool filter, extra `env`, origin (`config`, `skill <name>`, `project skill <name>`, project config).
+- **Gate definition**: name, event, command, tool filter, extra `env`, origin (`config`, `skill <name>`, `project skill <name>`, project config).
 - **Gate input**: the JSON event document (common fields plus event fields).
 - **Gate answer**: `decision`, `reason`, optional `input`, `context`, `kind`, `usage`.
 - **Run**: one gate execution as logged (`gate`, `event`, `decision`, `reason`, `ms`, `rewritten`, `error`).
@@ -222,7 +217,6 @@ Five generic Python scripts ship under `examples/gates/` to copy. None is enable
 
 - Users trust the code in their own machine config; trust is declared, not prompted (kelir has no prompt).
 - Gates are Python, shell or any executable reachable through the configured shell.
-- The built-in `hint` needs a provider key for the scorer unless an explicit `endpoint` is given.
 - Process-tree cleanup on non-Linux/macOS Unix is best effort (process group only).
 - A gate that talks to its own session through `kelir ctl` is a misuse; the supported alternatives are writing a file or returning `rewrite`.
 
@@ -230,10 +224,8 @@ Five generic Python scripts ship under `examples/gates/` to copy. None is enable
 
 1. `docs/reference/gates.md:10` cites `src/gates.rs` and `src/session.rs` (`gate`, `gate_prompt`, `run_tools`, `drive_turn`); the code is in `src/features/gates/` (hooks in `feature.rs`, `core/session/toolloop.rs`, `turnloop.rs`).
 2. `docs/reference/gates.md:26` heading says "three equivalent ways" but lists four items (the third, an inline string, is the string form of the first).
-3. `docs/reference/gates.md:79` says the `hint` `provider` default is "the session's provider"; the code defaults to `openrouter` (`src/features/gates/builtin/hint.rs:59`).
-4. `docs/reference/gates.md:103` says a rewritten `after_tool` result is cut to `spill_limit`; the code cuts to `max(spill_limit, 1024)` bytes (`src/core/session/toolloop.rs:289`).
-5. `docs/reference/gates.md:65-70` implies a deny at `session_start`, `after_tool` or `session_end` does nothing; the code logs the run with `decision: deny` and an "(ignored: ...)" reason suffix (`src/features/gates/runner.rs:204-208`), and a `rewrite` there logs an `error` (`runner.rs:210-212`) rather than being silently inert.
-6. `docs/reference/gates.md` (Limits) says "gate processes"; built-in gates also take one of the 8 slots (`src/features/gates/runner.rs:107-116`).
+3. `docs/reference/gates.md:103` says a rewritten `after_tool` result is cut to `spill_limit`; the code cuts to `max(spill_limit, 1024)` bytes (`src/core/session/toolloop.rs:289`).
+4. `docs/reference/gates.md:65-70` implies a deny at `session_start`, `after_tool` or `session_end` does nothing; the code logs the run with `decision: deny` and an "(ignored: ...)" reason suffix (`src/features/gates/runner.rs:204-208`), and a `rewrite` there logs an `error` (`runner.rs:210-212`) rather than being silently inert.
 7. `src/features/gates/mod.rs:5` ends a doc comment mid-sentence ("never in the"), a cosmetic fault.
 
 ## Source map
@@ -245,7 +237,6 @@ Five generic Python scripts ship under `examples/gates/` to copy. None is enable
 - `src/features/gates/limits.rs`
 - `src/features/gates/feature.rs`
 - `src/features/gates/builtin/mod.rs`
-- `src/features/gates/builtin/hint.rs`
 - `src/core/session/toolloop.rs`
 - `src/core/session/turnloop.rs`
 - `src/core/session/mainloop.rs`

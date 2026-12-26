@@ -1,5 +1,5 @@
 //! Reviewer probes for STEER-4 (no step limit by default; an explicit cap
-//! pauses the turn), `docs/reviews/steer4-review.md`.
+//! pauses the turn).
 //!
 //! These go past the implementer's e2e: the boundary of the cap (a turn that
 //! *finishes* on the cap-th step is `done`, not `paused`), `final_text` after a

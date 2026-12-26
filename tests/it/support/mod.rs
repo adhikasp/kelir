@@ -281,7 +281,8 @@ pub struct LiveSession {
     stdout: tokio::io::BufReader<tokio::process::ChildStdout>,
     stderr: Arc<Mutex<String>>,
     stderr_task: tokio::task::JoinHandle<()>,
-    _temp: tempfile::TempDir,
+    /// Shared with a [`Sandbox::from_live`], which may outlive this session.
+    temp: Arc<tempfile::TempDir>,
     pub cwd: PathBuf,
     pub config: PathBuf,
     pub state: PathBuf,
@@ -316,7 +317,7 @@ impl Ctl {
 /// the product (`process_alive`): `kill(pid, 0)` / owner watch, with Linux
 /// zombies counted as gone, instead of spawning `ps`/`tasklist` per poll.
 pub fn pid_alive(pid: u32) -> bool {
-    kelir::features::children::process_alive(pid, None)
+    kelir::sys::proc::process_alive(pid, None)
 }
 
 impl LiveSession {
@@ -431,7 +432,7 @@ impl LiveSession {
             stdout: tokio::io::BufReader::new(stdout),
             stderr: buffer,
             stderr_task: task,
-            _temp: temp,
+            temp: Arc::new(temp),
             cwd,
             config,
             state,
@@ -536,6 +537,16 @@ impl LiveSession {
 
     pub fn stderr(&self) -> String {
         self.stderr.lock().unwrap().clone()
+    }
+
+    /// Shrink the session's stdout pipe to one page, as Linux does by itself for a user with many
+    /// pipes open: a session nobody reads fills it after a few events.
+    #[cfg(target_os = "linux")]
+    pub fn one_page_of_stdout(&self) {
+        use std::os::fd::AsRawFd as _;
+        let fd = self.stdout.get_ref().as_raw_fd();
+        let size = unsafe { libc::fcntl(fd, libc::F_SETPIPE_SZ, 4096) };
+        assert_eq!(size, 4096, "{}", std::io::Error::last_os_error());
     }
 
     /// Let every call that is blocked on [`HOLD`] go on.
@@ -646,7 +657,7 @@ stderr: {}",
     /// process on that console, the test harness and the shell that started it
     /// included (it did exactly that on 2026-11-19). The Windows side of the
     /// signal path is the handler registration itself, covered by the unit test
-    /// in `src/signals.rs`; the wait that consumes it is covered here, since the
+    /// in `src/sys/signals.rs`; the wait that consumes it is covered here, since the
     /// `stop` verb takes the identical branch.
     #[cfg(unix)]
     pub async fn interrupt(&self) {

@@ -5,14 +5,14 @@
 use super::*;
 
 /// a model id on the current provider, while `openrouter/deepseek/deepseek-chat` names a provider.
-pub fn print_result_event(
+pub fn result_line(
     outcome: &str,
     exit_code: u8,
     final_text: &str,
     steps: usize,
     session: Option<(&str, &Path)>,
     error: Option<&str>,
-) {
+) -> String {
     let mut value = json!({
         "type": "result",
         "outcome": outcome,
@@ -28,16 +28,13 @@ pub fn print_result_event(
     if let Some(message) = error {
         value["error"] = json!(message);
     }
-    let stdout = std::io::stdout();
-    let mut lock = stdout.lock();
-    let _ = writeln!(lock, "{value}");
-    let _ = lock.flush();
+    value.to_string()
 }
 
 /// The head of a settled call in headless output: every native tool's human-readable `description` when
 /// it supplied one, otherwise the command, path or focus.
 pub fn compact_input(args: &Value) -> String {
-    if let Some(label) = crate::tui::tools_view::description(args) {
+    if let Some(label) = crate::core::ui::description(args) {
         return label;
     }
     let text = args
@@ -56,21 +53,34 @@ pub fn call_tail(outcome: &ToolOutcome) -> Option<String> {
     if outcome.out_path.is_empty() {
         return None;
     }
-    let text = crate::tui::read_tail(std::path::Path::new(&outcome.out_path), 4096).ok()?;
-    let line = crate::tui::last_line(&text);
+    let text = crate::core::ui::read_tail(std::path::Path::new(&outcome.out_path), 4096).ok()?;
+    let line = crate::core::ui::last_line(&text);
     (!line.is_empty()).then_some(line)
 }
 
 /// The last non-empty line of a result that never reached a file (a stopped or
 /// disabled call's message).
 pub fn last_result_line(result: &str) -> Option<String> {
-    let line = crate::tui::last_line(result);
+    let line = crate::core::ui::last_line(result);
     (!line.is_empty()).then_some(line)
 }
 
 /// One line for the UI: newlines folded, length bounded.
 pub fn new_session_id() -> String {
     format!("ses_{}", ulid::Ulid::generate().to_string().to_lowercase())
+}
+
+/// Where this session's sources come from.
+fn places(cfg: &Config, cwd: &Path) -> crate::features::sources::source::Places {
+    let resolve = |path: &PathBuf| crate::features::memory::resolve(path, cwd);
+    let mut places = crate::features::sources::source::places(
+        cwd,
+        &cfg.skills_dirs,
+        Some(crate::paths::config_dir()),
+    );
+    places.instructions = cfg.instructions.iter().map(resolve).collect();
+    places.memory_dir = cfg.memory_dir.as_ref().map(resolve);
+    places
 }
 
 /// Render the system prompt once, from the config and the cwd's sources.
@@ -80,15 +90,7 @@ pub fn render_system(
     herdr: Option<&str>,
     id: &str,
 ) -> crate::features::sources::source::Rendered {
-    let mut places = crate::features::sources::source::places(
-        cwd,
-        &cfg.skills_dirs,
-        Some(crate::paths::config_dir()),
-    );
-    places.memory_dir = cfg
-        .memory_dir
-        .as_deref()
-        .map(|dir| crate::features::memory::resolve(dir, cwd));
+    let places = places(cfg, cwd);
     let date = today();
     crate::features::sources::source::render_system(&crate::features::sources::source::Inputs {
         herdr,
@@ -110,7 +112,7 @@ pub fn provider_list(
     cfg: &Config,
     cache: Option<&crate::provider::models::Cache>,
     name: &str,
-) -> Option<Vec<crate::tui::complete::ModelRow>> {
+) -> Option<Vec<crate::core::ui::ModelRow>> {
     let provider = cfg.provider(name).ok()?;
     let base_url = provider.base_url.clone();
     let account = if provider.kind == crate::config::ProviderKind::ChatGpt {
@@ -123,10 +125,10 @@ pub fn provider_list(
         .filter(|cache| cache.endpoint == endpoint)
         .cloned()
         .or_else(|| crate::provider::models::load(&endpoint))?;
-    let mut rows: Vec<crate::tui::complete::ModelRow> = listed
+    let mut rows: Vec<crate::core::ui::ModelRow> = listed
         .models
         .into_iter()
-        .map(|model| crate::tui::complete::ModelRow {
+        .map(|model| crate::core::ui::ModelRow {
             provider: name.to_string(),
             context: model.context,
             vision: model.vision,
@@ -147,25 +149,17 @@ pub fn provider_list(
 pub fn model_catalogue(
     cfg: &Config,
     cache: Option<&crate::provider::models::Cache>,
-) -> Vec<crate::tui::complete::ModelRow> {
+) -> Vec<crate::core::ui::ModelRow> {
     crate::core::models::catalogue(cfg, cache)
 }
 
 /// The skills a `/skill` picker offers, resolved exactly as the system prompt
 /// resolved them.
-pub fn skill_catalogue(cfg: &Config, cwd: &Path) -> Vec<crate::tui::complete::SkillInfo> {
-    let mut places = crate::features::sources::source::places(
-        cwd,
-        &cfg.skills_dirs,
-        Some(crate::paths::config_dir()),
-    );
-    places.memory_dir = cfg
-        .memory_dir
-        .as_deref()
-        .map(|dir| crate::features::memory::resolve(dir, cwd));
+pub fn skill_catalogue(cfg: &Config, cwd: &Path) -> Vec<crate::core::ui::SkillInfo> {
+    let places = places(cfg, cwd);
     crate::features::sources::source::skills_available(&places)
         .into_iter()
-        .map(|skill| crate::tui::complete::SkillInfo {
+        .map(|skill| crate::core::ui::SkillInfo {
             name: skill.name,
             about: skill.about,
             path: if skill.path.as_os_str().is_empty() {

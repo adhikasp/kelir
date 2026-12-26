@@ -9,12 +9,10 @@
 //! longer needs a person (or a second machine) to poke it (kelir#61).
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::config::{ProviderConfig, ProviderKind};
+use crate::provider::settings::{ProviderConfig, ProviderKind};
+use crate::sys::runner::{self, Spec};
 
 /// How long a configured `key_cmd` may take before the whole process tree is killed.
 pub const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
@@ -473,84 +471,25 @@ fn run_command_bounded(
     let args: Vec<String> = argv[1..].to_vec();
     let path =
         find_program(&program).ok_or_else(|| format!("`{program}` was not found on PATH"))?;
-    let mut command = process_command(&path);
-    command.args(&args);
     // A helper gets the same allow-list as a gate or server, never a provider key or token:
     // it prints a credential, it has no reason to inherit one.
-    command.env_clear();
-    for (key, value) in crate::sys::runner::scrubbed_env([]) {
-        command.env(key, value);
-    }
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let group = crate::sys::proc::StdGroup::new()?;
-    group.configure(&mut command);
-    let started = Instant::now();
-    let mut child = crate::sys::runner::start_std(&mut command, &group)
-        .map_err(|error| format!("cannot start `{program}`: {error}"))?;
-    let mut stdout_pipe = child.stdout.take();
-    let mut stderr_pipe = child.stderr.take();
-    // Set by the reader when the helper outran the bound: the child is then
-    // blocked on a pipe nobody drains and has to be stopped, not waited for.
-    let overran = Arc::new(AtomicBool::new(false));
-    let out_reader = {
-        let overran = Arc::clone(&overran);
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            if let Some(pipe) = stdout_pipe.as_mut() {
-                // Bounded: one byte past the limit tells "exactly at the limit"
-                // apart from "more than the limit".
-                let mut taken = std::io::Read::take(pipe, max_stdout as u64 + 1);
-                let _ = std::io::Read::read_to_string(&mut taken, &mut text);
-            }
-            if text.len() > max_stdout {
-                overran.store(true, Ordering::Relaxed);
-            }
-            text
-        })
-    };
-    let err_reader = std::thread::spawn(move || {
-        let mut text = String::new();
-        if let Some(pipe) = stderr_pipe.as_mut() {
-            let _ = std::io::Read::read_to_string(pipe, &mut text);
-        }
-        text
-    });
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Some(status),
-            Ok(None) => {}
-            Err(error) => {
-                group.kill();
-                let _ = child.wait();
-                return Err(format!("`{program}`: cannot read its status: {error}"));
-            }
-        }
-        if overran.load(Ordering::Relaxed) || started.elapsed() >= timeout {
-            group.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    let stdout = out_reader.join().unwrap_or_default();
-    let _ = err_reader.join();
-    if stdout.len() > max_stdout {
-        // Reading stopped at the bound, so the helper may still be writing into a pipe nobody drains: it must
-        // not outlive the read.
-        if matches!(child.try_wait(), Ok(None)) {
-            group.kill();
-            let _ = child.wait();
-        }
+    let finished = runner::run_blocking(Spec {
+        timeout: Some(timeout),
+        output_cap: max_stdout,
+        stop_over: true,
+        ..Spec::new(path.to_string_lossy(), args)
+    })
+    .map_err(|error| format!("cannot start `{program}`: {error}"))?;
+    if finished.stdout_over {
         return Err(format!(
             "`{program}` printed more than {} MiB; a key or an auth export is far smaller",
             max_stdout.div_ceil(1024 * 1024)
         ));
     }
-    match status {
-        Some(status) if status.success() => Ok(stdout.trim().to_string()),
+    match finished.status {
+        Some(status) if status.success() => {
+            Ok(String::from_utf8_lossy(&finished.stdout).trim().to_string())
+        }
         Some(status) => Err(match status.code() {
             Some(code) => format!("`{program}` exited with status {code}"),
             None => format!("`{program}` was killed before it finished"),
@@ -560,11 +499,6 @@ fn run_command_bounded(
             timeout.as_secs()
         )),
     }
-}
-
-/// The `Command` for a program, from the one process runner.
-fn process_command(path: &Path) -> std::process::Command {
-    crate::sys::runner::std_command(path)
 }
 
 /// Find a program the way a shell would: `<name>` on Unix (executable bit) and

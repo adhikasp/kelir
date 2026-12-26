@@ -222,20 +222,24 @@ async fn a_gate_that_never_reads_stdin_does_not_wedge_the_session() {
     let started = Instant::now();
     let (out, log, _sb) = one_turn(&rev_cmd("noread", work.path()), "session_start", &[]).await;
     assert_eq!(out.code, 0, "{}", out.stderr);
-    assert_eq!(gate_events(&log, "session_start").len(), 1);
+    // A failed gate would be in the log; this one was read and allowed.
+    assert!(gate_events(&log, "session_start").is_empty(), "{log:?}");
     assert!(started.elapsed() < Duration::from_secs(30));
 }
 
 /// A gate that starts itself (two children per level, depth capped at 3 by the
-/// script): one `gate` event, and at most 1+2+4+8 processes ever started.
+/// script): it ran, did not fail, and at most 1+2+4+8 processes ever started.
 #[tokio::test]
 async fn a_self_spawning_gate_is_bounded_and_gone_after_the_run() {
     let work = tempfile::tempdir().unwrap();
     let (out, log, _sb) = one_turn(&rev_cmd("selfspawn", work.path()), "session_start", &[]).await;
     assert_eq!(out.code, 0, "{}", out.stderr);
-    assert_eq!(gate_events(&log, "session_start").len(), 1);
+    assert!(gate_events(&log, "session_start").is_empty(), "{log:?}");
     let marks = std::fs::read_dir(work.path()).unwrap().count();
-    assert!(marks <= 15, "{marks} processes started (15 at most)");
+    assert!(
+        (1..=15).contains(&marks),
+        "{marks} processes started (1 to 15)"
+    );
 }
 
 // -------------------------------------------- many runs, one event stream
@@ -548,7 +552,7 @@ async fn the_three_declarations_are_equivalent() {
 /// Runs one skill-bound script gate from a console-less parent; `Err` says what
 /// went wrong.
 #[cfg(windows)]
-async fn script_gate_detached(file: &str, body: &str, reason: &str) -> Result<(), String> {
+async fn script_gate_detached(file: &str, body: &str) -> Result<(), String> {
     const DETACHED_PROCESS: u32 = 0x0000_0008;
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
     let sandbox = Sandbox::new("");
@@ -585,16 +589,14 @@ Body.
         .unwrap()
         .unwrap();
     let log = sandbox.log(&sandbox.only_session());
+    // Only a gate that could not run or answer leaves an event; the script itself leaves a file.
     let runs = gate_events(&log, "turn_end");
-    if output.status.code() == Some(0)
-        && runs.len() == 1
-        && runs[0]["reason"] == reason
-        && runs[0].get("error").is_none()
-    {
+    let ran = skill.join("scripts").join("ran").exists();
+    if output.status.code() == Some(0) && runs.is_empty() && ran {
         Ok(())
     } else {
         Err(format!(
-            "{file}: exit {:?}, gate events {runs:?}",
+            "{file}: exit {:?}, ran {ran}, gate events {runs:?}",
             output.status.code()
         ))
     }
@@ -604,11 +606,9 @@ Body.
 #[cfg(windows)]
 #[tokio::test]
 async fn a_ps1_gate_runs_from_a_console_less_parent() {
-    let body = "$null = [Console]::In.ReadToEnd(); Write-Output '{\"decision\":\"allow\",\"reason\":\"ps-saw\"}'
+    let body = "$null = [Console]::In.ReadToEnd(); Set-Content \"$PSScriptRoot/ran\" 1; Write-Output '{\"decision\":\"allow\"}'
 ";
-    script_gate_detached("turn_end.ps1", body, "ps-saw")
-        .await
-        .unwrap();
+    script_gate_detached("turn_end.ps1", body).await.unwrap();
 }
 
 /// F1: a `.cmd` skill gate is run as `cmd /C "<path>"` through the configured
@@ -617,11 +617,9 @@ async fn a_ps1_gate_runs_from_a_console_less_parent() {
 #[cfg(windows)]
 #[tokio::test]
 async fn a_cmd_gate_runs_from_a_console_less_parent() {
-    let body = "@echo off & echo {\"decision\":\"allow\",\"reason\":\"cmd-saw\"}
+    let body = "@echo off & echo 1 >\"%~dp0ran\" & echo {\"decision\":\"allow\"}
 ";
-    script_gate_detached("turn_end.cmd", body, "cmd-saw")
-        .await
-        .unwrap();
+    script_gate_detached("turn_end.cmd", body).await.unwrap();
 }
 
 // ---------------------------------------------- a gate that talks to its own session
@@ -657,7 +655,7 @@ async fn a_gate_that_sends_a_verb_to_its_own_session_cannot_deadlock_it() {
         .kelir(
             &mock.base_url(),
             &["run", "--json", "go"],
-            &[("KELIR_TEST_GATE_TIMEOUT_MS", "4000")],
+            &[("KELIR_TEST_GATE_TIMEOUT_MS", "2500")],
         )
         .await;
     assert_eq!(out.code, 0, "{}", out.stderr);

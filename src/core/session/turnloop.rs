@@ -47,49 +47,7 @@ impl Session {
                 };
 
             // Apply metadata before this boundary reads the provider window.
-            let Self {
-                log:
-                    Log {
-                        writer,
-                        blobs,
-                        events,
-                        dir,
-                        id,
-                        ..
-                    },
-                provider:
-                    Provider {
-                        model,
-                        provider_name,
-                        client,
-                        active_provider,
-                        governor,
-                        ..
-                    },
-                out: Out { ui, json, .. },
-                cfg,
-                ctx,
-                tally,
-                features,
-                ..
-            } = self;
-            let mut cx = Cx {
-                writer,
-                blobs,
-                events,
-                ui,
-                cfg,
-                dir,
-                id,
-                model,
-                provider_name,
-                client,
-                active_provider,
-                governor,
-                ctx,
-                tally,
-                json: *json,
-            };
+            let (mut cx, features) = self.split();
             features.before_step(&mut cx).await;
             let applied = self.apply(Boundary::BeforeStep).await?;
             if let Some(end) = boundary_end(policy::Phase::BeforeStep, applied) {
@@ -102,49 +60,7 @@ impl Session {
             }
             // Append changed sources without rewriting the system prompt.
             {
-                let Self {
-                    log:
-                        Log {
-                            writer,
-                            blobs,
-                            events,
-                            dir,
-                            id,
-                            ..
-                        },
-                    provider:
-                        Provider {
-                            model,
-                            provider_name,
-                            client,
-                            active_provider,
-                            governor,
-                            ..
-                        },
-                    out: Out { ui, json, .. },
-                    cfg,
-                    ctx,
-                    tally,
-                    features,
-                    ..
-                } = self;
-                let mut cx = Cx {
-                    writer,
-                    blobs,
-                    events,
-                    ui,
-                    cfg,
-                    dir,
-                    id,
-                    model,
-                    provider_name,
-                    client,
-                    active_provider,
-                    governor,
-                    ctx,
-                    tally,
-                    json: *json,
-                };
+                let (mut cx, features) = self.split();
                 features.check_sources(&mut cx)?;
             }
             // A key that is within two minutes of its expiry is re-read before the request: opencode refreshes its
@@ -214,7 +130,7 @@ impl Session {
             // Test durability between the assistant event and tool execution.
             crash_at("usage");
 
-            if !self.out.json && self.out.echo_assistant && !text.is_empty() {
+            if self.out.json.is_none() && self.out.echo_assistant && !text.is_empty() {
                 println!("{text}");
                 let _ = std::io::stdout().flush();
             }
@@ -247,7 +163,7 @@ impl Session {
                     let verdict = self
                         .gates_call(crate::features::gates::Event::TurnEnd, None, payload)
                         .await?;
-                    if crate::features::gates::apply_turn_verdict(self, verdict)? {
+                    if crate::core::features::gates::apply_turn_verdict(self, verdict)? {
                         continue;
                     }
                 }
@@ -301,7 +217,7 @@ impl Session {
         let Some(field) = field else {
             return false;
         };
-        *request = request.without_field(field);
+        request.drop_field(field);
         self.provider.refused_fields.insert(field.to_string());
         *dropped = Some(field.to_string());
         true
@@ -330,23 +246,19 @@ impl Session {
                 ) {
                     self.provider.client = client;
                 }
-                let _ = self.record(EventBody::Error {
-                    location: "provider".into(),
-                    message: format!(
+                let _ = self.record(EventBody::problem(
+                    "provider",
+                    format!(
                         "the key from {} was about to expire ({}); re-read it, new expiry {}",
                         fresh.describe(),
                         keys::format_ms(expires),
                         fresh.expiry_text()
                     ),
-                    retryable: false,
-                    status: None,
-                    attempt: None,
-                    retry_in_ms: None,
-                });
+                ));
             }
             Err(message) => {
                 // Not fatal: the request goes out with the key we have.
-                if !self.out.json && !self.out.tui {
+                if self.out.json.is_none() && !self.out.tui {
                     eprintln!("kelir: {message}");
                 }
             }
@@ -384,7 +296,7 @@ impl Session {
         ) {
             self.provider.client = client;
         }
-        let messages = crate::log::fold::fold(&self.log.events, &self.log.dir)
+        let messages = crate::core::fold::fold(&self.log.events, &self.log.dir)
             .map(|folded| folded.request_messages())
             .unwrap_or_default();
         *request = self.step_request(&messages);
@@ -596,7 +508,9 @@ impl Session {
                 Waited::Timeout => {}
                 // `model`/`say --now`: a *new* request, sent now, with a fresh slot and a fresh budget.
                 Waited::Retry => {
-                    self.emit(crate::tui::View::Live(crate::tui::Live::RetryingDone));
+                    self.emit(crate::core::ui::View::Live(
+                        crate::core::ui::Live::RetryingDone,
+                    ));
                     budget = crate::provider::retry::Budget::new(budget_wait, policy.max_attempts);
                     attempt = 1;
                     rebuild = true;
@@ -605,11 +519,15 @@ impl Session {
                 // A verb ended the turn during the wait: the wait's note is cleared here too, so no
                 // swap/`end` race can leave a stale countdown behind.
                 Waited::End(end) => {
-                    self.emit(crate::tui::View::Live(crate::tui::Live::RetryingDone));
+                    self.emit(crate::core::ui::View::Live(
+                        crate::core::ui::Live::RetryingDone,
+                    ));
                     return Ok(*end);
                 }
             }
-            self.emit(crate::tui::View::Live(crate::tui::Live::RetryingDone));
+            self.emit(crate::core::ui::View::Live(
+                crate::core::ui::Live::RetryingDone,
+            ));
             attempt = attempt.saturating_add(1);
         }
     }
@@ -645,7 +563,9 @@ impl Session {
                     crash_now("mid_stream");
                 }
                 if let Some(ui) = &ui {
-                    let _ = ui.send(crate::tui::View::Live(crate::tui::Live::Delta(text)));
+                    let _ = ui.send(crate::core::ui::View::Live(crate::core::ui::Live::Delta(
+                        text,
+                    )));
                 }
             }
         };

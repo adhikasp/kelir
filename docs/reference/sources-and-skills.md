@@ -1,11 +1,11 @@
 # Sources, skills and memory
 
 **Summary:** what goes into a session's context besides the conversation — the
-base prompt, `AGENTS.md`/`CLAUDE.md`, skills, hints, memory and attachments — how
+base prompt, `AGENTS.md`/`CLAUDE.md`, skills, memory and attachments — how
 each is found, how big it may be, and how an edit mid-session is announced.
 **Read this when:** the model does not seem to know a rule you wrote down, a skill
-is not being found, or you are changing discovery (`src/sources.rs`,
-`src/attachments.rs`, `src/config.rs`, `src/prompt.md`).
+is not being found, or you are changing discovery (`src/features/sources/mod.rs`,
+`src/features/attachments.rs`, `src/config/mod.rs`, `src/prompt.md`).
 
 ## The base prompt
 
@@ -90,7 +90,7 @@ model, as a message at the tail (never as a rewrite of the frozen prompt):
 
 | `kind` | from |
 |---|---|
-| `hint` | the pushed hint: `might be relevant: name - description`, one line, from the scorer |
+| `gate` (or the kind it names) | text a gate added with `context` |
 | `skill` / `instruction` | the `skills` verb, or an edit to a file `sources[]` records |
 | `memory` | a note in `memory_dir` that changed or appeared after the start |
 | `attachment` | `kelir view`: one image, copied into the session's `attachments/` |
@@ -163,8 +163,8 @@ resume: kelir tui --resume ses_01k8x2v6rz
 scratch: /home/me/.local/state/kelir/sessions/ses_01k8x2v6rz/scratch (throwaway scripts and notes; never the tree)
 ```
 
-`id` is the session's own id (the provider's cache key, and what `kelir ctl`,
-`kelir observe` and `--resume` take). `resume` is the command that reopens it
+`id` is the session's own id (the provider's cache key, and what `kelir ctl`
+and `--resume` take). `resume` is the command that reopens it
 (`kelir tui --resume <id>`). `scratch` is the session's own directory
 (`docs/reference/files.md`), created before the session starts and again on a
 resume, and the block says what it is for: a model that needs a throwaway
@@ -174,6 +174,15 @@ prompt is capped at 1 KB, and because a session that replaces the base prompt
 with its own still needs to know where its scratch is. The Herdr line, when
 there is one, follows the block.
 
+## Instruction files you name
+
+`instructions = ["~/notes/agent.md"]` in the machine's `config.toml` adds instruction files
+to every session there. They are read after `<config>/AGENTS.md` and before the project's
+own files, each named by its path, 64 KB at most. A later edit arrives as a `source`
+message like any other. A path that is not a file is named in a note. A project config
+cannot set this: a checkout has its `AGENTS.md`, and must not be able to have other files
+of the machine sent to a provider.
+
 ## Memory
 
 `memory_dir` names a directory of `.md`/`.txt` notes (at most 64 files, 16 KB each,
@@ -182,54 +191,3 @@ rendered into a `# Memory` section of the frozen system and recorded in
 `sources[]` (kind `memory`). The model writes memory with `edit`; a note edited
 later, or created later, arrives as a `source` message at the tail at the next
 boundary. The system prefix is never rewritten.
-
-## The pushed hint
-
-Skills are pulled; the hint is the push. It is the built-in `hint` gate, off
-unless a `[gates.hint]` table declares it with a `model`:
-
-```toml
-[gates.hint]
-builtin = "hint"
-model = "openai/gpt-4o-mini"   # required: this turns it on
-# event = "prompt_submit"     # default and only supported event
-# provider = "openrouter"      # default: the session's provider
-# endpoint = "http://127.0.0.1:8080/v1"   # instead of the provider's base URL
-# timeout_ms = 2000
-# max_names = 3
-```
-
-Each human prompt triggers **one** scoring call (the gate's own state keys the
-prompt by its log seq): a non-streaming Chat Completions request that shows the
-prompt and a catalogue of `name (skill): description` lines (never a body) and
-asks for a JSON array of at most three names. The answer comes back as the
-gate's `context` and is appended as a `source` message of kind `hint`:
-`might be relevant: name - description`. It lands at the tail after the
-prompt, so every earlier byte of the next request is unchanged and the cache
-hit ratio is not disturbed. An external gate's `context` takes the same path.
-
-It fails open: no key (for a provider endpoint), a timeout, a non-2xx, garbage, or
-names that are not in the catalogue mean no hint and at most one `error` note
-(`gate` location, like every gate failure, built-in or external). Names the scorer invents are dropped. The key is held in
-memory only, like the session's, and goes **only to the provider's own origin**:
-with an `endpoint` on a different scheme, host or port the call is made without a
-key (fine for a local server). The failure note is an `error` event, so the hint
-text never enters the context. The scorer is given 600 completion tokens, room for
-a reasoning model. Its spend is logged as a `usage` event of `kind: "hint"` (it
-counts in `ctl status`; `observe`'s cache ratio reads only
-the main steps). The call runs before the turn's first step, so a slow scorer
-delays each human prompt by up to `timeout_ms`.
-
-## Observing the next request
-
-`kelir observe <session>` prints what the model will see on its next request,
-read from the session's log (a live session writes it as it goes): the sources,
-the newest hint, the tools, the full frozen system, every message, a token estimate
-and the cache hit ratio from `usage`. `kelir observe <session> --raw` prints
-**only** the exact JSON body, with no trailing newline, built by the same code as
-the loop — byte for byte what the provider would receive next. `kelir ctl <session>
-observe [raw]` is the same read (it needs no token: it never touches the session).
-Limits: a field the live process dropped after a provider 400 is process memory,
-not log, a `model` swap not yet applied is not shown, and the request is built
-with the config and models cache as they are when you run `observe`, so a config
-edited after the session started can make `--raw` differ from its next body.

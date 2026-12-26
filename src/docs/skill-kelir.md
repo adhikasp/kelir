@@ -23,7 +23,7 @@ kelir docs config                 # every config.toml key: type, default, overri
 kelir docs --search retry max wait # find which file mentions these words
 ```
 
-Topics: `README`, `config`, `cli`, `env`, `verbs`, `mcp`, `channels`, `gates`, `children`, `jobs`,
+Topics: `README`, `config`, `cli`, `env`, `verbs`, `mcp`, `channels`, `gates`, `children`, `jobs`, `state`,
 `providers`, `sources-and-skills`, `files`, `events`, `attach`, `notify`, `tui`, `troubleshooting`, `source-map`.
 
 ## The five things worth knowing by heart
@@ -51,13 +51,13 @@ Topics: `README`, `config`, `cli`, `env`, `verbs`, `mcp`, `channels`, `gates`, `
 `docs/reference/` when a checkout is present; the paths below are the ones a
 change goes through.
 
-- `src/config.rs`: `RawConfig`, `RawProvider`, `load` (every key).
+- `src/config/mod.rs`: `RawConfig`, `RawProvider`, `load` (every key).
 - `src/envs.rs`: `VARS` (every environment variable; the only place one is read).
-- `src/cli.rs`: the clap surface (`kelir docs cli` prints the table).
-- `src/verbs.rs`: `Verb`, `parse`, `Boundary`, `Scheduler`.
-- `src/sources.rs`: prompt, instruction files, skill discovery, the watcher.
-- `src/event.rs`, `src/fold.rs`: the log's shape and the request built from it.
-- `src/provider.rs`, `src/retry.rs`, `src/models.rs`: requests, backoff, model metadata.
+- `src/cli/args.rs`: the clap surface (`kelir docs cli` prints the table).
+- `src/core/verbs.rs`: `Verb`, `parse`, `Boundary`, `Scheduler`.
+- `src/features/sources/mod.rs`: prompt, instruction files, skill discovery, the watcher.
+- `src/log/event/mod.rs`, `src/core/fold.rs`: the log's shape and the request built from it.
+- `src/provider/mod.rs`, `src/provider/retry.rs`, `src/provider/models.rs`: requests, backoff, model metadata.
 
 ## Changing kelir itself
 

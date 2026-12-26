@@ -1,6 +1,6 @@
 //! The boundary a feature uses to reach the core. The core knows no feature by name:
 //! features are dispatched through [`Feature`] in the fixed order documented on
-//! `Features` (crate::features::Features).
+//! `Features` (crate::core::features::Features).
 //!
 //! Only the core implements `Feature`; a feature never holds the log writer. Every append
 //! goes through `Cx::record`, the core's single writer.
@@ -20,7 +20,7 @@ pub struct Cx<'a> {
     pub(crate) writer: &'a mut crate::log::event::EventLog,
     pub(crate) blobs: &'a mut crate::log::event::Blobs,
     pub(crate) events: &'a mut Vec<LogEvent>,
-    pub(crate) ui: &'a Option<mpsc::UnboundedSender<crate::tui::View>>,
+    pub(crate) ui: &'a Option<mpsc::UnboundedSender<crate::core::ui::View>>,
     pub(crate) cfg: &'a crate::config::Config,
     pub(crate) dir: &'a PathBuf,
     pub(crate) id: &'a str,
@@ -31,7 +31,7 @@ pub struct Cx<'a> {
     pub(crate) governor: &'a mut Option<crate::provider::governor::Governor>,
     pub(crate) ctx: &'a crate::tools::Ctx,
     pub(crate) tally: &'a mut crate::provider::usage::Tally,
-    pub(crate) json: bool,
+    pub(crate) json: Option<&'a crate::util::lines::Lines>,
 }
 
 #[allow(dead_code)]
@@ -49,16 +49,15 @@ impl<'a> Cx<'a> {
             .writer
             .append(body)
             .map_err(|error| format!("cannot append to the event log: {error}"))?;
-        if self.json {
-            use std::io::Write as _;
-            let stdout = std::io::stdout();
-            let mut lock = stdout.lock();
-            let _ = writeln!(
-                lock,
-                "{}",
-                serde_json::to_string(&event).unwrap_or_default()
-            );
-            let _ = lock.flush();
+        // Completion is a durability boundary: do not publish the event or
+        // notify anyone until the journal has been synced.
+        if matches!(event.body, EventBody::TurnEnded { .. }) {
+            self.writer
+                .sync()
+                .map_err(|error| format!("cannot sync the event log: {error}"))?;
+        }
+        if let Some(lines) = self.json {
+            lines.send(serde_json::to_string(&event).unwrap_or_default());
         }
         self.tally.observe(event.seq, &event.body);
         self.events.push(event.clone());
@@ -67,7 +66,7 @@ impl<'a> Cx<'a> {
 
     /// Send an informational UI event; a dead UI never fails a turn. Retry events
     /// carry core state (`retry_wait`) and must go through `Session::emit`, not here.
-    pub(crate) fn emit(&self, event: crate::tui::View) {
+    pub(crate) fn emit(&self, event: crate::core::ui::View) {
         if let Some(ui) = self.ui {
             let _ = ui.send(event);
         }

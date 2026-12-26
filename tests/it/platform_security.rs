@@ -51,7 +51,7 @@ async fn raw(session: &LiveSession, request: Value) -> Value {
 
 /// The session's token, read the way `kelir ctl` reads it.
 fn token_of(session: &LiveSession) -> String {
-    kelir::sys::trust::read_token(&session.session_dir).expect("the session wrote a token file")
+    kelir::ipc::trust::read_token(&session.session_dir).expect("the session wrote a token file")
 }
 
 /// The `verb` events in the session's log, as strings for a readable assertion.
@@ -589,6 +589,51 @@ async fn a_settled_report_replayed_fifty_times_wakes_the_model_once() {
         wakes, 1,
         "the replay woke the model more than once: {log:?}"
     );
+    let (code, stderr) = session.end().await;
+    assert_eq!(code, 0, "{stderr}");
+}
+
+/// A session with one page of output pipe, and more events than fit in it.
+#[cfg(target_os = "linux")]
+async fn with_a_full_output_pipe(mock: &Mock) -> LiveSession {
+    let mut session = LiveSession::start(mock, &["run", "--keep", "--json", "go"], "").await;
+    session.wait_for("turn_ended").await;
+    session.one_page_of_stdout();
+    let token = token_of(&session);
+    for _ in 0..40 {
+        let request = json!({"verb": "model", "from": "ctl", "token": token, "args": {"id": "m"}});
+        let answer = raw(&session, request).await;
+        assert!(answer["ok"].is_boolean(), "{answer}");
+    }
+    session
+}
+
+/// A reader that pauses must not take the session with it: its verbs are still answered, and every
+/// event is there once somebody reads again.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_session_whose_output_nobody_reads_still_answers() {
+    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
+    let mut session = with_a_full_output_pipe(&mock).await;
+    let logged = session
+        .log()
+        .iter()
+        .filter(|event| event["type"] == "verb")
+        .count();
+    assert!(logged > 20, "the verbs are on the record: {logged}");
+    for _ in 0..logged {
+        session.wait_for("verb").await;
+    }
+    let (code, stderr) = session.end().await;
+    assert_eq!(code, 0, "{stderr}");
+}
+
+/// Told to end, it leaves even if that reader never comes back: no process stays behind.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_session_whose_output_nobody_reads_still_ends() {
+    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
+    let session = with_a_full_output_pipe(&mock).await;
     let (code, stderr) = session.end().await;
     assert_eq!(code, 0, "{stderr}");
 }

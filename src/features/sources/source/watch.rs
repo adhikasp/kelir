@@ -84,7 +84,7 @@ impl Watch {
             else {
                 continue;
             };
-            // A pushed hint and a media note are context, not files: nothing
+            // A gate's note and a media note are context, not files: nothing
             // on disk is watched for them.
             if matches!(kind.as_str(), "hint" | "attachment-note") {
                 continue;

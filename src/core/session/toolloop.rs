@@ -29,7 +29,7 @@ impl Session {
             {
                 continue;
             }
-            let (args, veto) = crate::features::gates::apply_tool_verdict(
+            let (args, veto) = crate::core::features::gates::apply_tool_verdict(
                 self,
                 &name,
                 &calls[index].id,
@@ -99,12 +99,6 @@ impl Session {
                 Some(ToolOutcome::denied(gate, reason))
             } else if disabled {
                 Some(ToolOutcome::disabled(&name))
-            } else if self.kids.brief && (name == "compact" || name == "edit") {
-                // The tool list is the parent's, byte for byte (that is what lets the prefix hit its cache);
-                // a brief answers, it does not change anything, so these two are refused by result.
-                Some(ToolOutcome::error(format!(
-                    "refused: this is a brief, a read-only side question on a snapshot; `{name}` is not available here. Answer from what you can read with bash"
-                )))
             } else if name == "compact" {
                 let focus = call
                     .args
@@ -338,7 +332,7 @@ impl Session {
             }
             // The TUI renders its own line from the call-settled log event; only the
             // headless path prints here, so the painter is the only writer.
-            if !self.out.json && !self.out.tui {
+            if self.out.json.is_none() && !self.out.tui {
                 let line = format!(
                     "→ {} {} · {} · {} B · {:.1}s",
                     call.name,
@@ -448,7 +442,9 @@ impl Session {
         loop {
             if let Some(slot) = governor.try_acquire() {
                 if announced {
-                    self.emit(crate::tui::View::Live(crate::tui::Live::RetryingDone));
+                    self.emit(crate::core::ui::View::Live(
+                        crate::core::ui::Live::RetryingDone,
+                    ));
                 }
                 return Ok(SlotWait::Taken(Some(slot)));
             }
@@ -456,21 +452,25 @@ impl Session {
                 announced = true;
                 let line = format!("waiting for a provider slot ({})", governor.slots());
                 self.ui_note(format!("» {line} …"));
-                self.emit(crate::tui::View::Live(crate::tui::Live::Retrying {
-                    line,
-                    until: Instant::now() + Duration::from_secs(86_400),
-                    // A slot wait is not a provider retry: no status, no attempt,
-                    // so the state row keeps saying what it was doing.
-                    status: None,
-                    attempt: 0,
-                }));
+                self.emit(crate::core::ui::View::Live(
+                    crate::core::ui::Live::Retrying {
+                        line,
+                        until: Instant::now() + Duration::from_secs(86_400),
+                        // A slot wait is not a provider retry: no status, no attempt,
+                        // so the state row keeps saying what it was doing.
+                        status: None,
+                        attempt: 0,
+                    },
+                ));
             }
             match self.wait_for(rx, SLOT_POLL, inbox_open).await? {
                 // The slot poll is a poll: a verb that ends the *wait* just means "look again", and the next
                 // look takes the slot if it is free. The verb itself was already applied or queued.
                 Waited::Timeout | Waited::Retry => {}
                 Waited::End(end) => {
-                    self.emit(crate::tui::View::Live(crate::tui::Live::RetryingDone));
+                    self.emit(crate::core::ui::View::Live(
+                        crate::core::ui::Live::RetryingDone,
+                    ));
                     return Ok(SlotWait::Interrupted(*end));
                 }
             }
@@ -482,15 +482,17 @@ impl Session {
     pub(crate) fn show_wait(&mut self, status: Option<u16>, wait: Duration, attempt: u32) {
         let line = crate::provider::retry::wait_line(status, wait, attempt);
         self.ui_note(format!("» {line}"));
-        if !self.out.json && !self.out.tui {
+        if self.out.json.is_none() && !self.out.tui {
             eprintln!("kelir: {line}");
         }
-        self.emit(crate::tui::View::Live(crate::tui::Live::Retrying {
-            line,
-            until: Instant::now() + wait,
-            status,
-            attempt,
-        }));
+        self.emit(crate::core::ui::View::Live(
+            crate::core::ui::Live::Retrying {
+                line,
+                until: Instant::now() + wait,
+                status,
+                attempt,
+            },
+        ));
     }
 }
 

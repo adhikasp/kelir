@@ -1,11 +1,11 @@
-# Children: `kelir run --child`, `kelir brief`, `kelir ls`, `kelir kill`
+# Children: `kelir run --child`, `kelir ls`, `kelir kill`
 
 **Summary:** how an agent starts, watches, asks and stops other kelir sessions from
-`bash`: foreground and background children, the caps, the registry, `brief`, and
+`bash`: foreground and background children, the caps, the registry, and
 what the tree looks like in the logs.
 **Read this when:** you are delegating work, reading `call_started{kind:"child"}` / `call_settled{kind:"child"}`,
 wondering why a start was refused (exit 3), or checking what a killed parent leaves
-behind (`src/child.rs`, `src/childcli.rs`, `src/session/children.rs`).
+behind (`src/features/children/mod.rs`, `src/cli/children.rs`, `src/core/features/children.rs`).
 
 There is no spawn tool: the native tools stay `bash`, `edit` and `compact`. A child
 is a kelir process the **session** starts on behalf of a `bash` call, with its own
@@ -15,7 +15,6 @@ session directory, its own log and its own provider cache.
 
 ```text
 kelir run --child "<task>" [--background] [--model M] [--provider P] [--cwd DIR]
-kelir brief "<question>"
 kelir ls [--json] [--all]
 kelir kill <session>          # a descendant, and everything below it
 kelir kill --tree             # every descendant of this session
@@ -49,7 +48,7 @@ The **root session** holds the registry and decides, in one step, so two starts 
 for the last slot cannot both win. A settled child frees its slot at once; a child whose
 process is gone (crashed, killed from outside) is settled at once by the process that started it (`error`, or `killed` when it was
 signalled); only a child nobody reports on is reaped by liveness, after a 5 s grace and the
-root's once-a-second tick. Either way it frees its slot. A `brief` takes a slot while it runs.
+root's once-a-second tick. Either way it frees its slot.
 `kelir ls` shows the cache-hit ratio per session.
 
 ## The tree
@@ -64,13 +63,12 @@ what is below them; `--all` for everything), one line per session:
 ```text
 ses_…  running  d0 session m  cache 61%  fix the failing tests
   ses_…  done     d1 child   m  cache 40%  read the logs and say why it fails
-  ses_…  running  d1 brief   m  cache 98%  does the config reload on SIGHUP?
 ```
 
-`--json` prints the same as a nested array (`id`, `parent`, `depth`, `kind`, `state`,
+`--json` prints the same as a nested array (`id`, `parent`, `depth`, `kind`, `state`, `outcome`,
 `provider`, `model`, `cache_hit_ratio`, `task`, `children`).
-`state` is the session's own while it runs and the registry's word (`done`, `killed`,
-`lost`, …) afterwards. `kelir ctl <root> status` lists the live registry
+`state` is `running`, `idle`, `ended` or `crashed` (`state.md`), and `outcome` says how a session came
+out (`done`, `killed`, `lost`, …); the text shows the outcome instead of `ended`. `kelir ctl <root> status` lists the live registry
 (`child_list`: session, depth, kind, state, pid).
 
 `kelir kill <session>` stops a **descendant** of the session the call runs in and
@@ -78,22 +76,6 @@ everything below it; a session never kills itself, a parent or a sibling (exit 1
 `refused`). From a terminal, `kelir kill <session>` asks the tree's root with its token
 file, like `kelir ctl`. The pid that is signalled is the one the registry recorded when
 the child started, checked against its start time; a caller never names a pid.
-
-## `brief`
-
-`kelir brief "<question>"` (or `kelir ctl <session> brief "<question>"`) asks a side
-question on a **by-value snapshot** of the session: the log up to the last settled tool
-batch, copied into a new session whose `session_started` names it a child. The request
-it sends is the parent's last request plus one user message — same system prompt, same
-tool list, same messages, and the **parent's session id as the provider cache key** — so
-the prefix hits the parent's cache. `edit` and `compact` are refused by result
-(`refused: this is a brief…`), and so are `kelir run --child` and `kelir brief` (a side question
-starts no work; exit 3); `bash` works. In `kelir ls` it is kind `brief` with its own question
-as the task, and its tokens count only what it added after the snapshot (the copied prefix is
-the parent's, counted there). The parent's history is untouched: its log
-gains only the `call_started`/`call_settled` pair with `kind: "child"`, and the answer is the command's
-stdout. The tool call that runs `kelir brief` is itself not in the snapshot (its result
-does not exist yet).
 
 ## Processes
 

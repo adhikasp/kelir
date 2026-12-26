@@ -2,6 +2,13 @@
 //! Deduped text and process helpers.
 
 pub(crate) mod bounds;
+pub(crate) mod lines;
+
+pub fn now_ts() -> String {
+    time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_else(|_| "1970-01-01T00:00:00Z".to_string())
+}
 
 /// FNV-1a, 64 bit, rendered as 16 lowercase hex characters.
 pub fn fnv1a64_hex(bytes: &[u8]) -> String {

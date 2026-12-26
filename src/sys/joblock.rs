@@ -1,6 +1,5 @@
 //! Single-flight: one lock per job (`jobs/<name>/lock`).
-//! The design is `scripts/gate-lock.sh`'s, in Rust, with the lessons of
-//! `docs/reviews/buildinfra-review.md` built in:
+//! The design is `scripts/gate-lock.sh`'s, in Rust:
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -147,7 +146,7 @@ fn token() -> String {
 /// One attempt to take the lock at `path`; never waits (beyond the 150 ms
 /// second look that a takeover needs).
 pub fn try_acquire(path: &Path, cmd: &str) -> io::Result<Outcome> {
-    try_acquire_with(path, cmd, &crate::features::children::process_alive)
+    try_acquire_with(path, cmd, &crate::sys::proc::process_alive)
 }
 
 /// [`try_acquire`] with the liveness probe injected, for the tests.
@@ -163,9 +162,9 @@ pub fn try_acquire_with(
     let mine = Record {
         token: token(),
         pid,
-        start: crate::features::children::start_ms(pid),
+        start: crate::sys::proc::start_ms(pid),
         cmd: cmd.chars().take(300).collect(),
-        started: crate::log::event::now_ts(),
+        started: crate::util::now_ts(),
     };
     let bytes = serde_json::to_vec(&mine).map_err(io::Error::other)?;
     // Taking over costs at most a few rounds; a lock that changes hands every
@@ -387,7 +386,7 @@ mod tests {
         let other = Record {
             token: "old".into(),
             pid: std::process::id(),
-            start: crate::features::children::start_ms(std::process::id())
+            start: crate::sys::proc::start_ms(std::process::id())
                 .map(|ms| ms.saturating_sub(86_400_000)),
             cmd: "previous run".into(),
             started: "yesterday".into(),
@@ -400,7 +399,7 @@ mod tests {
             .unwrap()
             .set_modified(old)
             .unwrap();
-        if crate::features::children::start_ms(std::process::id()).is_none() {
+        if crate::sys::proc::start_ms(std::process::id()).is_none() {
             return; // the platform cannot tell start times apart
         }
         let _guard = held(try_acquire(&path, "x"));

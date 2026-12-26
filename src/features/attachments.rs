@@ -329,42 +329,7 @@ pub fn chip_label(seq: u32) -> String {
 
 /// Restore saved image chips for readers. Leave ordinary bracketed prose alone.
 pub fn display_prompt(text: &str) -> String {
-    replace_pointers(text, chip_label)
-}
-
-/// Keep the question in the title even when a pasted image fills the first line.
-pub fn prompt_subject(text: &str) -> String {
-    let subject = replace_pointers(text, |_| " ".into());
-    if subject.trim().is_empty() && !text.trim().is_empty() {
-        "Image".into()
-    } else {
-        subject
-    }
-}
-
-fn replace_pointers(text: &str, label: impl Fn(u32) -> String) -> String {
-    const PREFIX: &str = "[image: attachments/";
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some((before, after)) = rest.split_once(PREFIX) {
-        out.push_str(before);
-        let end = after.find(['[', ']', '\n']).unwrap_or(after.len());
-        let (body, suffix) = after.split_at(end);
-        if let Some(tail) = suffix.strip_prefix(']')
-            && let Some((number, file)) = body.split_once('-')
-            && let Ok(seq) = number.parse::<u32>()
-            && !file.is_empty()
-        {
-            out.push_str(&label(seq));
-            rest = tail;
-        } else {
-            out.push_str(PREFIX);
-            out.push_str(body);
-            rest = suffix;
-        }
-    }
-    out.push_str(rest);
-    out
+    crate::log::event::pointers::replace_pointers(text, chip_label)
 }
 
 pub fn bytes_label(bytes: u64) -> String {
@@ -686,15 +651,13 @@ fn run_bounded(program: &str, args: &[&str]) -> Option<Vec<u8>> {
     // The reader prints an image, never a credential: the scrubbed allow-list, plus the display
     // it has to reach (a clipboard read with no `DISPLAY` finds no clipboard).
     let spec = crate::sys::runner::Spec {
-        env: crate::sys::runner::Env::Scrubbed {
-            extra: crate::sys::runner::display_env(),
-        },
+        env: crate::sys::runner::display_env(),
         timeout: Some(CLIPBOARD_TIMEOUT),
         // Exactly the size a paste may weigh: one byte more and the read is refused, not stored.
         output_cap: MAX_BYTES as usize,
         ..crate::sys::runner::Spec::new(program, args.iter().map(ToString::to_string))
     };
-    let finished = crate::sys::runner::run_blocking(&spec).ok()?;
+    let finished = crate::sys::runner::run_blocking(spec).ok()?;
     let ok = finished.status.is_some_and(|status| status.success());
     (ok && !finished.stdout_over && !finished.stdout.is_empty()).then_some(finished.stdout)
 }

@@ -101,8 +101,10 @@ fn reference_mentions_everything() {
     for name in crate::core::verbs::Verb::NAMES {
         check("verbs", name, "verb");
     }
-    for name in crate::config::KEYS {
-        check("config", name, "config key");
+    for (table, keys) in crate::config::TABLES {
+        for name in *keys {
+            check("config", name, &format!("config key of [{table}]"));
+        }
     }
     for name in crate::log::event::EventBody::NAMES {
         check("events", name, "event");
@@ -200,22 +202,26 @@ fn search_prints_topic_and_line_numbers_best_topic_first() {
 #[test]
 fn the_embedded_reference_fits_its_size_budget() {
     let total: usize = TOPICS.iter().map(|entry| entry.body.len()).sum();
-    // Still a ceiling, not a formality: the reference ships inside every binary,
-    // so growth needs a deliberate edit here. 148 KB since the mid-turn
-    // steering paragraph in `channels.md` put the 19 topics at 147,833 bytes
-    // (2026-11-29), 377 over the old 144 KB. 152 KB since the Decisions-call
-    // timebox section in `gates.md` (2026-12-01) took them to 152,946. 156 KB since the
-    // request-body-too-big section in `troubleshooting.md` (2026-12-02) took them to 155,655. 157 KB
-    // since the `send_reasoning` row in `config.md` (2026-12-13) took them to 159,866.
-    // 158 KB included the provider-reported cost fields (2026-12-14). 160 KB since
-    // the compact handoff params and the `kelir models` CLI (2026-12-14). 166 KB since
-    // the `kelir peer ls|send` CLI (2026-12-16). 167 KB since the `--model`/`--provider`
-    // rows and the start-flags paragraph (2026-12-18) took them to 170,791.
-    // 168 KB since the `ls-summary.json` rows (2026-12-20). 169 KB since the
-    // `[compaction] background_at` row and the `background` compaction kind (2026-12-20)
-    // took them to 172,197. 172 KB since `kelir replay` and the `tok`/`ctx` fields (2026-12-24)
-    // took them to 175,228.
+    // Still a ceiling, not a formality: the reference ships inside every binary, so growth needs a
+    // deliberate edit here.
     assert!(total <= 172 * 1024, "the reference is {total} bytes");
+}
+
+/// The reference points into the source by path, and a moved file must take its mentions along.
+#[test]
+fn every_source_path_the_reference_names_exists() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let is_path = |ch: char| ch.is_ascii_alphanumeric() || "_-./".contains(ch);
+    let mut missing = Vec::new();
+    for entry in TOPICS {
+        for word in entry.body.split(|ch: char| !is_path(ch)) {
+            let path = word.trim_end_matches('.');
+            if path.starts_with("src/") && path.ends_with(".rs") && !root.join(path).is_file() {
+                missing.push(format!("{}: {path}", entry.name));
+            }
+        }
+    }
+    assert!(missing.is_empty(), "{missing:#?}");
 }
 
 // ------------------------------------------------------------- the base prompt
@@ -241,7 +247,7 @@ fn the_builtin_skill_is_a_valid_agent_skill_that_points_at_the_reference() {
     let skill = crate::features::sources::parse_skill(SKILL).expect("the builtin skill parses");
     assert_eq!(skill.name, crate::features::sources::BUILTIN_SKILL_NAME);
     // The description is the "when": it has to say what the skill is for, and
-    // name the surface, because it is all a pushed hint would show.
+    // name the surface, because it is all a listing shows.
     let description = skill.description.to_ascii_lowercase();
     for word in ["operate", "configure", "kelir"] {
         assert!(
@@ -296,7 +302,6 @@ fn the_delegation_and_herdr_skills_are_valid_short_and_say_what_they_must() {
             &[
                 "kelir run --child",
                 "--background",
-                "kelir brief",
                 "kelir ls",
                 "kelir kill",
                 "kelir docs children",
@@ -382,7 +387,7 @@ fn commands_in(text: &str) -> Vec<(String, Vec<String>, Vec<String>)> {
 #[test]
 fn builtin_skills_name_only_subcommands_and_flags_kelir_help_lists() {
     use clap::CommandFactory as _;
-    let root = crate::main_cli::Cli::command();
+    let root = crate::cli::args::Cli::command();
     let mut checked = 0;
     for (name, text) in crate::features::sources::BUILTIN_SKILLS {
         for (line, path, flags) in commands_in(text) {
@@ -438,14 +443,14 @@ and `kelir run --warp`
 ",
     );
     assert_eq!(found.len(), 3);
-    let root = crate::main_cli::Cli::command();
-    // The real ones resolve (the merge of children made `--child` and `brief` real)...
+    let root = crate::cli::args::Cli::command();
+    // The real ones resolve ...
     let run = root.find_subcommand("run").unwrap();
     assert!(
         run.get_arguments()
             .any(|arg| arg.get_long() == Some("child"))
     );
-    assert!(root.get_subcommands().any(|sub| sub.get_name() == "brief"));
+    assert!(root.get_subcommands().any(|sub| sub.get_name() == "kill"));
     // ...and invented ones do not, which is what the skill test trips over.
     assert_eq!(found[1].1, vec!["frobnicate".to_string()]);
     assert!(

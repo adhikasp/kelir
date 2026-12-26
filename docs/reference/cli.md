@@ -1,10 +1,10 @@
 # CLI (subcommands and flags)
 
 **Summary:** `kelir` with no subcommand is the interactive session; `run`,
-`ctl`, `peer`, `view`, `bg`, `ls`, `doctor`, `models` and `docs` are the others. The
+`ctl`, `view`, `bg`, `ls`, `doctor`, `models` and `docs` are the others. The
 agent reaches the CLIs below through `bash`, so none of them costs tool-schema
 text.
-**Read this when:** scripting kelir, or adding a subcommand (`src/cli.rs`,
+**Read this when:** scripting kelir, or adding a subcommand (`src/cli/args.rs`,
 `src/main.rs`).
 
 Every command takes clap's own `--help`, which is the same table one screen
@@ -27,15 +27,14 @@ Run one task to completion. `--ask` prints only the final text; `--resume
 log as NDJSON on stdout; `--keep` stays alive between turns (accepting
 `say`/`later`/`end`).
 
+A reader of `--json` that is slow or paused never holds the session up: what it has not
+taken yet waits in memory. A run that finishes by itself then waits for its reader. One that
+was stopped, ended or interrupted leaves once the reader has taken nothing for 3 seconds;
+the session's log has every event either way.
+
 ## `kelir ctl <SESSION> <VERB> [ARGS]`
 
 Send one verb to a running session (see `docs/reference/verbs.md`).
-
-## `kelir peer ls|send`
-
-Find running sessions on this machine and message one. `ls` lists every live
-session (id, state, kind, task, cwd, name, Herdr pane, `*` marking this one);
-`send` delivers a `say` naming the sender and the reply command.
 
 ## `kelir view <PATH>`
 
@@ -91,25 +90,6 @@ with a note. Filters: `--provider` narrows to one provider (repeatable),
 `--vision` and `--tools` keep models the provider says accept images or tools.
 Exit 0 when at least one selected provider answered (all selected when
 `--provider` was given), 1 when none did, 2 on a bad provider or config.
-
-## `kelir replay [SESSION]... [--policy POLICY]... [--autonomous] [--min-steps N] [--json]`
-
-What recorded sessions would have cost under other context policies: the same
-steps, with the context collapsed at other moments. It reads `events.jsonl`
-only. A policy is `none`, or `KIND:SIZE` with options after commas:
-
-- `compact:150k`: summarize everything after the first request when the context reaches 150k;
-  `compact-every:40k`: the same each time 40k tokens arrived.
-- `collapse:25k`: each time 25k arrived, replace only those with a note, so all before stays cached.
-- `write:8k`: collapse like that after a successful `edit`, once 8k arrived.
-- `note=1k` (what a checkpoint writes; 5k for `compact…`), `reread=25%` (the share
-  read again afterwards), `uncached` (the checkpoint's request misses the cache).
-
-`recorded` is what the sessions really used, at the prices given; the changes compare with
-`none`, which never compacts. The model: the cache never misses, the agent makes the
-same calls under every policy, reading again costs tokens but no steps, and a worse
-answer costs nothing. Files written through `bash` do not count as writes.
-Exit 0 replayed, 1 no session with a measured step, 2 usage.
 
 ## `kelir docs [TOPIC] [--list] [--search <words>]`
 
@@ -181,7 +161,7 @@ Send a verb to a running session and print its answer
 | flag | takes | what it does |
 |---|---|---|
 | `<SESSION>` | `<SESSION>` | Session id, a unique prefix, or `latest` (the newest session only; an error if it is not running) |
-| `<VERB>` | `<VERB>` | The verb: say, later, stop, model, tools, compact, skills, view, observe, cancel, status, brief, end |
+| `<VERB>` | `<VERB>` | The verb: say, later, stop, model, tools, compact, skills, view, cancel, status, end |
 | `<ARGS>` | `<ARGS>` | Text for `say`/`later`/`stop`, or one JSON object with the verb's args |
 | `--now` | nothing | `say --now`: stop the running tool calls first |
 | `--call` | `<CALL>` | `stop --call <id>`: stop one running call; the turn continues |
@@ -193,28 +173,6 @@ Send a verb to a running session and print its answer
 | `--name` | `<NAME>` | `skills --name <name>`: the source's name (default: the path's) |
 | `--kind` | `<KIND>` | `skills --kind <skill\|instruction>` (default `skill`) |
 | `--json` | nothing | `status --json`: print the answer as one JSON line instead of text |
-
-### `kelir peer`
-
-`kelir peer ls [--json]` and `kelir peer send <SESSION> <TEXT>...`: coordinate
-with another live kelir session (a sibling, a parent, a child, or an unrelated
-session on the same machine).
-
-- `ls` lists live sessions newest first: id, state, kind, task, cwd, the session
-  `name` when it has one, and the Herdr pane (`pane=address(name)` when `hc` is
-  on PATH). `--json` prints one array; the row for the calling session has
-  `"me": true` (the caller is `KELIR_PARENT`, else `KELIR_ROOT`, else the
-  session dir's basename).
-- `send <SESSION> <TEXT>` sends a `say` whose text is
-  `[peer message from <id>] ... reply with: kelir peer send <id> "<reply>"`
-  and whose log `from` is `peer:<id>` (`peer` outside a session, unattributed).
-  The target may be a session id, a unique prefix, `latest`, a name from the
-  names registry, or a Herdr pane address/terminal name. Sending to itself is
-  refused; missing text is a usage error (exit 2).
-
-Exit codes: `0` the session accepted the message, `1` no such live session or
-the verb was refused, `2` usage. A session's stdout being a terminal is what
-lets it record its Herdr pane in `<session dir>/pane`.
 
 ### `kelir view`
 
@@ -231,16 +189,6 @@ Background jobs: run, ls, out, wait, cancel
 | flag | takes | what it does |
 |---|---|---|
 
-### `kelir observe`
-
-Print exactly what the model will see on its next request
-
-| flag | takes | what it does |
-|---|---|---|
-| `<SESSION>` | `<SESSION>` | Session id, a unique prefix, or `latest` |
-| `--raw` | nothing | Print only the exact JSON request body that would be sent |
-| `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
-
 ### `kelir mcp`
 
 MCP servers as a CLI: `ls`, `<server> ls`, `<server> <tool> [k=v …]`
@@ -248,14 +196,6 @@ MCP servers as a CLI: `ls`, `<server> ls`, `<server> <tool> [k=v …]`
 | flag | takes | what it does |
 |---|---|---|
 | `<WORDS>` | `<WORDS>` | `ls`, `<server> ls`, or `<server> <tool>` and their flags |
-
-### `kelir brief`
-
-Ask a side question on a snapshot of this session (`brief "<question>"`)
-
-| flag | takes | what it does |
-|---|---|---|
-| `<QUESTION>` | `<QUESTION>` | The question. Read from stdin when omitted |
 
 ### `kelir ls`
 
@@ -286,6 +226,15 @@ Give a session's name to another name; arguments `<OLD> <NEW>`.
 ### `kelir ls forget`
 
 Drop a name; the session and its log stay. Argument `<NAME>`.
+
+### `kelir state`
+
+What sessions are doing now, one JSON line each (`state.md`); arguments `[SESSION…]`
+
+| flag | takes | what it does |
+|---|---|---|
+| `--all` | nothing | Sessions that are over too |
+| `--follow` | nothing | Stay, and print a session again whenever its state changes |
 
 ### `kelir kill`
 
@@ -350,21 +299,6 @@ List every model the configured providers offer, with pricing, context and tool/
 | `--json` | nothing | Machine-readable output grouped by provider |
 | `--config` | `<CONFIG>` | Config file to use instead of the machine/project search |
 
-### `kelir replay`
-
-What recorded sessions would have cost under other context policies
-
-| flag | takes | what it does |
-|---|---|---|
-| `[SESSION]…` | `<SESSION>` | Session ids, prefixes, `latest`, or paths to an `events.jsonl` (default: every session) |
-| `--policy` | `<POLICY>` | A policy to run (repeatable); without it, a standard set |
-| `--autonomous` | nothing | Only sessions that got one prompt and no later message from a person or another session |
-| `--min-steps` | `<N>` | Only sessions with at least this many measured steps (default 1) |
-| `--price-in` | `<USD>` | USD per million uncached prompt tokens (default 0.15) |
-| `--price-cached` | `<USD>` | USD per million cached prompt tokens (default 0.003) |
-| `--price-out` | `<USD>` | USD per million output tokens (default 0.60) |
-| `--json` | nothing | One JSON object instead of the table |
-
 ### `kelir docs`
 
 Read kelir's own reference (config, CLI, verbs, files, …)
@@ -379,7 +313,7 @@ Read kelir's own reference (config, CLI, verbs, files, …)
 
 ## `kelir mcp …`
 
-MCP servers as a CLI. clap only collects the words; `src/mcp/args.rs` parses
+MCP servers as a CLI. clap only collects the words; `src/features/mcp/args.rs` parses
 them, because after `kelir mcp <server> <tool>` the flags belong to the call
 (`--json` means "the arguments, as a JSON object" there and "machine-readable"
 after `kelir mcp ls`).

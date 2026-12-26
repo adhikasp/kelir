@@ -61,83 +61,6 @@ struct GroupState {
     job: Mutex<Option<win::Job>>,
 }
 
-/// A synchronous child's grouping (credential helpers): Unix process group, Windows job object.
-pub struct StdGroup {
-    pid: std::sync::atomic::AtomicU32,
-    #[cfg(windows)]
-    job: Option<win::Job>,
-}
-
-impl StdGroup {
-    pub fn new() -> Result<Self, String> {
-        #[cfg(windows)]
-        {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static NEXT: AtomicU64 = AtomicU64::new(0);
-            let n = NEXT.fetch_add(1, Ordering::SeqCst);
-            let name = format!("kelir-helper-{}-{n}", std::process::id());
-            let job = win::Job::create_named(&name, true)
-                .ok_or_else(|| "cannot create a job object".to_string())?;
-            Ok(Self {
-                pid: std::sync::atomic::AtomicU32::new(0),
-                job: Some(job),
-            })
-        }
-        #[cfg(not(windows))]
-        Ok(Self {
-            pid: std::sync::atomic::AtomicU32::new(0),
-        })
-    }
-
-    pub fn configure(&self, command: &mut std::process::Command) {
-        #[cfg(unix)]
-        super::ctty::detach(command);
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt as _;
-            let mut flags = win::CREATE_NO_WINDOW | win::CREATE_NEW_PROCESS_GROUP;
-            if !win::has_console() {
-                flags |= win::CREATE_NO_WINDOW;
-            }
-            command.creation_flags(flags);
-        }
-        #[cfg(not(any(unix, windows)))]
-        let _ = command;
-    }
-
-    pub fn spawned(&self, pid: u32) {
-        self.pid.store(pid, std::sync::atomic::Ordering::SeqCst);
-        #[cfg(windows)]
-        if let Some(job) = &self.job
-            && let Err(_error) = job.assign(pid)
-        {
-            win::terminate(pid);
-        }
-        #[cfg(not(windows))]
-        let _ = pid;
-    }
-
-    pub fn kill(&self) {
-        #[cfg(unix)]
-        let pid = self.pid.load(std::sync::atomic::Ordering::SeqCst);
-        #[cfg(unix)]
-        {
-            // Safe: the child leads the group this runner created. Never group 0.
-            if pid != 0 {
-                unsafe {
-                    libc::killpg(pid as libc::pid_t, libc::SIGKILL);
-                }
-            }
-        }
-        #[cfg(windows)]
-        if let Some(job) = &self.job {
-            job.terminate_job();
-        }
-        #[cfg(not(any(unix, windows)))]
-        let _ = pid;
-    }
-}
-
 impl ProcessGroup {
     pub fn new() -> Self {
         Self {
@@ -501,7 +424,7 @@ pub fn is_same_process(pid: u32, started_ms: Option<u64>) -> bool {
         return false;
     }
     match started_ms {
-        Some(was) => match crate::features::children::start_ms(pid) {
+        Some(was) => match crate::sys::proc::start_ms(pid) {
             Some(now) => was.abs_diff(now) <= 2_000,
             None => false,
         },
@@ -546,7 +469,7 @@ pub fn wait_gone(pid: u32, started_ms: Option<u64>, grace: std::time::Duration) 
             == Some('Z');
         #[cfg(not(target_os = "linux"))]
         let zombie = false;
-        if zombie || !crate::features::children::process_alive(pid, started_ms) {
+        if zombie || !crate::sys::proc::process_alive(pid, started_ms) {
             return true;
         }
         if std::time::Instant::now() >= deadline {
@@ -563,7 +486,7 @@ pub fn wait_gone(pid: u32, started_ms: Option<u64>, grace: std::time::Duration) 
 /// Windows the OS's own tree walk (or the call's Job Object) is used.
 /// Returns whether the root was actually gone after the grace period.
 pub fn kill_tree(pid: u32, started_ms: Option<u64>) -> bool {
-    if !crate::features::children::process_alive(pid, started_ms) {
+    if !crate::sys::proc::process_alive(pid, started_ms) {
         return false;
     }
     #[cfg(target_os = "linux")]
@@ -648,11 +571,11 @@ fn tree_descendants(pid: u32) -> Vec<(u32, Option<u64>)> {
             children
                 .entry(parent)
                 .or_default()
-                .push((child, crate::features::children::start_ms(child)));
+                .push((child, crate::sys::proc::start_ms(child)));
         }
     }
     let me = std::process::id();
-    let mut order = vec![(pid, crate::features::children::start_ms(pid))];
+    let mut order = vec![(pid, crate::sys::proc::start_ms(pid))];
     let mut seen = std::collections::HashSet::from([pid]);
     let mut at = 0;
     while at < order.len() {

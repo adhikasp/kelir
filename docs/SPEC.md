@@ -16,10 +16,10 @@ core.
 `config.toml` is the only config file: the machine layer, then the nearest project
 `.kelir/config.toml`, with the project winning per key. Keys are grouped by feature
 (`[compaction]`, `[retry]`, `[children]`, `[channel]`, `[notify]`, `[mcp.servers.<name>]`,
-`[providers.<name>]`). Every typed table has `deny_unknown_fields`; an unread key is an
-ordinary unknown-key error, and there is no compatibility reader for another format.
-`[notify]` is the one exception: its dynamic hook names are validated by the reader
-with the same ordinary error wording.
+`[providers.<name>]`). A key nothing reads is
+ignored with a warning naming the key and its file, never its value: a typo or a leftover from
+an older version must not stop every session on the machine. The warning goes to stderr, to the
+log of a new session and to `kelir doctor`. A known key with a bad value is still an error.
 MCP servers live in `[mcp.servers.<name>]`, and test-only environment switches use
 one `KELIR_TEST_*` prefix. See `docs/reference/config.md` and `docs/reference/env.md`.
 
@@ -106,8 +106,8 @@ A session owns one directory:
 - **A bg job that finishes while its session is not running** is only recorded: its shim writes
   `calls/<id>/<id>.status`, and the next `run --resume` folds it into the log as a `call_settled` with `kind: "bg"`. Nothing wakes a
   stopped session.
-- **Children are separate OS processes** the model starts from `bash` (`kelir run --child`,
-  `kelir brief`; there is no spawn tool), each owning its own session dir. They live inside the parent's process group (Unix) or Job Object (Windows), so
+- **Children are separate OS processes** the model starts from `bash` (`kelir run --child`;
+  there is no spawn tool), each owning its own session dir. They live inside the parent's process group (Unix) or Job Object (Windows), so
   killing the parent leaves no orphans.
 
 ### Who may drive a session
@@ -161,7 +161,7 @@ so a check against same-user code cannot hold.
 | `compact` | compacts this session's context (see *Compaction*); takes an optional `focus`, and optional `provider` + `model` to hand the rest of the session to that provider/model after the summary lands |
 
 Everything else is a CLI the model reaches through `bash`, so it costs no tool schema:
-`kelir mcp …` (MCP servers), `kelir bg …` (background jobs), `kelir ls` (sessions and children),
+`kelir mcp …` (MCP servers), `kelir bg …` (background jobs), `kelir ls` (sessions and children), `kelir state` (what each is doing, for programs),
 `kelir models` (the models each provider serves, with filters, for picking a handoff target),
 `kelir doctor` (which provider is wired to which key source — never the key; see *Providers*).
 
@@ -185,8 +185,6 @@ every one of them carries the session's token (*Who may drive a session*, above)
 | `tools` | disable/enable a native tool or an MCP server; the tool list sent to the provider never changes, a disabled tool's call returns `disabled by user` | next step |
 | `skills` | add/replace a skill or an instruction source; arrives as a message | next boundary |
 | `compact` | same as the tool; `/compact [focus]` in the TUI | next boundary |
-| `brief` | side question as a child on a by-value snapshot; the session's history is untouched | async |
-| `observe` | print exactly what the model will see next: system, tools, messages, token count, sources, hint, cache hit ratio | read-only |
 | `recall` | ranked search over past sessions via a derived FTS5 index; built only when `rg` stops being enough ( §C) | read-only, later |
 
 There is no approval verb and no `ask`: kelir never waits on a human. There is no `rewind`
@@ -203,8 +201,7 @@ are never inline: the event holds the path.
 
 Every event that adds to the context also carries `tok`, its estimated tokens (four bytes each), and
 every event with usage carries `ctx`, the context's size in prompt tokens at that point. Both are
-optional: a log without them is still format 1. `kelir replay` reads them to price other context
-policies.
+optional: a log without them is still format 1.
 
 There are 16 event types; calls of every kind share `call_started`/`call_settled` (`kind`: `tool`, `mcp`,
 `bg`, `child`), usage from a request with no assistant event is `step_usage`, and
@@ -214,7 +211,7 @@ diagnostic notes are `note`.
 |---|---|---|
 | `session_started` | `format: 1`, `id`, `parent?`, `depth`, `cwd`, `os`, `kelir_version`, `provider`, `model`, `system` (rendered text + hash), `sources[]` (name, path, hash), `tools[]`, `reasoning_effort?`, `key_origin?` | the frozen request prefix is recorded here. `key_origin` names the key's *source* (`env OPENROUTER_API_KEY`, `key_cmd getkey`, `opencode auth export opencode`), never the key |
 | `user` | `text`, `from` (`tui`, `ctl`, `channel`, `job`, `gate`), `delivery` (`now`, `next`, `later`), `attachments[]` | a human message; also what compaction pins |
-| `source` | `kind` (`hint`, `skill`, `instruction`, `memory`, `attachment`, `channel`), `name`, `text` or `path` | context that arrived after the start; rendered as a message at the tail |
+| `source` | `kind` (`skill`, `instruction`, `memory`, `attachment`, `channel`), `name`, `text` or `path` | context that arrived after the start; rendered as a message at the tail |
 | `step_started` | `step`, `provider`, `model`, `request_hash` | one per provider request |
 | `assistant` | `step`, `text`, `reasoning?`, `tool_calls[]` (`id`, `name`, `args`), `finish_reason`, `usage?` | the model's answer; `usage` carries the final stream chunk's token counts and optional provider-reported `cost_usd` |
 | `step_usage` | `step`, `prompt_tokens`, `completion_tokens`, `cached_tokens`, `cache_write_tokens`, `cost_usd?`, `allowance?`, `kind?` | a provider request with no assistant event (compaction, gate scoring) |
@@ -255,7 +252,7 @@ The request is built so its prefix only ever grows:
    `session_started` and frozen (the date goes in, never the time). A source file edited on disk
    mid-session arrives as a `source` message, not as a system rewrite.
 2. **Tools** = the three native tools (`bash`, `edit`, `compact`), the same list for the whole
-   session (and for `brief`, which refuses `edit`/`compact` by result rather than by a different list).
+   session.
 3. **Messages** = append-only. Hints, `skills` changes, memory, attachments, bg and child
    completions, channel envelopes and gate notes are new messages at the tail, never edits to
    earlier ones. Parallel results go in call order.
@@ -273,10 +270,9 @@ Per provider (OpenRouter's caching page read 2026-11-18):
   Gemini 2.5+ cache automatically; for Anthropic (and Qwen) models kelir sends the top-level
   `cache_control: {"type": "ephemeral"}`, which moves the breakpoint forward as the conversation
   grows, with `ttl: "1h"` configurable.
-- **Children** get their own session id and cache; `brief` reuses its parent's id, so its
-  snapshot prefix hits the parent's cache.
+- **Children** get their own session id and cache.
 - **Measured, not assumed:** every `assistant.usage` and `step_usage` record `cached_tokens` and `cache_write_tokens`
-  (`usage.prompt_tokens_details`); `observe` and `kelir ls` show the hit ratio. Provider-reported
+  (`usage.prompt_tokens_details`); `kelir ls` shows the hit ratio. Provider-reported
   `usage.cost` is recorded as `cost_usd` and included in status totals when present; missing costs
   remain unknown. Anthropic does not
   cache under 512–4,096 tokens (by model), so the first steps of a tiny session missing is
@@ -336,7 +332,7 @@ for the session and serves the CLI over `KELIR_SOCK` (exported to every bash chi
 session, `kelir mcp` spawns the server one-shot. Each call is a `call_started`/`call_settled`
 pair with `kind: "mcp"`, and gates see it as tool `mcp:<server>.<tool>`. Channel servers (`tg-bridge`) are connected
 from the start because inbound messages arrive on that connection. Servers are configured in
-`config.toml`, each with an optional `description` for the hint.
+`config.toml`, each with an optional `description`.
 
 ## Channel mode (M10)
 
@@ -371,12 +367,8 @@ backlog and reply/fallback counts. See `docs/reference/channels.md`.
   somewhere to put a throwaway script: the working tree is what it was asked to change.
 - **Skills** use the [Agent Skills](https://agentskills.io/specification) format; the
   `description` is the "when". **Pull:** the model reads a skill with bash; the base prompt names
-  the skills directories and `kelir mcp ls`, and carries no listing. **Pushed hint:** the built-in
-  `hint` gate (off unless declared in `[gates]`) makes one scoring call per user prompt over
-discovered skills (not MCP servers: those are named in the base prompt and pulled by the model);
-  kelir appends "might be relevant: name — description" (never a body) as a
-  `source` message through the gates' shared `context` path. It fails open on a missing key or a
-  timeout.
+  the skills directories and `kelir mcp ls`, and carries no listing. Nothing pushes a skill; a gate
+  can, with `context`.
 - **Herdr awareness (source, M5)**: herdr-core sets `HC_TERMINAL_ID`, `HC_TERMINAL_SOCKET` and `HC_SCOPE` in every
   pane it creates (`TERM_PROGRAM` is `ghostty` there and unusable). If `HC_TERMINAL_ID` is set, kelir renders
   **one line** at `session_start` into the frozen system sources: the pane's address, space, tab and `where` label,
@@ -403,7 +395,7 @@ caught at review. `src/envs.rs` holds the runtime accessor and the one list of e
 The same text is embedded in the binary (`include_str!`) and readable by the agent, which is how a session with no
 checkout on disk learns to operate itself: `kelir docs [topic]`, `kelir docs --list`, `kelir docs --search <words>`.
 A builtin skill `kelir` ("operate or configure kelir itself", `src/docs/skill-kelir.md`, no file on disk) is discovered
-like any other skill, so the pushed hint and steering rules can inject it. The base prompt carries one line that names
+like any other skill. The base prompt carries one line that names
 `kelir docs`. Every milestone's definition of done includes updating `docs/reference/`; the drift test is what enforces it.
 
 ## Compaction
@@ -451,22 +443,20 @@ as an inline command string.
 | `prompt_submit` | the prompt is dropped with a reason | the prompt text |
 | `before_tool` | the call returns `denied by gate <name>: <reason>` | the call's input |
 | `after_tool` | — | the result (or appends a note to it) |
-| `turn_end` | the turn continues with the reason as a message; **blocks at most once per turn** unless the gate raised its own budget (`max_denies`, as `timebox` does) | the final text |
+| `turn_end` | the turn continues with the reason as a message; **blocks at most once per turn** unless the gate raised its own budget (`max_denies`, as the example `timebox.py` needs) | the final text |
 | `session_end` | nothing (side effects only, e.g. commit and push) | — |
 
 The event goes to the gate as JSON on stdin (with the session dir and log path); the gate answers
 `{"decision":"allow|deny|rewrite","reason":"…","input":{…},"context":"…","kind":"…"}` on stdout.
 A gate's `context` is appended as a `source` event at the tail (`prompt_submit`: after the user
-message), the same path for external and built-in gates. A built-in gate is declared as
-`[gates.<name>] builtin = "<name>"` in the same table and runs in Rust with the gate interface;
-`hint`, `task_budget` and `timebox` are the built-ins. **Timeout 30 s.** A gate
-that crashes, times out or prints garbage is logged and treated as `allow` (fail open). Every run
-is a `gate` event, so `observe` shows what fired.
+message). A gate is always a program of its own; none is compiled in. **Timeout 30 s.** A gate
+that crashes, times out or prints garbage is logged and treated as `allow` (fail open). A run that
+denied, rewrote or failed is a `gate` event; one that allowed leaves nothing in the log.
 
 As built (M8, details in `docs/reference/gates.md` and `docs/DEVIATIONS.md`): `rewrite`'s `input` is `{"text"}` for
 `prompt_submit`/`turn_end`, the tool input for `before_tool`, `{"result"}`/`{"note"}` for `after_tool`; the gate's
 environment is an allow-list with no token, socket or provider key; a skill binds a gate with
-`metadata: {kelir-gate: <event>}`; `observe` prints the effective gates and what fired.
+`metadata: {kelir-gate: <event>}`.
 
 Example opinions, as gates (all M8, shipped under `examples/gates/`): verify-before-claim at `turn_end`; `note_check.py` at
 `after_tool` on `edit`; commit and push at `session_end`, pull at `session_start`; numbered-item
@@ -475,19 +465,18 @@ answers ("do 1,4") resolved at `prompt_submit` against the last numbered list in
 
 ## Subagents
 
-A child is a kelir process the model starts from `bash`: `kelir run --child "<task>" [--background]`
-or `kelir brief "<question>"`. There is **no `spawn` tool**; the native tool list is `bash`, `edit`,
+A child is a kelir process the model starts from `bash`: `kelir run --child "<task>" [--background]`.
+There is **no `spawn` tool**; the native tool list is `bash`, `edit`,
 `compact`. `KELIR_ROOT`, `KELIR_PARENT` and `KELIR_DEPTH` ride along with `KELIR_SOCK` and
 `KELIR_TOKEN` (exported to every bash child), so the CLI registers `call_started`/`call_settled` with `kind: "child"`
 with the **root session's socket** (the root stays the only writer of the registry and of its own log; each child still owns
 its own session dir with `parent`/`depth` in `session_started`). A foreground child's result is the
 bash call's stdout; a background child's `call_settled{kind:"child"}` arrives at the next boundary and wakes the
-parent. Because a child is a session, `stop`, `resume`, `observe`, `attach` and `kelir ls`/kill work
+parent. Because a child is a session, `stop`, `resume`, `attach` and `kelir ls`/kill work
 on it unchanged. **Limits** (`config.toml`), enforced by the CLI against the root's registry: depth 3
 (root is 0), 10 children per agent, 16 live descendants per root; a start past a cap exits non-zero
 with a message the model can read. There is no cap on tokens; `kelir ls` shows the cache-hit
-ratio per session and per child. Only the root reports Herdr status. `brief` is a child preset: a by-value
-snapshot of the parent's context, `edit`/`compact` refused, history untouched. Delegation guidance
+ratio per session and per child. Only the root reports Herdr status. Delegation guidance
 (when and how to start children) is a builtin skill injected at M8, not a tool.
 
 ## Background
@@ -587,7 +576,7 @@ The start flags ask the same question before the first request and take the same
 moves the model in hand (the config's on a start, the log's on a resume) to that provider. On a
 resume both override the log's target for this process only; the next `step_started` records it.
 
-**Key sources, first match wins** — see [`src/credentials.rs`]:
+**Key sources, first match wins** — see [`src/provider/keys.rs`]:
 
 - **`openrouter`**: `OPENROUTER_API_KEY`, then `key_env` (a variable named in the table), then
   `key_cmd = ["cmd", …]` (its trimmed stdout).
@@ -608,9 +597,9 @@ resume both override the log's target for this process only; the next `step_star
   the read fails with a clear message. The dev box measures the read at
   ~0.33–0.39 s (worst cold ~1.7 s), so session start pays it once, before the first request.
 
-A literal `key = "…"` in a config file is refused with a warning (it goes stale, shadows a live
+A literal `key = "…"` in a config file is ignored with a warning (it goes stale, shadows a live
 store and copies a secret around) and is never used. A key is read once at session start, held in
-memory only, and never written to the log, a status file, `observe`, an error message or the
+memory only, and never written to the log, a status file, an error message or the
 process command line; `session_started.key_origin` records only the *source* (`env
 OPENROUTER_API_KEY`, `key_cmd getkey`, `opencode auth export opencode`).
 
@@ -677,10 +666,10 @@ fold). Deps: tokio, serde, one HTTP client (reqwest + rustls), ratatui/crossterm
 | M2 | inline ratatui TUI in the session process, plus the OSC 7501 writer | every TUI action is also a `ctl` verb; a kelir pane in the Herdr app shows working / idle / done |
 | M3 | durability (fsync, unsettled detection, `resume`) and compaction (tool, `/compact`, auto at 80 %) | `kill -9` at five random points, resume never re-runs a completed command; after a compaction the task and every human message are verbatim in the next request |
 | M4 | `bg` + shim + status files + 10-minute promotion + wake | a 15-minute command is promoted, kelir exits, `kelir bg out` still reads it, `resume` shows it settled |
-| M5 | sources (machine + project, incl. the Herdr line), skills, the pushed hint, memory, attachments, `observe` | with `HC_TERMINAL_ID` set the frozen system holds one Herdr line (pane, space, tab, where, plus a start-of-session snapshot of agent counts by state / other spaces / connected machines from `hc ls`) and without it none, `hc` missing fails open; `observe` matches what the provider received byte for byte; the hint names the right skill for 10 held-out prompts; the cache hit ratio holds across a hint |
+| M5 | sources (machine + project, incl. the Herdr line), skills, memory, attachments | with `HC_TERMINAL_ID` set the frozen system holds one Herdr line (pane, space, tab, where, plus a start-of-session snapshot of agent counts by state / other spaces / connected machines from `hc ls`) and without it none, `hc` missing fails open; `observe` matches what the provider received byte for byte |
 | — | **dogfood 1:** kelir is the default for the maintainer's own terminal side tasks | a week of real use; the scorecard reads kelir's logs |
-| M6 | `kelir mcp` (socket broker, `call_started`/`call_settled` with `kind: "mcp"`) | `kelir mcp <server> <tool> … \| jq` works in a bash call; the call shows in `observe`; a >10 KB result spills |
-| M7 | children as CLI (`kelir run --child`, `kelir brief`, root-registered via `KELIR_ROOT`/`KELIR_PARENT`/`KELIR_DEPTH`), caps, `kelir ls` and kill | a child of a child finishes; killing the parent leaves no orphan (Linux and Windows); the 17th live descendant is refused; `brief` hits the parent's cache |
+| M6 | `kelir mcp` (socket broker, `call_started`/`call_settled` with `kind: "mcp"`) | `kelir mcp <server> <tool> … \| jq` works in a bash call; the call shows in the log; a >10 KB result spills |
+| M7 | children as CLI (`kelir run --child`, root-registered via `KELIR_ROOT`/`KELIR_PARENT`/`KELIR_DEPTH`), caps, `kelir ls` and kill | a child of a child finishes; killing the parent leaves no orphan (Linux and Windows); the 17th live descendant is refused |
 | M8 | gates (six events), the maintainer's gates: verify, note-check, pull/commit, "do 1,4"; and the builtin skills `delegation` and `herdr` (`herdr`: `hc ls --json` with state/status/agent/name/where/cwd across machines, group `where` by space prefix to answer how many agents share my space, `hc get/read/send/wait`, `hc machine ls`, and the rule **never kill another agent's pane**; outside Herdr the skill says so) | a hedged final answer is blocked once; a crashing gate fails open; `observe` lists what fired; asked "how many agents share my space?" inside a pane the model answers from `hc ls --json`, outside one it says it is not in Herdr |
 | M9 | jobs, named sessions, `STATUS` | a job resumes its session the next day; single-flight holds |
 | M10 | Telegram: `tg-bridge` through `kelir mcp`, `notifications/claude/channel` inbound, `turn_done`, `kelir` as a third `/harness` in `tg-router` | a DM topic gets an answer and a fallback reply; the spool survives a restart |

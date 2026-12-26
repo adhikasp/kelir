@@ -6,7 +6,7 @@
 **Read this when:** you want a desktop toast when a long turn finishes, or a hook on a background
 job's completion.
 
-`src/notify.rs`, `src/config.rs`, `examples/notify/`.
+`src/features/notify.rs`, `src/config/mod.rs`, `examples/notify/`.
 
 ## Config
 
@@ -22,7 +22,7 @@ rate_limit = 5           # seconds between two records of the same kind; default
 title = "kelir"          # prefix of the terminal message
 ```
 
-A scheduled run with `--single-flight` writes a STATUS file (`src/namedrun.rs`; see `docs/reference/jobs.md`) when the run ends. It is not a `notify` hook and is not fired by the five event kinds
+A scheduled run with `--single-flight` writes a STATUS file (`src/cli/named_run.rs`; see `docs/reference/jobs.md`) when the run ends. It is not a `notify` hook and is not fired by the five event kinds
 above. To get a hook on a settled job or child, use the `bg_settled` or `child_settled` key in `[notify]` in `config.toml`.
 Hooks run through the
 configured shell with a **scrubbed environment** (the platform allow-list, plus `KELIR_NOTIFY_EVENT`

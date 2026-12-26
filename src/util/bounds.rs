@@ -112,18 +112,6 @@ verus */
     if width < remaining { start + width } else { len }
 }
 
-/// Fold English keywords without changing UTF-8 byte positions.
-#[rustfmt::skip]
-pub fn fold_ascii(byte: u8) -> /* verus (r: verus */ u8 /* verus ) verus */
-/* verus
-    ensures
-        65 <= byte <= 90 ==> r as int == byte as int + 32,
-        byte < 65 || byte > 90 ==> r == byte,
-verus */
-{
-    match byte { b'A'..=b'Z' => byte + 32, _ => byte }
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TokenCounts {
     pub prompt: u64,

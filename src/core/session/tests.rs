@@ -3,7 +3,7 @@
 
 use super::types::*;
 use super::*;
-use crate::features::models::ModelList;
+use crate::core::features::models::ModelList;
 
 /// Test-facing alias: the parser lives in `core::models` now.
 fn split_model_target<'a>(
@@ -11,25 +11,6 @@ fn split_model_target<'a>(
     providers: &'a std::collections::BTreeMap<String, crate::config::ProviderConfig>,
 ) -> (Option<&'a str>, &'a str) {
     crate::core::models::split_target(target, providers)
-}
-
-/// Regression: the ported hint must see the same skill layers as the old
-/// core hint, including `<config>/skills` (issue #13 review).
-#[test]
-fn gate_ctx_offers_the_machine_config_dir() {
-    let session = test_session("test/model");
-    let ctx = session.gate_ctx();
-    assert_eq!(ctx.config_dir, Some(crate::paths::config_dir().as_path()));
-    let places = crate::features::sources::source::places(
-        ctx.cwd,
-        ctx.skills_dirs,
-        ctx.config_dir.map(PathBuf::from),
-    );
-    assert!(
-        places
-            .skills_directories()
-            .contains(&crate::paths::config_dir().join("skills"))
-    );
 }
 
 #[test]
@@ -89,7 +70,7 @@ fn test_session(model: &str) -> Session {
             governor: None,
         },
         out: Out {
-            json: true,
+            json: None,
             echo_assistant: false,
             keep: false,
             tui: false,
@@ -123,6 +104,7 @@ fn test_session(model: &str) -> Session {
             in_flight: false,
             retryable_failure: false,
             pending_task: String::new(),
+            told_to_end: false,
         },
         cfg: Config {
             provider: String::new(),
@@ -143,6 +125,8 @@ fn test_session(model: &str) -> Session {
             compact_prompt: String::new(),
             skills_dirs: vec![],
             compact_keep: 0,
+            instructions: Vec::new(),
+            warnings: Vec::new(),
             memory_dir: None,
             promote_after: std::time::Duration::from_secs(0),
             retry: crate::provider::retry::Policy::default(),
@@ -164,31 +148,30 @@ fn test_session(model: &str) -> Session {
         ctx: Ctx::new(dir, std::env::temp_dir(), vec![], 0, String::new()),
         inbox: None,
         scheduler: Scheduler::default(),
-        features: crate::features::Features {
+        features: crate::core::features::Features {
             models: models::Models::new(1_000, "default", None, None, None, model),
-            mcp: Some(crate::features::mcp::Mcp::new(
-                crate::features::mcp::broker::Broker::with_servers(
+            mcp: Some(crate::core::features::mcp::Mcp::new(
+                crate::features::mcp::broker::Broker::new(
                     Default::default(),
                     None,
                     std::env::temp_dir(),
                     std::env::temp_dir(),
-                    "ses_1".into(),
                 ),
             )),
-            gates: Some(crate::features::gates::Gates::new()),
-            sources: crate::features::sources::Sources::new(
+            gates: Some(crate::core::features::gates::Gates::new()),
+            sources: crate::core::features::sources::Sources::new(
                 crate::features::sources::source::Watch::default(),
             ),
         },
         // A throwaway trust state in the same temp dir: no socket here, and
         // nothing in these tests sends a `bg` or `cancel` verb.
-        trust: std::sync::Arc::new(crate::sys::trust::Trust::new(
+        trust: std::sync::Arc::new(crate::ipc::trust::Trust::new(
             dir_for_trust(),
             String::new(),
         )),
         tally: Default::default(),
         retry_wait: Default::default(),
-        kids: crate::features::children::Kids::new("ses_1", Default::default(), None),
+        kids: crate::core::features::children::Kids::new("ses_1", Default::default(), None),
     }
 }
 
@@ -250,6 +233,8 @@ fn system_prompt_is_stable_within_a_run() {
         compact_prompt: String::new(),
         skills_dirs: vec![],
         compact_keep: 0,
+        instructions: Vec::new(),
+        warnings: Vec::new(),
         memory_dir: None,
         promote_after: std::time::Duration::from_secs(0),
         retry: crate::provider::retry::Policy::default(),
@@ -380,49 +365,7 @@ fn a_window_that_changes_after_a_swap_is_announced_once() {
         0,
     );
     cache.fetched_at_ms = crate::provider::models::now_ms();
-    let Session {
-        log:
-            Log {
-                writer,
-                blobs,
-                events,
-                dir,
-                id,
-                ..
-            },
-        provider:
-            Provider {
-                model,
-                provider_name,
-                client,
-                active_provider,
-                governor,
-                ..
-            },
-        out: Out { ui, json, .. },
-        cfg,
-        ctx,
-        tally,
-        features,
-        ..
-    } = &mut session;
-    let mut cx = Cx {
-        writer,
-        blobs,
-        events,
-        ui,
-        cfg,
-        dir,
-        id,
-        model,
-        provider_name,
-        client,
-        active_provider,
-        governor,
-        ctx,
-        tally,
-        json: *json,
-    };
+    let (mut cx, features) = session.split();
     features.models.apply_list(
         ModelList {
             cache: Some(cache),
@@ -433,7 +376,7 @@ fn a_window_that_changes_after_a_swap_is_announced_once() {
     );
     let announced: Vec<String> = std::iter::from_fn(|| rx.try_recv().ok())
         .filter_map(|event| match event {
-            crate::tui::View::Log(event) => match event.body {
+            crate::core::ui::View::Log(event) => match event.body {
                 crate::log::event::EventBody::Note(note) => Some(note.text),
                 _ => None,
             },
@@ -450,49 +393,7 @@ fn a_window_that_changes_after_a_swap_is_announced_once() {
 
     // A second answer for the same model is silent: the number did not move
     // for a new model, so there is nothing new to say.
-    let Session {
-        log:
-            Log {
-                writer,
-                blobs,
-                events,
-                dir,
-                id,
-                ..
-            },
-        provider:
-            Provider {
-                model,
-                provider_name,
-                client,
-                active_provider,
-                governor,
-                ..
-            },
-        out: Out { ui, json, .. },
-        cfg,
-        ctx,
-        tally,
-        features,
-        ..
-    } = &mut session;
-    let mut cx = Cx {
-        writer,
-        blobs,
-        events,
-        ui,
-        cfg,
-        dir,
-        id,
-        model,
-        provider_name,
-        client,
-        active_provider,
-        governor,
-        ctx,
-        tally,
-        json: *json,
-    };
+    let (mut cx, features) = session.split();
     features.models.apply_list(
         ModelList {
             cache: None,
@@ -505,7 +406,7 @@ fn a_window_that_changes_after_a_swap_is_announced_once() {
     // check is that no *log* line was written for the same window.
     let lines: Vec<String> = std::iter::from_fn(|| rx.try_recv().ok())
         .filter_map(|event| match event {
-            crate::tui::View::Log(event) => match event.body {
+            crate::core::ui::View::Log(event) => match event.body {
                 crate::log::event::EventBody::Note(note) => Some(note.text),
                 _ => None,
             },

@@ -29,15 +29,20 @@ pub(super) fn fwd(path: impl AsRef<Path>) -> String {
 }
 
 /// A scratch dir the probe records into and reads its plan from.
-pub(super) struct Probe {
+pub(crate) struct Probe {
     dir: tempfile::TempDir,
 }
 
 impl Probe {
-    pub(super) fn new(plan: Value) -> Probe {
+    pub(crate) fn new(plan: Value) -> Probe {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("plan.json"), plan.to_string()).unwrap();
         Probe { dir }
+    }
+
+    /// Change what the probe answers from its next run on.
+    pub(crate) fn plan(&self, plan: Value) {
+        std::fs::write(self.path("plan.json"), plan.to_string()).unwrap();
     }
 
     pub(super) fn path(&self, name: &str) -> PathBuf {
@@ -54,7 +59,7 @@ impl Probe {
     }
 
     /// `[gates]` binding the probe to these events (optionally with `tools`).
-    pub(super) fn config(&self, events: &[(&str, Option<&str>)]) -> String {
+    pub(crate) fn config(&self, events: &[(&str, Option<&str>)]) -> String {
         let mut text = String::from("[gates]\n");
         for (event, tools) in events {
             let tools = match tools {
@@ -147,10 +152,7 @@ async fn each_of_the_six_events_fires_with_its_document() {
         "session_end",
     ] {
         let runs = done.gates(event);
-        assert_eq!(runs.len(), 1, "{event}: {:?}", done.log);
-        assert_eq!(runs[0]["decision"], "allow", "{event}");
-        assert!(runs[0]["ms"].is_u64(), "{event}");
-        assert!(runs[0].get("error").is_none(), "{event}: {}", runs[0]);
+        assert!(runs.is_empty(), "{event}: an allow is not logged: {runs:?}");
         let docs = probe.seen(event);
         assert_eq!(docs.len(), 1, "{event}");
         let doc = &docs[0];
@@ -177,23 +179,22 @@ async fn each_of_the_six_events_fires_with_its_document() {
     assert_eq!(end["final_text"], "done");
     assert_eq!(end["tool_calls"], 1);
     assert_eq!(probe.seen("session_end")[0]["reason"], "done");
-    // The log's order: start gate first, session_end gate before session_ended.
+    // Six gates ran and all of them allowed: the log says nothing about them.
     let types: Vec<&str> = done
         .log
         .iter()
         .map(|e| e["type"].as_str().unwrap())
         .collect();
     assert_eq!(types.last(), Some(&"session_ended"), "{types:?}");
-    assert_eq!(types[types.len() - 2], "gate", "{types:?}");
+    assert!(!types.contains(&"gate"), "{types:?}");
 }
 
 // ------------------------------------------------------------------- fail open
 
-// A gate's `context` is a source at the tail, through the same append path
-// the built-in hint uses. The user message comes first so the cached prefix
+// A gate's `context` is a source at the tail. The user message comes first so the cached prefix
 // is untouched.
 #[tokio::test]
-async fn an_external_gates_context_becomes_a_hint_source() {
+async fn a_gates_context_becomes_a_source_after_the_message() {
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
     let probe = Probe::new(json!({
         "prompt_submit": {
@@ -225,6 +226,22 @@ async fn an_external_gates_context_becomes_a_hint_source() {
         request.body.to_string().contains("might be relevant: sift"),
         "the hint reaches the model"
     );
+}
+
+/// A gate that calls a model reports what it cost, and the session counts it under its name.
+#[tokio::test]
+async fn a_gates_usage_is_recorded_under_its_name() {
+    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
+    let probe = Probe::new(json!({
+        "prompt_submit": {"usage": {"prompt_tokens": 50, "completion_tokens": 70}}
+    }));
+    let done = drive(&mock, &probe.config(&[("prompt_submit", None)]), "go", &[]).await;
+    assert_eq!(done.out.code, 0, "{}", done.out.stderr);
+    let usage = done.events("step_usage");
+    let gate: Vec<_> = usage.iter().filter(|e| e["kind"] == "gate_probe").collect();
+    assert_eq!(gate.len(), 1, "{usage:?}");
+    assert_eq!(gate[0]["prompt_tokens"], 50);
+    assert_eq!(gate[0]["completion_tokens"], 70);
 }
 
 #[tokio::test]
@@ -259,7 +276,10 @@ async fn crashing_garbage_and_silent_gates_fail_open() {
         "{:?}",
         after
     );
-    assert!(done.gates("session_start")[0].get("error").is_none());
+    assert!(
+        done.gates("session_start").is_empty(),
+        "an empty answer is an allow, not an error"
+    );
 }
 
 #[tokio::test]
@@ -320,13 +340,9 @@ async fn a_hedged_final_answer_is_blocked_once_and_the_turn_continues() {
     assert_eq!(mock.request_count(), 2, "blocked once, then accepted");
 
     let runs = done.gates("turn_end");
-    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert_eq!(runs.len(), 1, "only the block is logged: {runs:?}");
     assert_eq!(runs[0]["decision"], "deny");
     assert!(runs[0]["reason"].as_str().unwrap().contains("hedges"));
-    assert_eq!(
-        runs[1]["decision"], "allow",
-        "the example allows once blocked"
-    );
     let from_gate: Vec<_> = done
         .events("user")
         .into_iter()
@@ -382,7 +398,7 @@ async fn a_hedge_after_a_check_is_accepted_and_turn_end_can_rewrite() {
     let script = format!("{EXAMPLES}/verify_before_claim.py");
     let config = format!("[gates]\nturn_end = '{} \"{}\"'\n", python(), fwd(script));
     let done = drive(&mock, &config, "go", &[]).await;
-    assert_eq!(done.gates("turn_end")[0]["decision"], "allow");
+    assert!(done.gates("turn_end").is_empty(), "an allow is not logged");
     assert_eq!(mock.request_count(), 2);
 
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("raw text", 0)))]).await;
@@ -532,7 +548,6 @@ async fn a_denied_command_line_task_ends_the_run_with_a_reason_and_no_request() 
     assert_eq!(probe.seen("session_end")[0]["reason"], "denied");
 }
 
-// ------------------------------------------------------------------- observe
 // ------------------------------------------------------------- secrets (STEER-7)
 // ------------------------------------------------------------ skill-bound gate
 
@@ -564,11 +579,6 @@ async fn a_skill_script_bound_by_metadata_runs_as_a_gate() {
         )
         .await;
     assert_eq!(out.code, 0, "{}", out.stderr);
-    let log = sandbox.log(&sandbox.only_session());
-    let gates: Vec<_> = log.iter().filter(|e| e["type"] == "gate").collect();
-    assert_eq!(gates.len(), 1, "{log:?}");
-    assert_eq!(gates[0]["gate"], "watch.turn_end");
-    assert_eq!(gates[0]["reason"], "seen");
     let seen: Value =
         serde_json::from_str(&std::fs::read_to_string(probe.path("skill-saw.json")).unwrap())
             .unwrap();
@@ -760,63 +770,4 @@ pub(super) fn git_scratch() -> Option<(tempfile::TempDir, impl Fn(&[&str]) -> st
 
 pub(super) fn end_doc(dir: &std::path::Path) -> Value {
     json!({"event":"session_end","session":"ses_y","cwd":fwd(dir),"reason":"done"})
-}
-
-#[tokio::test]
-async fn task_budget_preserves_the_prompt_and_uses_the_effective_step_cap() {
-    let config = "max_steps = 20\n[gates.delivery]\nbuiltin = 'task_budget'\nseconds = 150";
-    for (cap, expected) in [
-        ("12", "150 seconds, 12 model steps."),
-        ("0", "150 seconds."),
-    ] {
-        let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("done", 0)))]).await;
-        let sb = Sandbox::new(config);
-        let out = sb
-            .kelir(
-                &mock.base_url(),
-                &["run", "--json", "--max-steps", cap, "solve"],
-                &[],
-            )
-            .await;
-        assert_eq!(out.code, 0, "{}", out.stderr);
-        let requests = mock.requests();
-        let calls: Vec<_> = requests
-            .iter()
-            .filter(|r| r.body.get("messages").is_some())
-            .collect();
-        assert_eq!(calls.len(), 1);
-        let messages = calls[0].body["messages"].as_array().unwrap();
-        assert_eq!(messages[0]["role"], "system");
-        assert!(
-            !messages[0]["content"]
-                .as_str()
-                .unwrap()
-                .contains("Run budget")
-        );
-        assert_eq!(messages[1]["content"], "solve");
-        assert!(messages[2]["content"].as_str().unwrap().contains(expected));
-        assert_eq!(messages.len(), 3);
-    }
-}
-
-#[tokio::test]
-async fn distinct_gate_declarations_keep_their_own_options() {
-    let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("done", 0)))]).await;
-    let config = "[gates.a]\nbuiltin = 'task_budget'\nseconds = 60\n[gates.b]\nbuiltin = 'task_budget'\nseconds = 90";
-    let done = drive(&mock, config, "solve", &[]).await;
-    assert_eq!(done.out.code, 0, "{}", done.out.stderr);
-    let notes: Vec<_> = done
-        .log
-        .iter()
-        .filter(|e| e["type"] == "source" && e["kind"] == "gate")
-        .map(|e| e["text"].as_str().unwrap())
-        .collect();
-    assert_eq!(notes.len(), 2);
-    for seconds in [60, 90] {
-        assert!(
-            notes
-                .iter()
-                .any(|s| s.contains(&format!("{seconds} seconds")))
-        );
-    }
 }

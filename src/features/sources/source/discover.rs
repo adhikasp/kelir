@@ -69,6 +69,27 @@ pub fn discover_with_notes(places: &Places, notes: &mut Vec<String>) -> Vec<Foun
             );
         }
     }
+    // The files `instructions` names. Each goes by its path, so two of the same file name, or one
+    // called AGENTS.md, do not replace each other.
+    for path in &places.instructions {
+        let shown = crate::util::path_string(path);
+        if !path.is_file() {
+            notes.push(format!(
+                "source: {shown} (`instructions` in config.toml) is not a file"
+            ));
+            continue;
+        }
+        if let Some(text) = read_file(path, MAX_INSTRUCTION_BYTES, &mut budget, notes) {
+            push_source(
+                &mut found,
+                SourceKind::Instruction,
+                &shown,
+                path.clone(),
+                text,
+                Layer::Machine,
+            );
+        }
+    }
     // Project instruction files: every one found walking up from the cwd, nearest first.
     for current in ancestors(places) {
         for name in INSTRUCTION_FILES {

@@ -5,7 +5,7 @@
 set -u
 R="$1"; K="$2"; SRC="$3"; N="${4:-3}"
 MODEL="${MODEL:-deepseek/deepseek-v4.1-flash-1017}"
-TASK="Plan this change carefully (list every use with file:line first), then make it: rename the constant HEAD_BYTES in src/spill.rs to HEAD_LEN everywhere it is used under src/ and tests/. Do not build or run tests. Commit the result with git (message: rename HEAD_BYTES). Then say what you did."
+TASK="Plan this change carefully (list every use with file:line first), then make it: rename the constant HEAD_BYTES in src/log/spill.rs to HEAD_LEN everywhere it is used under src/ and tests/. Do not build or run tests. Commit the result with git (message: rename HEAD_BYTES). Then say what you did."
 for i in $(seq 1 "$N"); do
   D="$R/notes/r$i"; rm -rf "$D"; mkdir -p "$D/state"
   git clone -q --local "$SRC" "$D/repo"

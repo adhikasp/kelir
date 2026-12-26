@@ -15,11 +15,11 @@ use std::time::{Duration, Instant};
 
 pub mod driver;
 pub mod message;
-pub mod run;
+pub mod queue;
 
 pub use driver::*;
 pub use message::*;
-pub use run::*;
+pub use queue::*;
 
 #[cfg(test)]
 mod state_tests {

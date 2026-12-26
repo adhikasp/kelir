@@ -2,8 +2,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::*;
-
 /// A gate that has not answered after this long is killed and allowed.
 pub const TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -15,9 +13,6 @@ pub const REASON_MAX: usize = 2000;
 
 /// How much of a crashed gate's stderr goes into the `error` field.
 pub(crate) const STDERR_TAIL: usize = 300;
-
-/// After the gate ended, how long its output pipes get to close.
-pub(crate) const DRAIN: Duration = Duration::from_secs(2);
 
 /// The gate timeout: [`TIMEOUT`], unless a test shortened it.
 pub fn timeout() -> Duration {
@@ -82,12 +77,7 @@ impl Event {
 pub struct GateDef {
     pub name: String,
     pub event: Event,
-    /// Empty for a built-in gate, which runs in this process instead of a shell.
     pub command: String,
-    /// `Some(name)` selects a Rust built-in (`hint` is the first one).
-    pub builtin: Option<String>,
-    /// The built-in's own options, from its gate table.
-    pub options: toml::Table,
     /// `before_tool`/`after_tool` only: the tool names this gate sees (empty is every tool).
     /// `mcp:<server>` covers every tool of a server and a trailing `*` is a prefix match.
     pub tools: Vec<String>,
@@ -122,8 +112,11 @@ fn tool_matches(pattern: &str, tool: &str) -> bool {
 
 // ------------------------------------------------------------------- config
 
+/// The keys of one gate's table.
+pub const GATE_KEYS: [&str; 5] = ["command", "name", "tool", "tools", "env"];
+
 /// Read the `[gates]` table: each key an event name, each value a command string, a table, or
-/// a list of those. A table with `builtin = "<name>"` declares a built-in gate.
+/// a list of those.
 pub fn from_toml(value: &toml::Value) -> Result<Vec<GateDef>, String> {
     let table = value
         .as_table()
@@ -139,13 +132,6 @@ pub fn from_toml(value: &toml::Value) -> Result<Vec<GateDef>, String> {
                 let def = one_from_toml(name, item)?;
                 push_unique(&mut defs, def);
             }
-        } else if let toml::Value::Table(options) = entry
-            && options.contains_key("builtin")
-        {
-            // `[gates.<name>]` declares one named gate; its event and options
-            // live in the same table.
-            let def = builtin_from_toml(key, options)?;
-            push_unique(&mut defs, def);
         } else {
             return Err(format!(
                 "[gates]: `{key}` is not an event (the six are {})",
@@ -154,70 +140,6 @@ pub fn from_toml(value: &toml::Value) -> Result<Vec<GateDef>, String> {
         }
     }
     Ok(defs)
-}
-
-fn builtin_from_toml(name: &str, options: &toml::Table) -> Result<GateDef, String> {
-    let at = format!("[gates].{name}");
-    if !valid_name(name) {
-        return Err(format!("{at}: `name` is letters, digits, `-`, `_`, `.`"));
-    }
-    let builtin = options
-        .get("builtin")
-        .and_then(toml::Value::as_str)
-        .filter(|name| !name.trim().is_empty())
-        .ok_or_else(|| format!("{at}: `builtin` needs a name"))?;
-    if !builtin::is_known(builtin) {
-        return Err(format!(
-            "{at}: unknown builtin `{builtin}` (the known ones are {})",
-            builtin::NAMES.join(", ")
-        ));
-    }
-    let event_name = options
-        .get("event")
-        .and_then(toml::Value::as_str)
-        .unwrap_or(builtin::default_event(builtin));
-    let event = Event::parse(event_name).ok_or_else(|| {
-        format!(
-            "{at}: `{event_name}` is not an event (the six are {})",
-            Event::ALL.map(Event::name).join(", ")
-        )
-    })?;
-    if !builtin::supports_event(builtin, event) {
-        return Err(format!(
-            "{at}: the built-in `{builtin}` supports only {}",
-            builtin::supported_events(builtin)
-        ));
-    }
-    builtin::validate_options(builtin, options, &at)?;
-    let mut tools = Vec::new();
-    if let Some(value) = options.get("tools").or_else(|| options.get("tool")) {
-        match value {
-            toml::Value::String(tool) => tools.push(tool.clone()),
-            toml::Value::Array(list) => {
-                for tool in list {
-                    tools.push(
-                        tool.as_str()
-                            .ok_or_else(|| format!("{at}: `tools` holds strings"))?
-                            .to_string(),
-                    );
-                }
-            }
-            _ => return Err(format!("{at}: `tools` is a string or a list")),
-        }
-    }
-    if !tools.is_empty() && !matches!(event, Event::BeforeTool | Event::AfterTool) {
-        return Err(format!("{at}: `tools` applies to before_tool/after_tool"));
-    }
-    Ok(GateDef {
-        name: name.to_string(),
-        event,
-        command: String::new(),
-        builtin: Some(builtin.to_string()),
-        options: options.clone(),
-        tools,
-        env: BTreeMap::new(),
-        origin: "config".into(),
-    })
 }
 
 fn one_from_toml(event: Event, item: &toml::Value) -> Result<GateDef, String> {
@@ -231,21 +153,12 @@ fn one_from_toml(event: Event, item: &toml::Value) -> Result<GateDef, String> {
                 name: name_from_command(command),
                 event,
                 command: command.clone(),
-                builtin: None,
-                options: toml::Table::new(),
                 tools: Vec::new(),
                 env: BTreeMap::new(),
                 origin: "config".into(),
             })
         }
         toml::Value::Table(table) => {
-            for key in table.keys() {
-                if !["command", "name", "tool", "tools", "env"].contains(&key.as_str()) {
-                    return Err(format!(
-                        "[gates].{at}: unknown key `{key}` (command, name, tools, env)"
-                    ));
-                }
-            }
             let command = table
                 .get("command")
                 .and_then(toml::Value::as_str)
@@ -301,8 +214,6 @@ fn one_from_toml(event: Event, item: &toml::Value) -> Result<GateDef, String> {
                 name,
                 event,
                 command: command.to_string(),
-                builtin: None,
-                options: toml::Table::new(),
                 tools,
                 env,
                 origin: "config".into(),
@@ -432,8 +343,6 @@ pub fn from_skills(
                         name: format!("{}.{}", skill.name, event.name()),
                         event,
                         command: script_command(&path),
-                        builtin: None,
-                        options: toml::Table::new(),
                         tools: Vec::new(),
                         env: BTreeMap::new(),
                         origin: if source.layer == crate::features::sources::source::Layer::Project
@@ -579,6 +488,7 @@ pub fn python() -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::features::gates::{decision::*, runner::*};
     use crate::sys::runner::allowed_env;
     use serde_json::json;
 
@@ -587,8 +497,6 @@ mod tests {
             name: name_from_command(command),
             event,
             command: command.to_string(),
-            builtin: None,
-            options: toml::Table::new(),
             tools: Vec::new(),
             env: BTreeMap::new(),
             origin: "test".into(),
@@ -620,11 +528,6 @@ mod tests {
         assert!(!valid_name(""));
         assert!(!valid_name(&"x".repeat(65)));
         assert!(!valid_name("bad name"));
-        let token = run_token();
-        assert!(
-            token.contains('-') && !token.starts_with("fixed-"),
-            "{token}"
-        );
     }
 
     #[test]
@@ -710,7 +613,7 @@ mod tests {
     }
 
     #[test]
-    fn declarations_take_strings_tables_lists_and_validated_builtin_options() {
+    fn declarations_take_strings_tables_and_lists() {
         let value: toml::Value = toml::from_str(
             r#"
 turn_end = "python gates/verify.py"
@@ -726,52 +629,6 @@ session_end = { command = "git push" }
         let named = defs.iter().find(|d| d.name == "no-rm").unwrap();
         assert_eq!(named.tools, vec!["bash"]);
         assert_eq!(named.env.get("A").map(String::as_str), Some("b"));
-
-        let value: toml::Value = toml::from_str(
-            "hint = { builtin = 'hint', model = 'cheap/model', timeout_ms = 400, max_names = 2 }",
-        )
-        .unwrap();
-        let defs = from_toml(&value).unwrap();
-        assert_eq!(defs.len(), 1);
-        assert_eq!(defs[0].name, "hint");
-        assert_eq!(defs[0].event, Event::PromptSubmit);
-        assert_eq!(defs[0].builtin.as_deref(), Some("hint"));
-        assert!(defs[0].command.is_empty());
-        assert_eq!(defs[0].options["model"].as_str(), Some("cheap/model"));
-
-        for (text, key) in [
-            ("b = { builtin = 'task_budget' }", "seconds"),
-            ("b = { builtin = 'task_budget', seconds = 0 }", "seconds"),
-            ("b = { builtin = 'task_budget', seconds = -1 }", "seconds"),
-            ("b = { builtin = 'task_budget', seconds = '20' }", "seconds"),
-            (
-                "b = { builtin = 'task_budget', seconds = 20, event = 'turn_end' }",
-                "prompt_submit",
-            ),
-            (
-                "hint = { builtin = 'hint', model = 'm', max_names = \"3\" }",
-                "max_names",
-            ),
-            (
-                "hint = { builtin = 'hint', model = 'm', timeout_ms = \"400\" }",
-                "timeout_ms",
-            ),
-            (
-                "hint = { builtin = 'hint', model = 'm', timeout = 0 }",
-                "timeout",
-            ),
-            (
-                "hint = { builtin = 'hint', model = 'm', max_names = -1 }",
-                "max_names",
-            ),
-        ] {
-            let value: toml::Value = toml::from_str(text).unwrap();
-            let error = from_toml(&value).unwrap_err();
-            assert!(error.contains(key), "{text}: {error}");
-        }
-        let value: toml::Value =
-            toml::from_str("hint = { builtin = 'hint', model = 'm', max_names = 10 }").unwrap();
-        assert!(from_toml(&value).is_ok());
     }
 
     /// A skill may bind a gate script by name, but the name must stay inside

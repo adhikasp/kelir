@@ -28,6 +28,20 @@ pub struct LogEvent {
 }
 
 impl EventBody {
+    /// An error row that is only a message: nothing to retry, no HTTP status.
+    pub fn problem(location: &str, message: impl Into<String>) -> Self {
+        EventBody::Error {
+            location: location.into(),
+            message: message.into(),
+            retryable: false,
+            status: None,
+            attempt: None,
+            retry_in_ms: None,
+        }
+    }
+}
+
+impl EventBody {
     /// Token counts from this event, when it carries a provider call's usage.
     pub fn usage(&self) -> Option<&Usage> {
         match self {

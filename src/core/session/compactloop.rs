@@ -42,7 +42,7 @@ impl Session {
                 ) {
                     (Some(tokens), Some(bytes)) => (tokens, bytes),
                     (tokens, bytes) => {
-                        let folded = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
+                        let folded = crate::core::fold::fold(&self.log.events, &self.log.dir)?;
                         let messages = folded.request_messages();
                         (
                             tokens.unwrap_or_else(|| compact::estimate_tokens(&messages)),
@@ -158,14 +158,7 @@ impl Session {
                 // One line in the log per episode, not one per step: the
                 // exception is the decision, the repeats add nothing.
                 if first_refusal {
-                    self.record(EventBody::Error {
-                        location: "compact".into(),
-                        message,
-                        retryable: false,
-                        status: None,
-                        attempt: None,
-                        retry_in_ms: None,
-                    })?;
+                    self.record(EventBody::problem("compact", message))?;
                     self.sync();
                 }
             }
@@ -199,7 +192,7 @@ impl Session {
             .next_seq()
             .map_err(|error| error.to_string())?;
         self.log.events.push(LogEvent::new(seq, preview.clone()));
-        let folded = crate::log::fold::fold(&self.log.events, &self.log.dir);
+        let folded = crate::core::fold::fold(&self.log.events, &self.log.dir);
         self.log.events.pop();
         let messages = folded?.request_messages();
         Ok((
@@ -221,14 +214,14 @@ impl Session {
         };
         // The transcript is the fold of the range, not the raw events: a compaction that covers an
         // earlier one summarises its summary instead of losing it .
-        let range = crate::log::fold::range_events(&self.log.events, plan.through_seq);
-        let folded_range = crate::log::fold::fold(&range, &self.log.dir)?;
+        let range = crate::core::fold::range_events(&self.log.events, plan.through_seq);
+        let folded_range = crate::core::fold::fold(&range, &self.log.dir)?;
         // The summarising request shares the live request's prefix up to the cut, so it is served
         // from the session's prompt cache like any other step.
         let live = folded_range.request_messages();
         // Both numbers describe the whole request the provider sees, so asking
         // "did it shrink?" is a real question about the context.
-        let whole = crate::log::fold::fold(&self.log.events, &self.log.dir)?;
+        let whole = crate::core::fold::fold(&self.log.events, &self.log.dir)?;
         let whole_messages = whole.request_messages();
         let tokens_before = compact::estimate_tokens(&whole_messages);
         let bytes_before = compact::request_bytes(&whole_messages);
@@ -383,14 +376,7 @@ impl Session {
             self.ui_note(format!("» handoff to {provider}/{model}"));
         }
         if let Some(message) = &handoff_error {
-            self.record(EventBody::Error {
-                location: "compact".into(),
-                message: message.clone(),
-                retryable: false,
-                status: None,
-                attempt: None,
-                retry_in_ms: None,
-            })?;
+            self.record(EventBody::problem("compact", message.clone()))?;
             self.ui_note(format!("» handoff failed: {message}"));
             self.sync();
         }

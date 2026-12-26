@@ -1,4 +1,4 @@
-//! Reviewer-added adversarial tests for M1 (see docs/reviews/M1-review.md).
+//! Adversarial tests, from review.
 //!
 //! These try to break the verbs rather than mirror the implementation. Each test
 //! names the finding it proves; a failing test here is a real bug.
@@ -18,6 +18,10 @@ fn settled<'a>(log: &'a [Value], call_id: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no tool_settled for {call_id}"))
 }
 
+/// Longer than the 1.5 s a stopped call gets to settle: whatever still runs
+/// after this was left alone.
+const PAST_GRACE: Duration = Duration::from_millis(1900);
+
 /// R1: `stop --call A` must leave a still-running sibling B alone. The batch
 /// arms a 1.5 s deadline on the first `stop --call` and then aborts every
 /// unsettled task when it expires, so a sibling that outlives the grace period
@@ -30,7 +34,7 @@ async fn stop_call_leaves_a_long_running_sibling_alone() {
             (
                 "call_b",
                 "bash",
-                json!({"command": "sleep 3; printf 'b done\\n'"}),
+                json!({"command": hold_then("printf 'b done\\n'")}),
             ),
         ))),
         Reply::Sse(sse(&text_turn("ok", 0))),
@@ -42,6 +46,8 @@ async fn stop_call_leaves_a_long_running_sibling_alone() {
     let started = Instant::now();
     let answer = session.ctl(&["stop", "--call", "call_a", "nope"]).await;
     assert_eq!(answer.code, 0, "{}{}", answer.stdout, answer.stderr);
+    tokio::time::sleep(PAST_GRACE).await;
+    session.release();
     session.wait_for("turn_ended").await;
     let waited = started.elapsed();
     let log = session.log();
@@ -52,7 +58,7 @@ async fn stop_call_leaves_a_long_running_sibling_alone() {
     );
     assert_eq!(b["result"], "b done\n");
     assert!(
-        waited >= Duration::from_secs(2),
+        waited >= PAST_GRACE,
         "the turn ended in {waited:?}, before call_b could have finished"
     );
     session.end().await;
@@ -65,11 +71,15 @@ async fn stop_call_leaves_a_long_running_sibling_alone() {
 async fn stop_call_on_an_already_settled_call_does_not_harm_the_others() {
     let mock = Mock::start(vec![
         Reply::Sse(sse(&two_tool_turn(
-            ("call_fast", "bash", json!({"command": "printf 'fast\\n'"})),
+            (
+                "call_fast",
+                "bash",
+                json!({"command": "printf 'fast\\n'; : > fast-done"}),
+            ),
             (
                 "call_slow",
                 "bash",
-                json!({"command": "sleep 3; printf 'slow done\\n'"}),
+                json!({"command": hold_then("printf 'slow done\\n'")}),
             ),
         ))),
         Reply::Sse(sse(&text_turn("ok", 0))),
@@ -78,11 +88,24 @@ async fn stop_call_on_an_already_settled_call_does_not_harm_the_others() {
     let mut session = LiveSession::start(&mock, &["run", "--keep", "--json", "go"], "").await;
     session.wait_for("call_started").await;
     session.wait_for("call_started").await;
-    let fast = session.wait_for("call_settled").await;
-    assert_eq!(fast["id"], "call_fast", "{fast}");
+    // Results are written together when the batch ends, so the log cannot say
+    // that the fast call is done while the slow one runs: its own file does.
+    let done = session.cwd.join("fast-done");
+    for _ in 0..200 {
+        if done.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(done.exists(), "{}", session.dump());
+    // The file is the command's last act, not its settlement: the session still
+    // has to see the exit and look for leftovers, which no event reports.
+    tokio::time::sleep(Duration::from_secs(1)).await;
     let answer = session.ctl(&["stop", "--call", "call_fast"]).await;
     // Either a clean refusal (the call is done) or a no-op is acceptable.
     let _ = answer;
+    tokio::time::sleep(PAST_GRACE).await;
+    session.release();
     session.wait_for("turn_ended").await;
     let log = session.log();
     let slow = settled(&log, "call_slow");
@@ -146,7 +169,7 @@ async fn a_malformed_socket_line_is_answered_and_the_session_survives() {
 
     // A raw socket client, as a script would be: it reads the session's token
     // file (STEER-7) once, and every request it sends carries it.
-    let token = kelir::sys::trust::read_token(&session.session_dir).expect("a token file");
+    let token = kelir::ipc::trust::read_token(&session.session_dir).expect("a token file");
     let stream = kelir::ipc::connect(&session.session_dir, &session.id)
         .await
         .expect("connect");

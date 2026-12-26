@@ -6,10 +6,11 @@ use super::*;
 
 impl Session {
     pub(crate) fn open(
-        prepared: Prepared,
-        trust: std::sync::Arc<crate::sys::trust::Trust>,
+        mut prepared: Prepared,
+        opts: &Options,
+        sock: String,
+        trust: Arc<crate::ipc::trust::Trust>,
     ) -> Result<Self, String> {
-        let mut prepared = prepared;
         let events_path = prepared.dir.join("events.jsonl");
         let plan = prepared.resume.as_mut().and_then(|read| read.append.take());
         let writer = match plan {
@@ -23,7 +24,7 @@ impl Session {
                 prepared.cwd.clone(),
                 prepared.cfg.shell.clone(),
                 prepared.cfg.spill_limit,
-                prepared.sock.clone(),
+                sock,
             );
             ctx.session_id = prepared.id.clone();
             ctx.promote_after = prepared.cfg.promote_after;
@@ -33,7 +34,8 @@ impl Session {
             ctx
         };
         let reopened = prepared.resume.is_some();
-        crate::features::herdr::ctx::note_pane(&prepared.dir);
+        let (mcp_servers, mcp_error) =
+            crate::config::broker_servers(opts.common.config.as_deref(), &prepared.cwd);
         let mut session = Session {
             log: Log {
                 writer,
@@ -58,10 +60,14 @@ impl Session {
                 governor: prepared.governor,
             },
             out: Out {
-                json: prepared.json,
-                echo_assistant: !prepared.ask && !prepared.tui,
-                keep: prepared.keep,
-                tui: prepared.tui,
+                json: opts
+                    .json
+                    .then(crate::util::lines::Lines::stdout)
+                    .transpose()
+                    .map_err(|error| format!("cannot start the output thread: {error}"))?,
+                echo_assistant: !opts.ask && opts.front.is_none(),
+                keep: opts.keep,
+                tui: opts.front.is_some(),
                 ui: None,
                 herdr: prepared.herdr,
             },
@@ -89,9 +95,9 @@ impl Session {
                 turn_steps: 0,
                 has_task: !prepared.task.trim().is_empty(),
                 final_text: String::new(),
-                run_sources: prepared.run_sources.clone(),
-                task_from: prepared.task_from,
-                step_cap: prepared.step_cap,
+                run_sources: opts.sources.clone(),
+                task_from: opts.task_from,
+                step_cap: opts.step_cap,
                 resumed: reopened,
                 in_flight: prepared
                     .resume
@@ -100,12 +106,13 @@ impl Session {
                     .unwrap_or(false),
                 retryable_failure: false,
                 pending_task: prepared.task.clone(),
+                told_to_end: false,
             },
             cfg: prepared.cfg.clone(),
             ctx,
             inbox: None,
             scheduler: Scheduler::default(),
-            features: crate::features::Features {
+            features: crate::core::features::Features {
                 models: models::Models::new(
                     prepared.window,
                     prepared.window_source,
@@ -114,25 +121,25 @@ impl Session {
                     prepared.models_fetch.take(),
                     &prepared.model,
                 ),
-                mcp: Some(crate::features::mcp::Mcp::new(
+                mcp: Some(crate::core::features::mcp::Mcp::new(
                     crate::features::mcp::broker::Broker::new(
+                        mcp_servers,
+                        mcp_error,
                         prepared.cwd.clone(),
                         prepared.dir.clone(),
-                        prepared.id.clone(),
-                        prepared.config_path.as_deref(),
                     ),
                 )),
-                gates: Some(crate::features::gates::Gates::new()),
-                sources: crate::features::sources::Sources::new(
+                gates: Some(crate::core::features::gates::Gates::new()),
+                sources: crate::core::features::sources::Sources::new(
                     crate::features::sources::source::Watch::default(),
                 ),
             },
             trust,
             tally: crate::provider::usage::Tally::default(),
-            kids: crate::features::children::Kids::new(
+            kids: crate::core::features::children::Kids::new(
                 &prepared.id,
                 prepared.cfg.children,
-                prepared.child.as_ref(),
+                opts.child.as_ref(),
             ),
             retry_wait: std::cell::Cell::new(None),
         };
@@ -151,7 +158,7 @@ impl Session {
         // The watcher re-checks the sources the frozen system was rendered from; on a resume it is rebuilt
         // from the log's `sources[]` *and* the `source` events it already carries, so a source the verb added
         if let Some(read) = prepared.resume {
-            session.features.sources = crate::features::sources::Sources::new(
+            session.features.sources = crate::core::features::sources::Sources::new(
                 crate::features::sources::source::Watch::rebuild(
                     &session.log.events,
                     &session.log.dir,
@@ -163,14 +170,14 @@ impl Session {
             session.settle_lost_children();
             return Ok(session);
         }
-        session.features.sources = crate::features::sources::Sources::new(
+        session.features.sources = crate::core::features::sources::Sources::new(
             crate::features::sources::source::Watch::from_rendered(&prepared.system),
         );
         session.record(EventBody::SessionStarted {
             id: prepared.id.clone(),
             format: 1,
-            parent: prepared.child.as_ref().map(|child| child.parent.clone()),
-            depth: prepared.child.as_ref().map_or(0, |child| child.depth),
+            parent: opts.child.as_ref().map(|child| child.parent.clone()),
+            depth: opts.child.as_ref().map_or(0, |child| child.depth),
             cwd: crate::util::path_string(&prepared.cwd),
             os: std::env::consts::OS.to_string(),
             kelir_version: VERSION.to_string(),
@@ -188,17 +195,13 @@ impl Session {
             // Where the key came from, never the key.
             key_origin: prepared.key_origin.clone(),
         })?;
+        for warning in std::mem::take(&mut session.cfg.warnings) {
+            session.record(EventBody::problem("config", warning))?;
+        }
         // What the render had to say about its sources (a non-UTF-8 file read lossily, a truncation, a
         // malformed skill skipped): recorded once, so a file never vanishes without a trace.
         for warning in &prepared.system.warnings {
-            session.record(EventBody::Error {
-                location: "source".into(),
-                message: warning.clone(),
-                retryable: false,
-                status: None,
-                attempt: None,
-                retry_in_ms: None,
-            })?;
+            session.record(EventBody::problem("source", warning.clone()))?;
         }
         if session.run.has_task {
             session.record_plan_sources(false)?;
@@ -230,14 +233,7 @@ impl Session {
             if reported.contains(damage) {
                 continue;
             }
-            self.record(EventBody::Error {
-                location: "log".into(),
-                message: damage.clone(),
-                retryable: false,
-                status: None,
-                attempt: None,
-                retry_in_ms: None,
-            })?;
+            self.record(EventBody::problem("log", damage.clone()))?;
         }
         // Calls the log shows as requested or started but never settled get exactly one
         // synthetic result. Re-running them is what a naive replay does; it is how `rm -rf`

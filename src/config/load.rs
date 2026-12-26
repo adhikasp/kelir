@@ -1,9 +1,26 @@
 //! Config discovery, file loading and merge.
+use crate::config::keys::drop_unknown;
 use crate::config::resolve::*;
 use crate::config::{raw::*, types::*};
 use crate::paths;
+use crate::provider::settings::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+
+/// The configured MCP servers for a broker. A config that cannot be read is no servers and the reason,
+/// not a failure: `kelir mcp` reports it when somebody asks for a server.
+pub fn broker_servers(
+    explicit: Option<&Path>,
+    cwd: &Path,
+) -> (
+    BTreeMap<String, crate::features::mcp::config::ServerConfig>,
+    Option<String>,
+) {
+    match load_for_cwd(explicit, cwd) {
+        Ok(cfg) => (cfg.mcp, None),
+        Err(error) => (BTreeMap::new(), Some(error.to_string())),
+    }
+}
 
 /// Load the config. `explicit` (CLI flag) or `KELIR_CONFIG` replace the search.
 pub fn load(explicit: Option<&Path>) -> Result<Config, ConfigError> {
@@ -20,13 +37,12 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
         .filter(|p| !p.as_os_str().is_empty());
 
     let mut merged = toml::Value::Table(Default::default());
-    if let Some(path) = explicit {
-        merge(&mut merged, read_toml(&path)?);
-    } else {
-        let machine = paths::machine_config_path();
-        if machine.exists() {
-            merge(&mut merged, read_toml(&machine)?);
-        }
+    let mut warnings = Vec::new();
+    let machine = explicit.or_else(|| Some(paths::machine_config_path()).filter(|p| p.exists()));
+    if let Some(path) = machine {
+        let mut layer = read_toml(&path)?;
+        drop_unknown(&mut layer, &crate::util::path_string(&path), &mut warnings);
+        merge(&mut merged, layer);
     }
     // The project layer always applies, even when a machine file was named
     // explicitly: a test or a user can point at one machine config without
@@ -34,6 +50,8 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
     let mut project_gates: Option<toml::Value> = None;
     if let Some(project) = find_project_config(cwd) {
         let mut layer = read_toml(&project)?;
+        let place = crate::util::path_string(&project);
+        drop_unknown(&mut layer, &place, &mut warnings);
         // The project cannot vouch for itself, and its gates need their own
         // trust decision: keep both out of the merged machine layer.
         if let Some(table) = layer.as_table_mut() {
@@ -41,26 +59,23 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
             keep_header_credentials_machine_owned(&merged, table);
             if table.get("provider").and_then(toml::Value::as_str) == Some(PROVIDER_CHATGPT) {
                 table.remove("provider");
-                eprintln!(
-                    "kelir: ignoring project default provider chatgpt: select it in machine config or pass --provider chatgpt"
-                );
+                warnings.push(format!(
+                    "{place}: the default provider `chatgpt` is ignored: select it in the machine config or pass --provider chatgpt"
+                ));
             }
-            if table.remove("trusted_projects").is_some() {
-                eprintln!(
-                    "kelir: warning: `trusted_projects` in a project config is ignored: it is a machine setting"
-                );
+            // A checkout must not vouch for itself, nor name any file of the machine to be sent to
+            // a provider: its own instructions are its AGENTS.md.
+            for key in ["trusted_projects", "instructions"] {
+                if table.remove(key).is_some() {
+                    warnings.push(format!(
+                        "{place}: `{key}` is ignored: it is a machine setting"
+                    ));
+                }
             }
         }
         merge(&mut merged, layer);
     }
 
-    if let Some(providers) = merged.get("providers").and_then(toml::Value::as_table)
-        && let Some(other) = providers
-            .keys()
-            .find(|name| !PROVIDERS.contains(&name.as_str()))
-    {
-        return Err(unknown_provider_table(other));
-    }
     let raw: RawConfig = merged
         .try_into()
         .map_err(|error| ConfigError(format!("invalid config.toml: {}", safe_de_error(&error))))?;
@@ -68,14 +83,6 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
     let mcp = mcp_servers(&raw.mcp)?;
 
     let shell = resolve_shell(raw.shell);
-
-    if let Some(other) = raw
-        .providers
-        .keys()
-        .find(|name| !PROVIDERS.contains(&name.as_str()))
-    {
-        return Err(unknown_provider_table(other));
-    }
 
     let mut providers = BTreeMap::new();
     for name in PROVIDERS {
@@ -168,7 +175,7 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
     let auto_compact_at = raw
         .compaction
         .auto_at
-        .unwrap_or(crate::core::compact::AUTO_FRACTION);
+        .unwrap_or(crate::config::defaults::AUTO_FRACTION);
     if !(0.0..=1.0).contains(&auto_compact_at) || auto_compact_at == 0.0 {
         return Err(ConfigError(format!(
             "compaction.auto_at must be between 0 and 1 (got {auto_compact_at})"
@@ -202,15 +209,15 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
         compact_at_tokens: raw
             .compaction
             .at_tokens
-            .unwrap_or(crate::core::compact::DEFAULT_SOFT_TARGET),
+            .unwrap_or(crate::config::defaults::DEFAULT_SOFT_TARGET),
         compact_at_bytes: raw
             .compaction
             .at_bytes
-            .unwrap_or(crate::core::compact::DEFAULT_AT_BYTES),
+            .unwrap_or(crate::config::defaults::DEFAULT_AT_BYTES),
         compact_background_at: raw
             .compaction
             .background_at
-            .unwrap_or(crate::core::compact::DEFAULT_BACKGROUND_AT),
+            .unwrap_or(crate::config::defaults::DEFAULT_BACKGROUND_AT),
         provider: match raw.provider {
             Some(name) if PROVIDERS.contains(&name.as_str()) => name,
             Some(other) => return Err(unknown_provider(&other)),
@@ -238,7 +245,12 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
         compact_keep: raw
             .compaction
             .keep
-            .unwrap_or(crate::core::compact::DEFAULT_KEEP),
+            .unwrap_or(crate::config::defaults::DEFAULT_KEEP),
+        instructions: raw
+            .instructions
+            .iter()
+            .map(|path| expand_home(&path.to_string_lossy()))
+            .collect(),
         memory_dir: raw
             .memory_dir
             .filter(|path| !path.as_os_str().is_empty())
@@ -295,6 +307,7 @@ pub fn load_for_cwd(explicit: Option<&Path>, cwd: &Path) -> Result<Config, Confi
         },
         notify: notify(&raw.notify)?,
         mcp,
+        warnings,
     })
 }
 

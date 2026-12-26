@@ -24,93 +24,17 @@ use std::time::Instant;
 use ratatui::crossterm::event::Event;
 use tokio::sync::mpsc;
 
-use crate::features::herdr::State as HerdrState;
-use crate::ipc::Response;
 use crate::tui::activity::Kind;
 use crate::tui::theme::Theme;
 
+pub use crate::core::ui::{Live, View, error_event, last_line, note_event, read_tail};
 pub use app::{App, Entry, Speaker};
 pub use keys::{Press, WHEEL_ROWS, translate, translate_mouse};
 
-/// An out-of-log note shown exactly like a log note. The session records the
-/// real event when it has a sequence number; this is for the few UI-only
-/// messages whose log copy is written elsewhere.
-pub fn note_event(text: impl Into<String>) -> crate::log::event::LogEvent {
-    crate::log::event::LogEvent::new(
-        0,
-        crate::log::event::EventBody::Note(crate::log::event::Note {
-            kind: "core".into(),
-            text: text.into(),
-        }),
-    )
-}
-
-/// The error counterpart of [`note_event`]: a view-only diagnostic, never a
-/// record in `events.jsonl`.
-pub fn error_event(message: impl Into<String>) -> crate::log::event::LogEvent {
-    crate::log::event::LogEvent::new(
-        0,
-        crate::log::event::EventBody::Error {
-            location: "ui".into(),
-            message: message.into(),
-            retryable: false,
-            status: None,
-            attempt: None,
-            retry_in_ms: None,
-        },
-    )
-}
-
 pub use view::{
-    COMPLETION_MARK, POPUP_ROWS, PROMPT_WIDTH, call_head, call_label, facts_for_width, fit,
-    last_line, read_tail, render, status_text, tui_wait_line,
+    COMPLETION_MARK, POPUP_ROWS, PROMPT_WIDTH, call_head, call_label, facts_for_width, fit, render,
+    status_text, tui_wait_line,
 };
-
-/// The one channel from the session to the view. Log events are the source of
-/// truth; live events are the handful of facts that never enter the log.
-// LogEvent is already cloned at every append; boxing it would add an
-// allocation to the hottest path without making the channel cheaper.
-#[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone)]
-pub enum View {
-    Log(crate::log::event::LogEvent),
-    Live(Live),
-}
-
-/// What only the running TUI knows: keystrokes in flight, transient wait
-/// countdowns, verb answers and terminal status. Everything else is a log
-/// event.
-#[derive(Debug, Clone)]
-pub enum Live {
-    /// Provider text as it arrives, before the assistant event is committed.
-    Delta(String),
-    /// A rate-limit or slot wait, whose deadline is not a log fact.
-    Retrying {
-        line: String,
-        until: Instant,
-        status: Option<u16>,
-        attempt: u32,
-    },
-    RetryingDone,
-    /// An answer to a verb the TUI sent itself.
-    Reply(Response),
-    /// Ctrl-V's clipboard read, done off the UI thread: the image bytes, or
-    /// the one line saying why there is none.
-    Clipboard(Result<Vec<u8>, String>),
-    /// The models `/model` can complete to: every configured provider's list,
-    /// sent when the session's own fetch lands or a swap changes provider.
-    Models(Vec<crate::tui::complete::ModelRow>),
-    /// The session applied a model switch at its actual boundary.
-    ModelChanged {
-        provider: String,
-        model: String,
-    },
-    /// The Herdr pane's status word.
-    Herdr {
-        state: HerdrState,
-    },
-    Quit,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {

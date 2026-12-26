@@ -105,7 +105,6 @@ impl Client {
     pub async fn start(
         config: &ServerConfig,
         cwd: &Path,
-        label: &str,
         notify: Option<mpsc::UnboundedSender<Notification>>,
         capabilities: Option<Value>,
     ) -> Result<Client, CallError> {
@@ -139,20 +138,15 @@ impl Client {
         args.extend(config.args.iter().cloned());
         let spec = crate::sys::runner::Spec {
             cwd: Some(cwd.to_path_buf()),
-            env: crate::sys::runner::Env::Scrubbed {
-                extra: config
-                    .env
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect(),
-            },
+            env: config
+                .env
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
             stdin: crate::sys::runner::Stdin::Piped,
             timeout: None,
             output_cap: 0,
             stderr_cap: 0,
-            no_window: true,
-            job_name: Some(label.to_string()),
-            unix_guard: None,
             ..crate::sys::runner::Spec::new(&program, args)
         };
         let running = crate::sys::runner::spawn(spec).map_err(|error| {

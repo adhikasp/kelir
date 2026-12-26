@@ -5,9 +5,9 @@
 //! time a call finds it dead.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
@@ -23,6 +23,8 @@ pub const VERB_SETTLE: &str = "mcp-settle";
 pub const VERB_NOTIFY: &str = "mcp-notify";
 /// The `from` of an internal request.
 pub const FROM_INTERNAL: &str = "mcp-internal";
+/// How long a server gets to confirm that it read everything, before it is killed.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Is this verb the broker's? (The session intercepts these before the normal
 /// verb path.)
@@ -47,41 +49,24 @@ struct Inner {
     config_error: Option<String>,
     cwd: PathBuf,
     session_dir: PathBuf,
-    session_id: String,
     key: String,
     notify: Mutex<Option<mpsc::UnboundedSender<Notification>>>,
     /// Channel mode: when set, inbound notifications go straight to the
     /// headless driver instead of a session loop (which does not exist).
     channel_sink: Mutex<Option<mpsc::UnboundedSender<Notification>>>,
-    starts: AtomicU64,
 }
 
 #[derive(Clone)]
 pub struct Broker(Arc<Inner>);
 
 impl Broker {
-    /// Read `[mcp.servers.*]` from the explicit file (`--config`) or both config
-    /// layers for a session whose working directory is `cwd`. A bad file is
-    /// remembered, not fatal: the session still runs, and `kelir mcp` says what is wrong.
+    /// A broker over the configured `servers`. `config_error` says why there are none when the config
+    /// could not be read: that is remembered, not fatal, and `kelir mcp` reports it.
     pub fn new(
-        cwd: PathBuf,
-        session_dir: PathBuf,
-        session_id: String,
-        explicit: Option<&Path>,
-    ) -> Broker {
-        let (servers, config_error) = match crate::config::load_for_cwd(explicit, &cwd) {
-            Ok(cfg) => (cfg.mcp, None),
-            Err(error) => (BTreeMap::new(), Some(error.to_string())),
-        };
-        Broker::with_servers(servers, config_error, cwd, session_dir, session_id)
-    }
-
-    pub fn with_servers(
         servers: BTreeMap<String, ServerConfig>,
         config_error: Option<String>,
         cwd: PathBuf,
         session_dir: PathBuf,
-        session_id: String,
     ) -> Broker {
         let servers = servers
             .into_iter()
@@ -100,11 +85,9 @@ impl Broker {
             config_error,
             cwd,
             session_dir,
-            session_id,
             key: ulid::Ulid::generate().to_string(),
             notify: Mutex::new(None),
             channel_sink: Mutex::new(None),
-            starts: AtomicU64::new(0),
         }))
     }
 
@@ -125,8 +108,7 @@ impl Broker {
         self.0.servers.keys().cloned().collect()
     }
 
-    /// `(name, description)` of every configured server, for the hint and
-    /// `observe`.
+    /// `(name, description)` of every configured server, for the hint.
     pub fn descriptions(&self) -> Vec<(String, String)> {
         self.0
             .servers
@@ -261,8 +243,6 @@ impl Broker {
         }
         slot.client = None;
         slot.tools = None;
-        let n = self.0.starts.fetch_add(1, Ordering::SeqCst);
-        let label = format!("kelir-mcp-{}-{name}-{n}", self.0.session_id);
         let notify = self
             .0
             .channel_sink
@@ -277,7 +257,7 @@ impl Broker {
         } else {
             None
         };
-        let started = Client::start(&entry.config, &self.0.cwd, &label, notify, capabilities).await;
+        let started = Client::start(&entry.config, &self.0.cwd, notify, capabilities).await;
         let client = match started {
             Ok(client) => Arc::new(client),
             Err(error) => {
@@ -376,6 +356,18 @@ impl Broker {
             message.push_str(&format!(" (configured: {})", known.join(", ")));
         }
         failure(EXIT_USAGE, &message)
+    }
+
+    /// Wait until every running server has read what was sent to it. A server reads its pipe in
+    /// order, so its answer to a `ping` says the notifications before it arrived; killing it
+    /// without this loses the last one.
+    pub async fn drain(&self) {
+        for entry in self.0.servers.values() {
+            let client = entry.slot.lock().await.client.clone();
+            if let Some(client) = client {
+                let _ = client.request("ping", json!({}), Some(DRAIN_TIMEOUT)).await;
+            }
+        }
     }
 
     /// Kill every server now (the session is ending).

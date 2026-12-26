@@ -28,12 +28,13 @@ Unit tests, e2e against a scripted mock OpenAI-compatible server, and a live dri
 ## Constraints
 
 - Public repo: no personal data, hostnames, usernames, keys or private paths in any file, fixture or log. Keys come from the environment or a `key_cmd`.
-- Comments say what and why, never when; history lives in git, `docs/PROGRESS.md` and `docs/DEVIATIONS.md`.
+- Comments say what and why, never when; history lives in git and `docs/DEVIATIONS.md`.
 
 ## Workflow
 
 - `docs/SPEC.md` is authoritative; a deviation is recorded with its reason in `docs/DEVIATIONS.md`.
 - Small commits on `main`, never a force-push or history rewrite.
 - Specs under `specs/` describe shipped behaviour and must be updated in the same change that alters it.
+  001 to 010 are the exception: a snapshot of v0.9.0, not kept up (`specs/README.md`).
 
 **Version**: 1.0.0 | **Ratified**: 2026-11-27 | **Last Amended**: 2026-11-27

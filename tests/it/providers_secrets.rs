@@ -304,19 +304,28 @@ async fn junk_override_gives_a_clear_401_and_no_retry() {
     assert!(run.events.iter().any(|e| e["type"] == "error"));
 }
 
-/// A literal key in the config: warned about, never sent.
+/// A literal key in the config: named as unknown, never used, never repeated.
 #[tokio::test]
-async fn literal_key_in_config_is_refused() {
+async fn literal_key_in_config_is_never_used() {
     let mock = Mock::start(vec![Reply::Sse(sse(&text_turn("ok", 0)))]).await;
     let cfg = "key = \"sk-literal-top\"\n[providers.openrouter]\nkey = \"sk-literal-prov\"\n";
     let run = run_task(&mock, &["run", "--json", "hi"], &[], None, cfg).await;
-    assert_eq!(run.code, 2, "{}", run.stderr);
-    assert!(run.stderr.contains("unknown field"), "{}", run.stderr);
-    assert!(
-        !run.stderr.contains("sk-literal"),
-        "literal leaked into stderr"
+    assert_eq!(run.code, 0, "{}", run.stderr);
+    assert_eq!(
+        run.stderr.matches("unknown key `key`").count(),
+        2,
+        "{}",
+        run.stderr
     );
-    assert_eq!(mock.request_count(), 0);
+    let logged = run
+        .events
+        .iter()
+        .filter(|e| e["type"] == "error" && e["where"] == "config")
+        .count();
+    assert_eq!(logged, 2, "{:?}", run.events);
+    let everything = format!("{}{:?}{:?}", run.stderr, run.events, mock.requests());
+    assert!(!everything.contains("sk-literal"), "the literal leaked");
+    // With no other key there is none: the literal is not a fallback.
     let mock = Mock::start(vec![]).await;
     let run = run_task(
         &mock,
@@ -326,9 +335,8 @@ async fn literal_key_in_config_is_refused() {
         cfg,
     )
     .await;
-    assert_eq!(run.code, 2, "{}", run.stderr);
+    assert_ne!(run.code, 0, "{}", run.stderr);
     assert_eq!(mock.request_count(), 0);
-    assert!(!run.stderr.contains("sk-literal"));
 }
 
 /// `doctor` with an expired store exits 1 and prints no secret.
