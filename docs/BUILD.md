@@ -22,6 +22,8 @@ below says how many runs it averages.
   deletes it under guards (git-listed worktrees only, never the caller's or the script's, `locked`/`prunable`
   skipped, a cargo `CACHEDIR.TAG` required, nothing written in the last `--older-than` hours); dry run by
   default. On the dev box it reclaimed 41.8 GB in one run at `--older-than 48`.
+- **Several worktrees on one machine**: with [mise](https://mise.jdx.dev) installed, plain `cargo` goes through
+  mbx and a new worktree reuses what the others compiled: 19 s instead of 46 s. See *One cache for every worktree*.
 
 ## Measurements
 
@@ -109,6 +111,34 @@ On the dev box (2026-11-24), `--older-than 24` offered **150 GB** of the farm's 
 the farm is idle: a build that starts inside the age window is skipped, but one that starts between the check
 and the `rm` loses its cache (that build fails and says so; nothing else is affected).
 
+### One cache for every worktree (mbx)
+
+`mise.toml` runs cargo through [mbx](https://mr-boxington.jdx.dev), a build cache that all worktrees on a machine
+share. It is optional: without mise the file is not read and cargo behaves as before, CI included.
+
+- **Set up once:** mise 2026.9.2 or newer, then `mise trust && mise install` in the checkout. mise refuses to run
+  `cargo` in a folder whose `mise.toml` is not trusted, so list the parent folder of your worktrees in mise's
+  `trusted_config_paths` setting to cover new ones.
+- **Use:** plain `cargo`, `scripts/gate.sh` included, when mise is activated or its shims are on `PATH`. Calling
+  `~/.cargo/bin/cargo` directly skips mbx, and `scripts/remote-check.sh` can do that on the far side.
+- **Compiler version:** `mise.toml` tells mise to read `rust-toolchain.toml`, so that file stays the only pin.
+- **`target` becomes a symlink** into mbx's cache, so `target/debug/kelir` still works. An existing `target/` is
+  moved there by the first build. clippy and check write to `target/check/`.
+- **Cleanup is mbx's own**, with a size budget (`mbx gc --dry-run` shows what it would remove).
+  `scripts/target-sweep.sh` skips symlinks, so it only handles worktrees that do not use mbx.
+
+Measured on Linux (12 threads, btrfs, v1.0.0, mbx 2.6.1, one run each), building all tests in a new worktree:
+
+| what | time | disk per extra worktree |
+|---|---|---|
+| plain cargo | 46 s | 1.3 GB |
+| sccache (`CARGO_INCREMENTAL=0`) | 33 s | 0.8 GB |
+| mbx, another worktree already built | **19 s**, only `kelir` compiled | about 0.4 GB (files are cloned, not copied) |
+| mbx, first edit in that worktree | 16 s | — |
+| mbx, later edits | 5.5 s, same as plain cargo | — |
+
+Not measured on Windows, where mbx needs Developer Mode to create the symlink.
+
 ### Linux (the far box, 12 cores)
 
 | what | before | after | how |
@@ -138,6 +168,7 @@ test in its own process, names a retry and enforces the leak rule. Nothing else 
 
 | file | what it sets |
 |---|---|
+| `mise.toml` | optional, for mise users: runs cargo through mbx, and has mise read the pin in `rust-toolchain.toml` |
 | `Cargo.toml` | `[profile.dev]`/`[profile.test]` `debug = "line-tables-only"` (the project default; ships with the source); `[profile.review]` (inherits release, thin LTO, 16 codegen units) |
 | `.cargo/config.toml` | `rust-lld` for `x86_64-pc-windows-msvc` only; no `[profile]` overrides (those would shadow the manifest default above) |
 | `.config/nextest.toml` | gate profile: `retries = 2`, `fail-fast = false`, `test-threads = 4`, `slow-timeout`, and `leak-timeout` with `result = "fail"` so a leaked process is a failure |
@@ -274,7 +305,8 @@ everyone to ignore failures, which hides real ones".
 
 ## Rejected or not taken
 
-- **sccache** (compiler cache): available as an opt-in, not a default. It cannot cache incremental
+- **sccache** (compiler cache): replaced by mbx (*One cache for every worktree*), which is faster in a new
+  worktree and keeps incremental builds. The wrapper is still here as an opt-in; do not combine the two. It cannot cache incremental
   builds, so it only pays when `CARGO_INCREMENTAL=0`; with a warm `target/` that trade is a loss,
   but across fresh worktrees it avoids recompiling unchanged dependencies. Measured on this box
   (Linux, 12 threads): a cold test build with the wrapper took 43 s; touching `src/lib.rs` and

@@ -1,0 +1,14 @@
+# Optional: only read by people who use mise (https://mise.jdx.dev, 2026.9.2 or newer).
+# Plain `cargo` then runs through mbx, a build cache shared by every worktree on the
+# machine (docs/BUILD.md, "One cache for every worktree"). Without mise nothing changes.
+
+# The compiler version still comes from rust-toolchain.toml, the only toolchain pin.
+[settings]
+idiomatic_version_file_enable_tools = ["rust"]
+
+[tools]
+mr-boxington = "2.6.1"
+
+[wrappers.cargo]
+command = "mbx"
+env = { MBX_CARGO_SHIM_MODE = "1" }
